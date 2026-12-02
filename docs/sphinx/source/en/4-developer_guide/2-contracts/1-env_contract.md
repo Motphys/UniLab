@@ -55,6 +55,17 @@ carrier; they do not replace the `obs` plus optional `critic` semantics.
   Event, reward, termination, and observation functions may declare this
   attribute. Declarations for one entity must use the identical ordered name
   tuple, which keeps slot semantics unambiguous without per-term rebinding.
+- An entity that declares `site_names` publishes its site state every read
+  phase. `EntityData.site_pos_w`, `site_quat_w`, `site_lin_vel_w`, and
+  `site_ang_vel_w` are `(num_envs, num_sites, ...)` carriers in the declared
+  site order, derived from each owning body's tracked link state and the public
+  `SimBackend.get_ray_site_frames` local frame; the linear velocity is taken at
+  the site origin. `SceneTensorReadSpec.site_names` requests the publish and
+  `SceneTensorReadPlan.site_tensor_view` returns the phase view. Before a plan
+  is compiled the carrier is zero-valued so Manager construction can probe term
+  shapes; afterwards an unrefreshed phase fails closed. Entities without sites
+  return empty tensors, and sites owned by the static world body keep a constant
+  pose with zero velocity.
 
 ## Evidence In Repo
 

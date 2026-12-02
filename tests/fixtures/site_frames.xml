@@ -1,0 +1,31 @@
+<mujoco model="site frames fixture">
+  <!--
+    Named links whose geoms offset the COM from the link origin, robot-owned
+    sites with non-trivial local rotations, and two world-owned static sites.
+    "site_frames" is the shared model for EntityData.site_*_w parity tests.
+  -->
+  <compiler angle="radian"/>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <site name="marker" pos="0.3 -0.2 0.5" quat="0.5 0.5 0.5 0.5"/>
+    <site name="origin_marker" pos="0 0 0"/>
+    <body name="base" pos="0 0 1">
+      <freejoint name="root"/>
+      <geom name="base_geom" type="box" size="0.2 0.1 0.05" mass="2"/>
+      <site name="palm" pos="0.1 0.05 0.03" quat="0.9 0.1 0.3 -0.2"/>
+      <body name="link1" pos="0.2 0 0.1">
+        <joint name="j1" type="hinge" axis="0 1 0"/>
+        <geom name="l1_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.5"/>
+        <site name="elbow" pos="0.15 0.02 -0.01"/>
+        <body name="link2" pos="0.3 0 0">
+          <joint name="j2" type="hinge" axis="1 0 0"/>
+          <geom name="l2_geom" type="box" size="0.05 0.05 0.15" pos="0 0 0.15" mass="0.3"/>
+          <site name="tip" pos="0.02 -0.03 0.2" quat="0.9 0.1 0.3 -0.2"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="drive" joint="j1" ctrlrange="-1 1"/>
+  </actuator>
+</mujoco>

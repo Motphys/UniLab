@@ -32,7 +32,9 @@ class SceneCfg(_UniSimSceneCfg):
     inject named body-state sensors. ``None`` preserves the backend's existing
     full request; EntityCfg selectors remain the source of truth for Manager
     body reads. Concrete (non-pattern) EntityCfg selectors may still derive the
-    default selection on MuJoCo and MJWarp for backward compatibility.
+    default selection on MuJoCo and MJWarp for backward compatibility, unless an
+    entity declares ``site_names``: site owning bodies resolve only after
+    backend materialization, so the full request is kept.
     """
 
     model_file: str = ""
