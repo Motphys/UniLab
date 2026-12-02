@@ -15,6 +15,15 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Changed / 变更
+
+- Updated the `unisim-core` pin from 2.9.0 to 2.9.1 in the default and ROCm
+  dependency tracks, including all applicable optional extras, and regenerated
+  both lockfiles ([#2676](https://github.com/Motphys/UniLab/issues/2676)).
+  默认与 ROCm 依赖轨道中的 `unisim-core` 从 2.9.0 更新至 2.9.1，涵盖所有适用的
+  optional extras，并重新生成两个锁文件
+  （[#2676](https://github.com/Motphys/UniLab/issues/2676)）。
+
 ### Added / 新增
 
 - `EntityData` now publishes mjlab-aligned site state for entities that declare

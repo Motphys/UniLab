@@ -6047,10 +6047,10 @@ requires-dist = [
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "==0.1.1" },
-    { name = "unisim-core", specifier = "==2.9.0" },
-    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.9.0" },
-    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.9.0" },
-    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.9.0" },
+    { name = "unisim-core", specifier = "==2.9.1" },
+    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.9.1" },
+    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.9.1" },
+    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.9.1" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
     { name = "warp-lang", marker = "extra == 'mjwarp'", specifier = ">=1.15" },
@@ -6091,15 +6091,15 @@ warp = [
 
 [[package]]
 name = "unisim-core"
-version = "2.9.0"
+version = "2.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f3/7b/ced96de26eb9f8a85e81e0367c847bb8cd88dfbee8810dbab347b62d661e/unisim_core-2.9.0.tar.gz", hash = "sha256:8f484fd49eb1a5c9d5161fd26c4bae7ffc5c7a3c8b7175c9af2e2fcea0ca2697", size = 869230, upload-time = "2026-11-27T16:59:20.522Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b1/5e/5584be617ae24ee1effd20fcc1e5d667ff0ff7afddb3ac956ad57336c1d4/unisim_core-2.9.1.tar.gz", hash = "sha256:6c184a22a7c4e0120221a3f81e246a90dc998d070be9d41c8e0391d7928ac875", size = 890272, upload-time = "2026-12-02T15:43:14.321Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/fe/de5fcde4cb4e919223ccff4ee51b2e191d78fae8c1cd4c625e38e99105fa/unisim_core-2.9.0-py3-none-any.whl", hash = "sha256:a2c8cabba336ba1c2cda989f3fee10725796361df72a717a99a5f38b1c1c44fe", size = 923394, upload-time = "2026-11-27T16:59:18.558Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/78/d8fa76b7d3c23c9bebe1e3d3ada550280d933b1fc75df30ca6ae1ca6d359/unisim_core-2.9.1-py3-none-any.whl", hash = "sha256:025a7d7ae1e5664d9fe50ab50251f11ba6d3d9ef2bfc96f77bc1db9b00b50f48", size = 946898, upload-time = "2026-12-02T15:43:12.753Z" },
 ]
 
 [package.optional-dependencies]
