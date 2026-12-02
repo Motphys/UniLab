@@ -7,6 +7,7 @@ CPU MuJoCo backend, and its phase publish must not sync to the host.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Any
 
 import mujoco
@@ -14,6 +15,7 @@ import numpy as np
 import pytest
 import torch
 from unisim.backend.mujoco.backend import MuJoCoBackend
+from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
 
 from unilab.base.backend_factory import create_backend
 from unilab.base.entity import EntityCfg, EntityScene, SceneTensorReadSpec
@@ -143,6 +145,42 @@ def test_mjwarp_site_state_matches_mujoco_and_cpu_backend(monkeypatch: pytest.Mo
     finally:
         cpu_backend.close()
         backend.close()
+
+
+def test_mjwarp_fixed_variant_static_site_mismatch_fails_closed(tmp_path: Path) -> None:
+    _require_cuda_mjwarp()
+    source = MODEL_FILE.read_text()
+    canonical = tmp_path / "v0.xml"
+    changed = tmp_path / "v1.xml"
+    canonical.write_text(source)
+    changed.write_text(
+        source.replace(
+            '<site name="marker" pos="0.3 -0.2 0.5"',
+            '<site name="marker" pos="0.9 0.4 0.1"',
+        ).replace('mass="2"', 'mass="3"')
+    )
+    scene_cfg = _scene_cfg(SITES)
+    scene_cfg.model_file = str(canonical)
+    scene_cfg.fixed_variant_plan = FixedVariantPlan(
+        assignment=np.array([0, 0, 1, 1], dtype=np.int32),
+        variants=(
+            ModelSourceDescriptor(str(canonical)),
+            ModelSourceDescriptor(str(changed)),
+        ),
+        layout=FixedVariantLayout.SAME_LAYOUT,
+    )
+
+    with pytest.raises(ValueError, match=r"variant 1 .*static site 'marker'.*site_pos"):
+        create_backend(
+            "mjwarp",
+            scene_cfg,
+            NUM_ENVS,
+            0.01,
+            body_state_required=True,
+            tracked_body_names=None,
+            mjwarp_nconmax=32,
+            mjwarp_njmax=64,
+        )
 
 
 def test_mjwarp_untracked_site_owning_body_fails_closed_at_compile() -> None:

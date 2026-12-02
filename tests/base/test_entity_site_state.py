@@ -7,6 +7,7 @@ link state to each site origin. Raw CPU MuJoCo is the reference.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 
 import mujoco
@@ -15,8 +16,10 @@ import pytest
 import torch
 from unisim.backend.base import SimBackend
 from unisim.backend.mujoco.backend import MuJoCoBackend
+from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
 
 import unilab.envs.manager_based_rl_env as manager_env_module
+from unilab.base.backend_factory import create_backend
 from unilab.base.entity import EntityCfg, EntityScene, SceneTensorReadSpec
 from unilab.base.scene import SceneCfg
 from unilab.envs import ManagerBasedRlEnv, make_manager_based_rl_env, mdp
@@ -310,11 +313,65 @@ def _proxy(backend: SimBackend) -> SimBackend:
     return cast(SimBackend, _NoSiteFramesBackend(backend))
 
 
-def test_declared_sites_keep_the_full_tracked_body_request() -> None:
+def test_declared_sites_track_only_their_dynamic_parent_bodies(tmp_path: Path) -> None:
     cfg = site_env_cfg()
-    assert manager_env_module._resolve_backend_entity_contract(cfg)[2] is None
+    assert cfg.scene is not None
+    model_file = tmp_path / "site_frames_with_unused_body.xml"
+    model_file.write_text(
+        MODEL_FILE.read_text().replace(
+            "  </worldbody>", '    <body name="unused"/>\n  </worldbody>'
+        )
+    )
+    cfg.scene.model_file = str(model_file)
+
+    assert manager_env_module._resolve_backend_entity_contract(cfg)[2] == (
+        "base",
+        "link2",
+        "link1",
+    )
     cfg.scene.tracked_body_names = ("base", "link2")
     assert manager_env_module._resolve_backend_entity_contract(cfg)[2] == ("base", "link2")
+
+
+def test_declared_sites_fall_back_when_authored_model_is_unavailable(tmp_path: Path) -> None:
+    cfg = site_env_cfg()
+    assert cfg.scene is not None
+    cfg.scene.model_file = str(tmp_path / "missing.xml")
+
+    assert manager_env_module._resolve_backend_entity_contract(cfg)[2] is None
+
+
+def test_fixed_variant_static_site_mismatch_fails_closed(tmp_path: Path) -> None:
+    source = MODEL_FILE.read_text()
+    canonical = tmp_path / "v0.xml"
+    changed = tmp_path / "v1.xml"
+    canonical.write_text(source)
+    changed.write_text(
+        source.replace(
+            '<site name="marker" pos="0.3 -0.2 0.5"',
+            '<site name="marker" pos="0.9 0.4 0.1"',
+        ).replace('mass="2"', 'mass="3"')
+    )
+    scene_cfg = _scene_cfg(SITES)
+    scene_cfg.model_file = str(canonical)
+    scene_cfg.fixed_variant_plan = FixedVariantPlan(
+        assignment=np.array([0, 0, 1, 1], dtype=np.int32),
+        variants=(
+            ModelSourceDescriptor(str(canonical)),
+            ModelSourceDescriptor(str(changed)),
+        ),
+        layout=FixedVariantLayout.SAME_LAYOUT,
+    )
+
+    with pytest.raises(ValueError, match=r"variant 1 .*static site 'marker'.*site_pos"):
+        create_backend(
+            "mujoco",
+            scene_cfg,
+            NUM_ENVS,
+            0.01,
+            body_state_required=True,
+            tracked_body_names=None,
+        )
 
 
 def test_manager_env_publishes_site_state_through_the_read_phase(model: mujoco.MjModel) -> None:

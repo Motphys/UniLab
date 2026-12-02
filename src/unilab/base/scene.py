@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
@@ -17,7 +18,10 @@ from unisim.scene import (
     resolve_scene_fragment_path,
 )
 
-from unilab.base.entity import EntityCfg
+from unilab.base.entity import EntityCfg, NamesCfg
+
+if TYPE_CHECKING:
+    from unisim.ray_query import RaySiteFrameDescription
 
 
 @dataclass
@@ -32,9 +36,10 @@ class SceneCfg(_UniSimSceneCfg):
     inject named body-state sensors. ``None`` preserves the backend's existing
     full request; EntityCfg selectors remain the source of truth for Manager
     body reads. Concrete (non-pattern) EntityCfg selectors may still derive the
-    default selection on MuJoCo and MJWarp for backward compatibility, unless an
-    entity declares ``site_names``: site owning bodies resolve only after
-    backend materialization, so the full request is kept.
+    default selection on MuJoCo and MJWarp for backward compatibility. Declared
+    sites contribute their dynamic owning bodies when the authored model can be
+    compiled before backend materialization; composed or unavailable sources
+    retain the full request.
     """
 
     model_file: str = ""
@@ -111,9 +116,114 @@ class SceneCfg(_UniSimSceneCfg):
         super().__post_init__()
 
 
+def _load_authored_site_frames(
+    model_file: str, site_names: tuple[str, ...]
+) -> tuple["RaySiteFrameDescription", ...]:
+    import mujoco
+    from unisim.backend.ray_scene import ray_site_frames_from_mujoco_model
+
+    model_type = getattr(mujoco, "MjModel")
+    model = (
+        model_type.from_binary_path(model_file)
+        if model_file.lower().endswith(".mjb")
+        else model_type.from_xml_path(model_file)
+    )
+    frames: tuple[RaySiteFrameDescription, ...] = ray_site_frames_from_mujoco_model(
+        model, site_names
+    )
+    return frames
+
+
+def resolve_authored_site_frames(
+    scene: SceneCfg, site_names: NamesCfg
+) -> tuple["RaySiteFrameDescription", ...] | None:
+    """Resolve declared sites from authored models before backend construction.
+
+    The first fixed variant is the parent-layout reference. World-owned static
+    frames must be identical across every variant because the public backend
+    frame contract exposes only one canonical local frame. ``None`` means that
+    the source cannot be compiled or does not contain the declared sites, so a
+    caller must retain its materialized-backend resolution path.
+    """
+    if not site_names:
+        return ()
+    if isinstance(site_names, str):
+        return None
+    names = tuple(site_names)
+    plan = scene.fixed_variant_plan
+    sources = (
+        tuple(variant.model_file for variant in plan.variants)
+        if plan is not None
+        else (scene.model_file,)
+    )
+    if any(not source for source in sources):
+        return None
+    resolved: list[tuple[RaySiteFrameDescription, ...]] = []
+    for source in sources:
+        try:
+            resolved.append(_load_authored_site_frames(source, names))
+        except (ImportError, OSError, ValueError):
+            return None
+
+    mismatches: list[str] = []
+    canonical = resolved[0]
+    for variant_index, frames in enumerate(resolved[1:], start=1):
+        for reference, candidate in zip(canonical, frames, strict=True):
+            if reference.body_name != "world" and candidate.body_name != "world":
+                continue
+            fields = []
+            if reference.body_name != candidate.body_name:
+                fields.append("site_bodyid")
+            if not np.array_equal(reference.pos, candidate.pos):
+                fields.append("site_pos")
+            if not (
+                np.array_equal(reference.quat, candidate.quat)
+                or np.array_equal(reference.quat, -candidate.quat)
+            ):
+                fields.append("site_quat")
+            if fields:
+                mismatches.append(
+                    f"variant {variant_index} ({sources[variant_index]!r}) changes static "
+                    f"site {reference.site_name!r} ({', '.join(fields)})"
+                )
+    if mismatches:
+        raise ValueError(
+            "Fixed variants must keep world-owned static site frames identical because "
+            "SimBackend.get_ray_site_frames exposes one canonical local frame: "
+            + "; ".join(mismatches)
+        )
+    return canonical
+
+
+def resolve_site_parent_body_names(scene: SceneCfg, site_names: NamesCfg) -> tuple[str, ...] | None:
+    """Return dynamic site-owning bodies in declaration order, or ``None`` if unresolved."""
+    frames = resolve_authored_site_frames(scene, site_names)
+    if frames is None:
+        return None
+    return tuple(dict.fromkeys(frame.body_name for frame in frames if frame.body_name != "world"))
+
+
+def validate_fixed_variant_site_frames(scene: SceneCfg) -> None:
+    """Fail closed when declared static sites differ between fixed model variants."""
+    if scene.fixed_variant_plan is None:
+        return
+    for entity_name, entity in scene.entities.items():
+        if not isinstance(entity, EntityCfg) or not entity.site_names:
+            continue
+        if resolve_authored_site_frames(scene, entity.site_names) is None:
+            raise NotImplementedError(
+                f"Entity '{entity_name}' fixed-variant site frames cannot be validated from "
+                "the authored model sources; declare sites in complete MJCF/MJB variant "
+                "sources so static per-world poses cannot be published incorrectly"
+            )
+
+
 __all__ = [
     "SceneCfg",
     "TerrainSceneCfg",
+    "resolve_authored_site_frames",
     "resolve_scene_default_qpos",
     "resolve_scene_fragment_path",
+    "resolve_site_parent_body_names",
+    "validate_fixed_variant_site_frames",
 ]

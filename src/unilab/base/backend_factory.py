@@ -338,7 +338,14 @@ def create_backend(
     )
     if scene.entity_variant is not None:
         paths.extend(source.model_file for source in scene.entity_variant.plan.variants)
+    fixed_variant_plan = getattr(scene, "fixed_variant_plan", None)
+    if fixed_variant_plan is not None:
+        paths.extend(source.model_file for source in fixed_variant_plan.variants)
     ensure_robot_assets_for_paths(list(dict.fromkeys(paths)))
+    if backend_type in SELECTIVE_TRACKED_BODY_BACKENDS and fixed_variant_plan is not None:
+        from unilab.base.scene import validate_fixed_variant_site_frames
+
+        validate_fixed_variant_site_frames(scene)
     # MotrixSim GPU owns its per-world contact storage; translate the owner
     # capacities into the adapter's constructor names and drop them for every
     # other backend so they never leak into an unrelated constructor.
