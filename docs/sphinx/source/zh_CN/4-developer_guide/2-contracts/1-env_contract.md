@@ -49,6 +49,15 @@ Env 生命周期由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
   event、reward、termination 与 observation 函数都可以声明该属性。同一 entity
   的声明必须使用完全相同的有序名称元组，从而在不逐 term 重绑定的情况下保持
   slot 语义明确。
+- 声明了 `site_names` 的 entity 在每个 read phase 发布其 site 状态。
+  `EntityData.site_pos_w`、`site_quat_w`、`site_lin_vel_w`、`site_ang_vel_w`
+  是按声明 site 顺序排列的 `(num_envs, num_sites, ...)` carrier，由所属 body
+  已跟踪的 link 状态和公开的 `SimBackend.get_ray_site_frames` 本地帧合成，线速度
+  取 site 原点。`SceneTensorReadSpec.site_names` 发起该发布，
+  `SceneTensorReadPlan.site_tensor_view` 返回 phase 视图。read plan 编译之前
+  carrier 为零值，供 Manager 构造期探测 term 形状；编译之后未刷新的 phase
+  会 fail closed。未声明 site 的 entity 返回空张量，挂在静态 world body 上的
+  site 保持常量位姿和零速度。
 
 ## 仓库中的证据
 

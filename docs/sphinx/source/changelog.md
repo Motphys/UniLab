@@ -15,6 +15,38 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Added / 新增
+
+- `EntityData` now publishes mjlab-aligned site state for entities that declare
+  `site_names`: `site_pos_w`, `site_quat_w` (wxyz), `site_lin_vel_w`, and
+  `site_ang_vel_w`, each `(num_envs, num_sites, 3|4)` in the declared site
+  order, with the linear velocity taken at the site origin. The scene tensor
+  read plan derives every site from its owning body's tracked link state and
+  the public `SimBackend.get_ray_site_frames` local frame on both the MuJoCo
+  CPU and MJWarp backends (within 1e-5 of CPU MuJoCo `mj_kinematics` +
+  `mj_objectVelocity`). `SceneTensorReadSpec.site_names` requests the publish,
+  `SceneTensorReadPlan.site_tensor_view` returns the phase view, and Manager
+  environments publish every declared site automatically. Entities without
+  sites return empty tensors, and sites owned by the static world body keep a
+  constant pose with zero velocity. Declaring `site_names` keeps the full
+  named-body tracking request on MuJoCo and MJWarp; an explicit
+  `SceneCfg.tracked_body_names` that omits a site's owning body fails closed
+  at read-plan compilation
+  ([#2673](https://github.com/Motphys/UniLab/issues/2673)).
+  `EntityData` 现在为声明了 `site_names` 的实体发布与 mjlab 对齐的 site 状态：
+  `site_pos_w`、`site_quat_w`（wxyz）、`site_lin_vel_w`、`site_ang_vel_w`，形状均为
+  `(num_envs, num_sites, 3|4)`，按声明的 site 顺序排列，线速度取 site 原点。
+  scene tensor read plan 在 MuJoCo CPU 与 MJWarp 两个后端上，用所属 body 已跟踪的
+  link 状态和公开的 `SimBackend.get_ray_site_frames` 本地帧合成每个 site（与 CPU
+  MuJoCo 的 `mj_kinematics` + `mj_objectVelocity` 相比误差在 1e-5 以内）。
+  `SceneTensorReadSpec.site_names` 发起该发布，`SceneTensorReadPlan.site_tensor_view`
+  返回 phase 视图，Manager 环境会自动发布所有已声明的 site。未声明 site 的实体
+  返回空张量；挂在静态 world body 上的 site 保持常量位姿和零速度。声明
+  `site_names` 会在 MuJoCo 与 MJWarp 上保留完整的命名 body 跟踪请求；显式的
+  `SceneCfg.tracked_body_names` 若漏掉某个 site 的所属 body，则在 read plan
+  编译期 fail closed
+  （[#2673](https://github.com/Motphys/UniLab/issues/2673)）。
+
 ### Fixed / 修复
 
 - Refreshed the bilingual documentation against the current CLI, owner configs,

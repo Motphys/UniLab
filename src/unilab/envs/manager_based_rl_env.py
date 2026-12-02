@@ -357,6 +357,11 @@ def _resolve_backend_entity_contract(
                 tracked_body_names = None
             elif tracked_body_names is not None:
                 tracked_body_names.extend(selector_names)
+        if isinstance(entity_cfg, EntityCfg) and entity_cfg.site_names:
+            # Site owning bodies are resolved by the materialized backend, so a
+            # declared site namespace keeps the full named-body request.
+            body_state_requested = True
+            tracked_body_names = None
 
     if not root_entities:
         raise ValueError(
@@ -548,6 +553,7 @@ class ManagerBasedRlEnv(TorchEnv):
         specs.extend(self._task_tensor_state_read_specs())
         specs.extend(self._manager_term_tensor_read_specs())
         specs.extend(self._command_tensor_read_specs())
+        specs.extend(self._site_tensor_read_specs())
         body_pair_specs.extend(self._manager_term_body_pair_contact_read_specs())
         body_pair_specs.extend(self._observation_body_pair_contact_read_specs())
         self.scene.read_plan = (
@@ -555,6 +561,23 @@ class ManagerBasedRlEnv(TorchEnv):
             if specs or body_pair_specs
             else None
         )
+
+    def _site_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
+        """Publish every declared entity site in the packed phase.
+
+        A backend without public site frames keeps the entity usable for name
+        resolution; reading ``EntityData.site_*_w`` then fails closed with the
+        recorded capability error instead of breaking scene construction.
+        """
+        specs: list[SceneTensorReadSpec] = []
+        for name, entity in self.scene.entities.items():
+            try:
+                frames = entity.data.site_frames(self.device)
+            except NotImplementedError:
+                continue
+            if frames.site_names:
+                specs.append(SceneTensorReadSpec(entity=name, site_names=frames.site_names))
+        return specs
 
     def _action_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
         specs: list[SceneTensorReadSpec] = []
