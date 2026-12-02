@@ -3,7 +3,8 @@
 Training configs default to TensorBoard through `training.logger=tensorboard`.
 Set `training.logger=wandb` to use Weights & Biases. The shared W&B fields live
 in the training config blocks, including `wandb_project`, `wandb_entity`,
-`wandb_group`, `wandb_name`, `wandb_tags`, `wandb_notes`, and `wandb_mode`.
+`wandb_group`, `wandb_job_type`, `wandb_name`, `wandb_tags`, `wandb_notes`, and
+`wandb_mode`.
 
 ## Examples
 

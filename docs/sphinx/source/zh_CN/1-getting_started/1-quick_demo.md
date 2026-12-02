@@ -58,12 +58,12 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco
 
 uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
 
-# 面向 Linux/服务器运行的 Motrix 无头（headless）视频导出
+# 面向 Linux/服务器运行的无头（headless）视频导出
 uv run eval --algo ppo --task go2_joystick_flat --sim mujoco \
   --load-run -1 --render-mode record
 ```
 
-该命令会路由到已注册的 `go2_joystick_flat` 任务，并使用 Motrix 后端。CLI 通过
+该命令会路由到已注册的 `go2_joystick_flat` 任务，并使用 MuJoCo 后端。CLI 通过
 `--algo`、`--task` 和 `--sim` 让算法、任务和后端的选择保持显式；其内部会组合（compose）出匹配的 owner YAML。
 
 在 macOS 上，CLI 会在需要时通过 `mxpython` 路由 Motrix 的交互式回放。使用

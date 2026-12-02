@@ -3,8 +3,9 @@
 MuJoCo is the default backend path in the committed owner configs. On Python
 3.11 and newer, the `mujoco` extra installs the official `mujoco` package
 (`~=4.0.1`) plus the published `mjbatch-uni==0.3.3` native batch engine, with
-exact versions pinned by the committed `uv.lock`. The adapter lives under
-`unisim.backend.mujoco`.
+exact versions pinned by the committed `uv.lock`. Python 3.10 is not a supported
+backend lane: dependency markers leave the extra empty and the runtime fails
+closed. The adapter lives under `unisim.backend.mujoco`.
 
 ## When To Use It
 

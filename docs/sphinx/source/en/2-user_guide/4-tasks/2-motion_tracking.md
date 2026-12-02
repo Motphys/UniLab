@@ -4,10 +4,10 @@ G1 motion tracking tasks live under `src/unilab/tasks/motion_tracking/` and are
 selected through task owner YAMLs in `src/unilab/conf/ppo/`, `src/unilab/conf/appo/`,
 and selected off-policy paths.
 
-> **Motion assets moved to Hugging Face.** The `.npz` clips are no longer shipped
-> in the repository. On first use `MotionLoader`
-> (`src/unilab/tasks/motion_tracking/common/motion_loader.py`) downloads them on demand
-> from [unilabsim/unilab-motions](https://huggingface.co/datasets/unilabsim/unilab-motions)
+> **Motion assets use Hugging Face on demand.** When a referenced `.npz` clip is
+> not present locally, `MotionLoader`
+> (`src/unilab/tasks/motion_tracking/common/motion_loader.py`) downloads it from
+> [unilabsim/unilab-motions](https://huggingface.co/datasets/unilabsim/unilab-motions)
 > via `src/unilab/assets/hub.py` (`_HF_MOTIONS_REPO_ID`). `uv sync` already installs
 > the required `huggingface_hub` dependency.
 
@@ -19,7 +19,7 @@ configuration entry point; the selected owner is materialized into the shared
 
 | CLI Task | Registered Env | Default Motion | Owner Evidence |
 | --- | --- | --- | --- |
-| `g1_motion_tracking` | `G1MotionTracking` | `dance1_subject2_part.npz` | `src/unilab/conf/ppo/task/g1_motion_tracking/`, `src/unilab/conf/appo/task/g1_motion_tracking/` |
+| `g1_motion_tracking` | `G1MotionTracking` | `dance1_subject2_part.npz` | `src/unilab/conf/{ppo,appo,sac,flashsac}/task/g1_motion_tracking/` |
 
 Profile differences remain in Hydra: PPO/APPO, SAC, and FlashSAC all compose
 the registered `G1MotionTracking` identity, while algorithm-specific
@@ -33,7 +33,6 @@ PPO owner iteration budget (the `--sim mujoco` owner YAML):
 `g1_motion_tracking` runs `algo.max_iterations=15000`.
 
 ```bash
-uv run train --algo ppo --task g1_motion_tracking --sim mujoco
 uv run train --algo ppo --task g1_motion_tracking --sim mujoco
 uv run train --algo appo --task g1_motion_tracking --sim mujoco training.no_play=true
 uv run train --algo ppo --task g1_motion_tracking --sim mujoco \
@@ -51,11 +50,13 @@ uv run train --algo sac --task g1_motion_tracking --sim mujoco training.use_amp=
 
 The `g1_motion_tracking` owner is the deploy-aligned off-policy observation
 profile. When a Motrix sim2sim replay needs a checkpoint from another log root,
-pass the absolute path through `uv run eval`:
+set `training.log_root` and pass the run directory name through `--load-run`
+(the flag does not accept an arbitrary path):
 
 ```bash
-uv run eval --algo sac --task g1_motion_tracking --sim mujoco \
-  algo.load_run=/abs/path/to/logs/sac/G1MotionTracking/2026-04-23_14-06-57_mujoco
+uv run eval --algo sac --task g1_motion_tracking --sim motrix \
+  --load-run 2026-04-23_14-06-57_mujoco \
+  training.log_root=/abs/path/to/logs/sac
 ```
 
 ## Motion Files
@@ -80,12 +81,12 @@ Conversion and inspection helpers are in `scripts/motion/`:
 
 ```bash
 uv run scripts/motion/csv_to_npz.py \
-  --input_file src/unilab/assets/motions/g1/dance1_subject2.csv \
-  --output_file src/unilab/assets/motions/g1/dance1_subject2_from_csv.npz \
+  --input_file /path/to/dance1_subject2.csv \
+  --output_file /tmp/dance1_subject2_from_csv.npz \
   --input_fps 30 --output_fps 50
 uv run scripts/motion/csv_to_npz.py \
-  --input_file src/unilab/assets/motions/g1/dance1_subject2.csv \
-  --output_file src/unilab/assets/motions/g1/dance1_subject2_clip.npz \
+  --input_file /path/to/dance1_subject2.csv \
+  --output_file /tmp/dance1_subject2_clip.npz \
   --input_fps 30 --output_fps 50 --start_time 4.0 --end_time 9.0
 uv run scripts/motion/replay_npz.py \
   --npz_file src/unilab/assets/motions/g1/dance1_subject2_part.npz --loop

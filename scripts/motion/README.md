@@ -132,6 +132,8 @@ uv run scripts/motion/csv_to_npz.py \
 - `--model_file`: MuJoCo model file (default: G1 flat scene)
 - `--line_range`: 1-based motion-frame range to process [start, end] (optional);
   the range is independent of an optional CSV header
+- `--start_time` / `--end_time`: Optional time range in seconds; when either is
+  set, it takes precedence over `--line_range`
 
 ### Notes
 
@@ -139,3 +141,44 @@ uv run scripts/motion/csv_to_npz.py \
 - Velocities are computed using numerical differentiation
 - Forward kinematics is computed using MuJoCo for all bodies
 - The output FPS should match the control frequency of your training environment (typically 50 Hz)
+
+## Full-body NPZ Remapping
+
+The `remap_fullbody_npz.py` script converts an NPZ exported from a detailed
+MuJoCo model to the training model's body layout. The source NPZ must contain
+`body_names`; the script reindexes body arrays by name and removes the root
+free-joint prefix from `joint_pos` (7 columns) and `joint_vel` (6 columns).
+
+```bash
+uv run scripts/motion/remap_fullbody_npz.py \
+  --input path/to/fullbody_motion.npz \
+  --output path/to/training_motion.npz
+
+# Select another training model, or validate without writing output
+uv run scripts/motion/remap_fullbody_npz.py \
+  --input path/to/fullbody_motion.npz \
+  --output path/to/training_motion.npz \
+  --model_file path/to/scene_flat.xml \
+  --dry-run
+```
+
+The default target model is the G1 flat scene.
+
+## NPZ Replay
+
+The `replay_npz.py` script replays a preprocessed NPZ in the MuJoCo viewer. If
+the NPZ contains `joint_names`, replay uses that order; otherwise, the joint
+array width must match the model's scalar joints in qpos order.
+
+```bash
+uv run scripts/motion/replay_npz.py --npz_file path/to/motion.npz
+
+# Loop at half speed with a custom model
+uv run scripts/motion/replay_npz.py \
+  --npz_file path/to/motion.npz \
+  --model_file path/to/scene.xml \
+  --loop \
+  --speed 0.5
+```
+
+Press `Space` to pause or resume, and close the viewer or press `Esc` to quit.

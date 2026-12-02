@@ -17,7 +17,7 @@ uv run train --algo flashsac --task g1_motion_tracking --sim newton
 
 owner 配置为 `src/unilab/conf/sac/task/g1_walk_flat/newton.yaml` 与
 `src/unilab/conf/flashsac/task/g1_motion_tracking/newton.yaml`。其他
-Newton owner 仍不在支持范围内，也不构成生产支持声明。public tensor lane
+Newton owner 仍不在支持范围内。public tensor lane
 提供 device-resident state views、frame/contact sensors、state widths、
 tensor stepping 与 authoritative selected-reset publication。Newton 也是
 Manager 批量 body-pair contact 读取的数值验收 backend：scene read plan 冷绑定
@@ -33,8 +33,8 @@ Newton。
 
 ## 安装
 
-Newton 运行时是 optional extra，钉定 Newton 1.5.1 与
-MuJoCo-Warp 3.11 / Warp 1.16 系列：
+Newton 运行时是 optional extra，钉定 Newton 1.5.1 与 MuJoCo-Warp 3.11，并要求
+Warp >=1.16（lockfile 中为 1.17.0）：
 
 ```bash
 # 源码 checkout：
@@ -44,9 +44,10 @@ uv sync --extra newton
 pip install "unilab[newton]"
 ```
 
-该 extra 精确钉定 `newton==1.5.1`、`mujoco-warp==3.11.0`、
-`mujoco==3.11.0`、`warp-lang==1.16.0`，并包含原生 ViewerGL 依赖
-（`pyglet>=2.1.6,<3`、`imgui-bundle>=1.92.0`）。`mujoco` 和 `mjwarp` extra
+该 extra 精确钉定 `newton==1.5.1`、`mujoco-warp==3.11.0` 和
+`mujoco==3.11.0`，要求 `warp-lang>=1.16.0`（`uv.lock` 解析为 1.17.0），并包含
+原生 ViewerGL 依赖（`pyglet>=2.1.6,<3`、`imgui-bundle>=1.92.0`）。`mujoco` 和
+`mjwarp` extra
 现使用 MuJoCo 4.0.1 版本线，依赖解析声明与 `newton` 明确互斥。请在独立环境
 中安装 Newton，不要与 `mujoco` 或 `mjwarp` extra 组合安装。
 
@@ -58,10 +59,10 @@ pip install "unilab[newton]"
   支持通道。
 - Python `>=3.10`（仓库支持范围为 3.10–3.13）。
 
-安装后可运行 unisim 仓库的 `scripts/check_newton_runtime.py` 做
+安装后可运行 unisim 仓库的 `scripts/diagnostics/check_newton_runtime.py` 做
 metadata 级探针（加 `--import` 显式导入原生运行时）。在 UniLab 侧，缺少
-Newton 运行时不是静默失败：顶层 CLI 在训练前检查 `newton` /
-`newton` 模块，缺失时 fail-closed 并给出安装提示（`src/unilab/cli.py`
+Newton 运行时不是静默失败：顶层 CLI 在训练前检查 `newton` 模块，缺失时
+fail-closed 并给出安装提示（`src/unilab/cli.py`
 的 `_check_runtime_requirements`）。
 
 ## 训练与评估

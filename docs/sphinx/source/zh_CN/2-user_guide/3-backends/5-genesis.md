@@ -6,19 +6,21 @@
 NumPy contract，物理与 learner 同进程运行——没有 worker 子进程，也没有
 IPC。
 
-当前状态：`GenesisBackend` 已实现并注册到 registry；`g1_walk_flat` 提供
-PPO 与 SAC owner 配置（`src/unilab/conf/{ppo,sac}/task/g1_walk_flat/genesis.yaml`），
-跨后端契约审计（`scripts/audit_sim2sim_contracts.py`）在两棵 algo 树上
+当前状态：`GenesisBackend` 已实现并注册到 registry。`g1_walk_flat` 提供 PPO
+与 SAC owner，`g1_motion_tracking` 提供 SAC 与 FlashSAC owner
+（`src/unilab/conf/{ppo,sac}/task/g1_walk_flat/genesis.yaml`、
+`src/unilab/conf/{sac,flashsac}/task/g1_motion_tracking/genesis.yaml`）。跨后端
+契约审计（`scripts/audit_sim2sim_contracts.py`）在两棵 `g1_walk_flat` algo 树上
 覆盖 mujoco↔genesis（结论 TRANSFERABLE）。支持等级为 **experimental**。
 现有证据：registry + owner YAML + compose/contract 覆盖，以及真机
 slow-lane env smoke
 （`tests/envs/locomotion/g1/test_g1_owner_contract.py`：compose →
 env 构造 → keyframe reset → 12 步有限稳定 → cleanup，覆盖 ppo 与 sac
-两棵树）。SAC cell 标记为 `Tested`——真机完整训练验证（2026-08-31，
-RTX 4090 / torch 2.8.0+cu128 / genesis-world 1.3.3：5000/5000
+两棵树）。SAC `g1_walk_flat` cell 标记为 `Tested`——真机完整训练验证
+（2026-08-31，RTX 4090 / torch 2.8.0+cu128 / genesis-world 1.3.3：5000/5000
 iterations，reward/mean 6.5 → 244.8，episode length → 987/1000，
-10.26M env steps / 224s wall time）加最终 checkpoint 的 record
-playback 验证；PPO cell 保持 `Configured`（尚无训练验证）。
+10.26M env steps / 224s wall time）加最终 checkpoint 的 record playback 验证。
+PPO walk 与 SAC/FlashSAC motion owner 保持 `Configured`，没有同等的完整训练证据。
 
 env 构造生命周期（#1383 已修复）：`ManagerBasedRlEnv` 构造期的 entity
 校验在 env 的 `materialize()` 钩子之前读取状态 getter，因此 adapter 的
@@ -66,9 +68,6 @@ materialize 冷路径补偿——热路径从不解析 XML：
   UniSim Genesis adapter tensor 生命周期之外。ROCm 上的 `gs.cuda` 与非 HIP
   CUDA 上的 `gs.amdgpu` 都因 runtime 不匹配而被拒绝；CPU、portable Genesis、
   Metal、MPS 或替代后端不会成为静默 fallback。
-- 仓库钉定的 torch 窗口（x86_64 上为 torch 2.8）：探针中
-  IMUSensor + contact-force 传感器组合在 torch 2.7 下崩溃（REPORT
-  §3.4/§8）。
 - 安装可选 extra（精确钉定 `genesis-world==1.3.3`）：
 
 ```bash
@@ -77,8 +76,9 @@ uv sync --extra genesis
 
 ## 训练与评估
 
-训练通过标准 CLI 选择 genesis owner（owner YAML compose、registry
-路由与 env 构造链路已在真机 slow-lane smoke 覆盖；尚无训练收敛证据）：
+训练通过标准 CLI 选择 genesis owner。owner YAML compose、registry 路由与 env
+构造链路已在真机 slow-lane smoke 覆盖。只有 SAC `g1_walk_flat` 具有上述完整
+运行验证；其他 configured owner 没有同等的收敛证据：
 
 ```bash
 # PPO

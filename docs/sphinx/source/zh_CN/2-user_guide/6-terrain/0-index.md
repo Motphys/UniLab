@@ -1,6 +1,8 @@
 # 地形
 
-地形支持目前通过 Go2 崎岖地形 owner 路径以及共享地形生成器进行说明。
+地形支持由共享生成器、scene 配置和 backend 物化契约提供。当前
+`src/unilab/conf` 下没有已注册 owner 声明 `env.scene.terrain`；以下示例是有
+生成器、物化和 Manager 运行时测试支撑的集成方式，不是现成任务 owner 的用法。
 
 ::::{grid} 1 1 2 2
 :gutter: 3

@@ -9,7 +9,8 @@ UniLab 的 `isaacsim` 后端在独立的 Python 3.11 worker 进程中运行 Isaa
 5.1.0 和 IsaacLab v2.3.0。管道传输生命周期 metadata，canonical
 qpos/qvel/control/reset arena 通过同 GPU CUDA IPC 传输。当前恢复边界是使用
 mapped entity scene 的 headless SAC `g1_walk_flat` training。原生
-interactive/record playback 仍是独立后续项，不属于本次训练支持声明。
+interactive/record 渲染协议已经实现，但已记录的真机 playback 尝试都在 renderer
+初始化前受阻，不属于本次训练支持声明。
 
 ## 运行时边界
 
@@ -48,10 +49,12 @@ mapped scene 使用 backend 默认 2 m 的网格克隆间距。可在 env 创建
 两倍的间距，避免相邻 clone 重叠。IsaacSim 会把生效间距和 environment origin
 回报给 host，host 检测到不一致时拒绝启动。
 
-当前 worker 支持 MJCF 材质化、批量 articulation 状态、位置 target 步进和
-masked root/joint reset，以及 Kit 原生 viewer 和 headless IsaacLab RGB camera。
-contact-force sensor、reset/interval domain randomization 和 host pre-step
-callback 仍不支持，并会 fail closed。
+当前 worker 支持 MJCF 材质化、批量 articulation 状态、位置 target 步进、
+masked root/joint reset、mapped-scene 接触传感器，以及 Kit 原生 viewer 和
+headless IsaacLab RGB camera。mapped scene 还声明了部分 reset domain
+randomization 与 interval body-force/body-torque randomization。当前 G1 owner
+仍禁用 PD-gain reset randomization，host pre-step callback 仍不支持；未支持的
+term 会 fail closed。
 
 使用顶层 CLI 选择 backend 和 owner：
 
@@ -64,9 +67,9 @@ uv run eval --algo sac --task g1_walk_flat --sim isaacsim \
   --load-run <run-id> --render-mode interactive training.play_env_num=1
 ```
 
-`record` 会在所选 run 目录写入 `play_video.mp4`。这些命令需要外部运行时和
-NVIDIA CUDA 设备。仓库已有上方的 headless SAC training 完整运行记录；原生
-playback 仍是独立验证，当前不声称稳定可用。
+`record` 协议的目标是在所选 run 目录写入 `play_video.mp4`。这些命令需要外部
+运行时和 NVIDIA CUDA 设备。仓库已有上方的 headless SAC training 完整运行记录；
+已记录的真机 playback 尝试在 renderer 初始化前失败，当前不声称稳定可用。
 
 ## Training Validation
 
@@ -133,7 +136,7 @@ uv run --active --no-project \
 | 渲染启动 | `AppLauncher` 冷路径模式选择 | mock worker 验证 none/record/interactive mode、尺寸和 graphics 握手 | env 材质化后不能切换 mode |
 | 离线 RGB | IsaacLab `Camera` + `CameraCfg` | 协议测试验证视频写入，并拒绝错误 shape、dtype 或均匀帧；当前真实主机在 camera 创建前崩溃 | 要求有限步数；真实 playback 成功前 renderer/playback 声明不提升 |
 | 交互窗口 | 非 headless Kit + `SimulationContext.set_camera_view` | 协议测试驱动一帧并将关闭窗口映射为 `RenderClosedError`；当前主机没有成功的有界 GUI 证据 | 显式 interactive 需要 display；无 display 时 `auto` 回退到 record |
-| Domain randomization | IsaacLab manager/event API | 未探测 | 非空不支持 plan 必须 fail-closed |
+| Domain randomization | mapped-scene 属性与 wrench 写入 | host 测试覆盖已声明的 reset 子集和 interval body force/torque；G1 owner 禁用 PD-gain reset DR | shared friction material 禁用 geom-friction DR；host pre-step callback 与未支持 term 会 fail closed |
 
 Importer 返回的 joint/body 顺序与 MJCF 文档顺序不同（例如左右分支交错）。
 worker 建立 name-to-index 映射并重排所有状态和控制数组；按位置假设顺序会

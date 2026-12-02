@@ -6,21 +6,22 @@
 contract on top of it, so physics shares the training process with the
 learner — no worker subprocess, no IPC.
 
-Current status: `GenesisBackend` is implemented and registered; `g1_walk_flat`
-ships PPO and SAC owner configs
-(`src/unilab/conf/{ppo,sac}/task/g1_walk_flat/genesis.yaml`), and the cross-backend
-contract audit (`scripts/audit_sim2sim_contracts.py`) covers the
-mujoco/genesis pair in both algo trees (verdict TRANSFERABLE). Support level
-is **experimental**. Evidence: registry + owner YAML + compose/contract
-coverage, plus a real-machine slow-lane env smoke
+Current status: `GenesisBackend` is implemented and registered. `g1_walk_flat`
+ships PPO and SAC owners, and `g1_motion_tracking` ships SAC and FlashSAC owners
+(`src/unilab/conf/{ppo,sac}/task/g1_walk_flat/genesis.yaml`,
+`src/unilab/conf/{sac,flashsac}/task/g1_motion_tracking/genesis.yaml`). The
+cross-backend contract audit (`scripts/audit_sim2sim_contracts.py`) covers the
+mujoco/genesis pair for both `g1_walk_flat` algo trees (verdict TRANSFERABLE).
+Support level is **experimental**. Evidence: registry + owner YAML +
+compose/contract coverage, plus a real-machine slow-lane env smoke
 (`tests/envs/locomotion/g1/test_g1_owner_contract.py`: compose -> env
 construction -> keyframe reset -> 12 finite steps -> cleanup, run for both
-the ppo and sac trees). The SAC cell is marked `Tested` after a full
-real-machine training validation (5000/5000 iterations on 2026-08-31, RTX
+the ppo and sac trees). The SAC `g1_walk_flat` cell is marked `Tested` after a
+full real-machine training validation (5000/5000 iterations on 2026-08-31, RTX
 4090 / torch 2.8.0+cu128 / genesis-world 1.3.3: reward/mean 6.5 -> 244.8,
 episode length -> 987/1000, 10.26M env steps in 224 s wall time) plus record
-playback validation on the final checkpoint; the PPO cell stays `Configured`
-(no training validation yet).
+playback validation on the final checkpoint. The PPO walk and SAC/FlashSAC
+motion owners stay `Configured` without equivalent full-training evidence.
 
 Env-construction lifecycle (fixed in #1383): entity validation during
 `ManagerBasedRlEnv` construction reads state getters before the env's
@@ -71,9 +72,6 @@ compensates on the materialize cold path — hot paths never parse XML:
   Genesis adapter tensor lifecycle. On ROCm, `gs.cuda` is rejected as a runtime
   mismatch; on non-HIP CUDA, `gs.amdgpu` is likewise rejected. CPU, portable
   Genesis, Metal, MPS, and substitute backends are never silent fallbacks.
-- The repository's pinned torch window (torch 2.8 on x86_64): the
-  IMUSensor + contact-force sensor combination crashed under torch 2.7 in
-  the probe (REPORT §3.4/§8).
 - Install the optional extra (pins `genesis-world==1.3.3` exactly):
 
 ```bash
@@ -82,9 +80,10 @@ uv sync --extra genesis
 
 ## Training and Evaluation
 
-Training selects the genesis owner through the canonical CLI (owner YAML
-compose, registry routing, and env construction are covered by the
-real-machine slow-lane smoke; there is no training-convergence evidence yet):
+Training selects the genesis owner through the canonical CLI. Owner YAML
+compose, registry routing, and env construction are covered by the real-machine
+slow-lane smoke. Only SAC `g1_walk_flat` has the full-run validation described
+above; the other configured owners do not have equivalent convergence evidence:
 
 ```bash
 # PPO

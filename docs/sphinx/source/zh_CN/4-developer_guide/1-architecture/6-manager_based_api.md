@@ -4,14 +4,19 @@ UniLab 采用“社区兼容 API + UniLab Torch runtime”：manager-facing 模�
 function/class term、生命周期和顺序语义以固定的 mjlab 1.6.0 source 为基线；数值实现使用
 Torch，并保留现有 `TorchEnvState`、Hydra owner YAML、`SimBackend`、registry 与 IPC contract。
 
-当前 tensor-runtime 决策见
-{doc}`/adr/ADR-0011-torch-only-manager-based-runtime`；已被取代的兼容矩阵和机械迁移
-示例仅作为历史背景保留在
+当前 tensor-runtime 结构基线见
+{doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`；
+{doc}`/adr/ADR-0011-torch-only-manager-based-runtime` 已被其取代。更早的兼容矩阵和
+机械迁移示例仅作为历史背景保留在
 {doc}`/adr/ADR-0006-community-manager-api-on-numpy-runtime`。
 
 ## 不变量
 
 - 公共 manager 结构优先保持社区语义；不为局部性能制造 UniLab-only term API。
+- Manager-Based 是唯一生产 task runtime。`make_manager_based_rl_env()` 提供共享构造
+  路径；task-owned factory/subclass（例如 `G1WalkManagerBasedEnv`）必须继续复用
+  `ManagerBasedRlEnv` 及其 Manager 生命周期，不得注册绕过 Manager 的第二套 direct
+  runtime。
 - Production task 只从 Hydra owner YAML 配置：YAML 完整声明 manager/group/term、具体 cfg
   `_target_`、dotted callable、params、weight 与 observation mapping；Registry 冷路径将其
   物化为 plain typed cfg，Python 不保留 task config mirror。

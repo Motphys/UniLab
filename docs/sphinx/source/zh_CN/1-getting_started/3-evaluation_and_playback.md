@@ -19,14 +19,14 @@ uv run demo dance
 渲染模式：
 
 - `interactive` — 打开查看器窗口（macOS Motrix 上的默认值）。
-- `record` — 将 MP4 写入 `runs/<run>/playback/`。
+- `record` — 在所选 run 目录中写入 `play_video.mp4`。
 - `viser` — 在基于浏览器的 viser viewer 中展示回放
   （支持所有具备 physics-state playback 的后端：`mujoco`、`mjwarp`、`newton`、`drake`、`superdex`）。
 - `none` — 跳过渲染，仅计算指标。
 
-当使用 `--sim mujoco --render-mode interactive` 时，`uv run eval` 会直接启动
-`play_interactive.py` MuJoCo viewer。该模式只 rollout 一个环境以保持相机和交互控制；
-`training.play_env_num` 在此模式下会被忽略。
+当使用 `--sim mujoco` 或 `--sim mjwarp` 并指定 `--render-mode interactive` 时，
+`uv run eval` 会直接启动 `play_interactive.py` MuJoCo viewer。该模式只 rollout
+一个环境以保持相机和交互控制；`training.play_env_num` 在此模式下会被忽略。
 
 当使用 `--sim mujoco` / `--sim mjwarp --render-mode viser` 时，`uv run eval` 改为启动
 `play_viser.py`，在 `http://localhost:8080` 提供浏览器回放（可通过 `viser.*`
@@ -44,8 +44,7 @@ uv run demo dance
 
 `src/unilab/scripts/play_interactive.py` 是通用 MuJoCo viewer 入口，适合 PPO、APPO、
 SAC 和 FlashSAC 的策略可视化。它使用 `--algo / --task / --sim`
-选择算法和 owner config；无论 `--sim` 选择 MuJoCo 还是 Motrix，窗口都使用
-`mujoco.viewer` 可视化，`--sim` 只决定读取哪份配置。
+选择算法和 owner config；窗口始终使用 `mujoco.viewer`，`--sim` 只决定读取哪份配置。
 
 ```bash
 # 使用 owner config 中的 interactive.action_mode；全局默认是 zero action

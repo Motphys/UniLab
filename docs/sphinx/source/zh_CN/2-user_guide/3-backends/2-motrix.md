@@ -28,8 +28,9 @@ Motrix 是一个可选后端，通过 `motrix` extra 安装。该 extra 委托�
 `unisim-core[motrix]`，runtime 版本固定在 UniSim 的 `pyproject.toml`
 中，适配层位于 `unisim.backend.motrix` 下。
 
-Motrix 是 CPU-authoritative packed HOST_BRIDGE 后端。issue #2054 将其恢复
-进 tensor-only Manager runtime，当前包含这些 canonical workload：
+Motrix 是 CPU-authoritative packed HOST_BRIDGE 后端。已配置的 owner 包括
+`go2_joystick_flat`（PPO/APPO）、`g1_walk_flat`（PPO/SAC/FlashSAC）和
+`g1_motion_tracking`（PPO/APPO/SAC/FlashSAC）。示例命令：
 
 ```bash
 uv run --extra motrix train --algo appo --task go2_joystick_flat --sim motrix
@@ -37,9 +38,8 @@ uv run --extra motrix train --algo sac --task g1_walk_flat --sim motrix
 uv run --extra motrix train --algo flashsac --task g1_motion_tracking --sim motrix
 ```
 
-其他 Motrix owner 仍不在支持范围内，也不构成生产支持声明。
-Go2 APPO owner 是已恢复的 configured 训练路径；当前证据仅限 bounded smoke
-training，不构成性能 benchmark。
+各 algorithm/task 组合的证据等级以生成的支持矩阵为准。Go2 APPO owner 的当前证据
+仅限 bounded smoke training，不构成性能 benchmark。
 
 public tensor lifecycle 提供：
 

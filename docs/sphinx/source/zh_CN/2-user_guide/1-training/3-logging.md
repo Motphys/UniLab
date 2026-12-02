@@ -31,8 +31,9 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco
 | SAC | `logs/sac/<TaskName>/` | `src/unilab/conf/sac/config.yaml` |
 | FlashSAC | `logs/flash_sac/<TaskName>/` | `src/unilab/conf/flashsac/config.yaml` |
 
-单个 run 目录名为 `YYYY-MM-DD_HH-MM-SS_<sim_backend>`，例如
-`2026-03-09_18-30-00_mujoco`。常见产物包括 `run_config.json`、
+单 rank run 目录名为 `YYYY-MM-DD_HH-MM-SS_<sim_backend>`，例如
+`2026-03-09_18-30-00_mujoco`；自动命名的多 rank run 还会追加 `_gpuxN`。
+常见产物包括 `run_config.json`、
 `run_summary.json`、checkpoint，以及该 run 产生时的 `play_video.mp4`。
 
 启用 W&B：
@@ -44,22 +45,22 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
 ```
 
 共享配置字段包括 `training.wandb_project`、`training.wandb_entity`、
-`training.wandb_group`、`training.wandb_name`、`training.wandb_tags`、
-`training.wandb_notes` 和 `training.wandb_mode`。`ExperimentTracker` 会写
+`training.wandb_group`、`training.wandb_job_type`、`training.wandb_name`、
+`training.wandb_tags`、`training.wandb_notes` 和 `training.wandb_mode`。`ExperimentTracker` 会写
 `run_config.json` 与 `run_summary.json`；RSL-RL PPO 在 W&B 模式下还会接管
 RSL-RL writer。MuJoCo run 若产生 `play_video.mp4`，该视频会上传至 W&B。
 
 ## Manager-Based reward 指标
 
 Manager-Based 环境把结构化指标放在 `info["log"]` 中。reward 分项的路径因训练
-技术栈而异：off-policy run（SAC / FlashSAC / APPO）通过 `info["reward_components"]`
-发布每个 term 的值并记录为 `reward/<term>`；RSL-RL PPO 路径不发出分项 reward
-key——其 TensorBoard 输出是原生聚合指标（`Loss/*`、`Perf/*`、`Policy/*`、
-`Train/*`）加 episode 级 UniLab key。reward 相关 key 的契约如下：
+技术栈而异：SAC/FlashSAC off-policy run 通过 `info["reward_components"]` 发布每个
+term 的值并记录为 `reward/<term>`；RSL-RL PPO 与当前 Manager-Based APPO 不发出
+分项 reward key。PPO 的 TensorBoard 输出是原生聚合指标（`Loss/*`、`Perf/*`、
+`Policy/*`、`Train/*`）加 episode 级 UniLab key。reward 相关 key 的契约如下：
 
 | Key | 归属 | 含义 |
 | --- | --- | --- |
-| `reward/<term>` | UniLab `RewardManager`，经 off-policy 日志栈 | 当前 reward 计算的分项诊断：`raw_value * weight` 在所有 env 上的平均值，不经过 `dt` 缩放。由 SAC / FlashSAC / APPO run 发出；PPO（rsl-rl）路径不发出 |
+| `reward/<term>` | UniLab `RewardManager`，经 off-policy 日志栈 | 当前 reward 计算的分项诊断：`raw_value * weight` 在所有 env 上的平均值，不经过 `dt` 缩放。由 SAC / FlashSAC run 发出；PPO 与当前 Manager-Based APPO 不发出 |
 | `Train/mean_reward` | RSL-RL PPO 原生 logger | 已完成 episode return 的聚合平均值；查看整体训练进度使用它 |
 | `Train/mean_episode_length` | RSL-RL PPO 原生 logger | 已完成 episode 长度的聚合平均值 |
 | `Episode_Termination/<term>` | UniLab `TerminationManager` | 本次 reset 的 env 中触发该 termination term 的数量；这是独立诊断，不是 reward |
@@ -140,9 +141,9 @@ APPO 出现。
 
 ### 旧 run 的 tag 对照
 
-历史 TensorBoard event 不会被重写。unilab-rl 1.4.1 及以后的 run 使用下列
-canonical tag（权威定义：`unilab.rl.logging.metric_schema`，完整迁移表见原 unilab_rl
-仓库的 `docs/metrics.md`）；打开旧 run 时仍会看到已退役的旧名：
+历史 TensorBoard event 不会被重写。最初由 unilab-rl 1.4.1 及以后版本生成的 run
+使用下列 canonical tag（当前权威定义：`unilab.rl.logging.metric_schema`）；打开旧
+run 时仍会看到已退役的旧名：
 
 | 旧 tag | 新 tag | 说明 |
 | --- | --- | --- |
@@ -177,14 +178,14 @@ Metric 元数据与 runtime manifest 是两个独立版本命名空间。生产�
 | 命名空间 | 当前值 | 存储位置 |
 | --- | ---: | --- |
 | TensorBoard / W&B metric schema | `metric_schema_version = 1` | `run_summary.json` 顶层 |
-| Runtime 进程 / 设备 / IPC manifest | `runtime_manifest.schema_version = 1` | 内嵌 runtime manifest |
+| Runtime 进程 / 设备 / IPC manifest | `runtime_manifest.schema_version = 2` | 内嵌 runtime manifest |
 | 长时间 soak 监控 artifact | `schema_version = "0.3.0"` | soak JSON artifact |
 
 三个值刻意相互独立：soak 监控 artifact 升级不代表 metric 语义变化，metric schema
 升级也不会让所有 runtime-manifest 字段失效。当前 soak monitor 只接受 metric schema 1、
-runtime-manifest schema 1 与 soak artifact `0.3.0`。
+runtime-manifest schema 2 与 soak artifact `0.3.0`。
 
-Runtime-manifest v1 冻结 UniLab 已经消费的公开配置与生命周期字段：inference ring
+Runtime-manifest v2 冻结 UniLab 已经消费的公开配置与生命周期字段：inference ring
 容量、collector metric interval、`collector_backend_device`、inference-flight 计数、
 replay-ingress 计数/耗时，以及存在该预算时的 CUDA inference IPC event 数。
 `collector_backend_device` 在 completed manifest 中必填；只有 backend 本身不需要加速器
@@ -210,7 +211,7 @@ Soak artifact `0.3.0` 顶层新增两个异常 shutdown 字段。通过时
 `shutdown` 在 producer 可用时保存原始 host-only
 `runtime_manifest.shutdown` mapping；teardown 无法生成诊断时为 `null`。
 Producer shutdown snapshot 是 best-effort：它只追加到原始 soak failure
-reason 之后，绝不替换原始错误。runtime-manifest v1 的 `shutdown` mapping
+reason 之后，绝不替换原始错误。runtime-manifest v2 的 `shutdown` mapping
 仍保持 opaque，因此该 soak artifact 契约不会把 producer 自有诊断扩展变成
 稳定字段。
 

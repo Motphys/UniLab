@@ -8,7 +8,7 @@
 :::{grid-item-card} 快速演示
 :link: 1-quick_demo
 :link-type: doc
-克隆仓库、同步 Motrix 依赖、运行 PPO，然后进行评估或演示。
+克隆仓库、同步 MuJoCo 依赖、运行 PPO，然后进行评估或演示。
 :::
 
 :::{grid-item-card} 安装

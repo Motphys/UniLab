@@ -33,8 +33,7 @@ cd UniLab
 uv python install 3.13
 ```
 
-UniLab 支持 Python `3.10` 到 `3.13`；主环境推荐使用 `3.13`。issue #1811
-期间，外部 worker 后端不属于 scoped Manager runtime。
+UniLab 支持 Python `3.10` 到 `3.13`；主环境推荐使用 `3.13`。
 
 选择一条核心安装路径：
 
@@ -96,7 +95,6 @@ ROCm / XPU profile 请优先使用上面的 uv 路径。机器人 mesh 和纹理
 - [机器人网格与纹理](https://huggingface.co/datasets/unilabsim/unilab-robots)
 - [动作片段](https://huggingface.co/datasets/unilabsim/unilab-motions)
 - [场景](https://huggingface.co/datasets/unilabsim/unilab-scenes)
-- [抓取缓存](https://huggingface.co/datasets/unilabsim/unilab-caches)
 - [Demo checkpoint](https://huggingface.co/datasets/unilabsim/unilab-checkpoints)
 
 机器人 asset 可通过 `uv run unilab-pull-assets` 预拉取。中国大陆用户在默认
@@ -104,45 +102,47 @@ Hugging Face endpoint 无法访问时，可设置 `HF_ENDPOINT=https://hf-mirror
 
 ## 后端 Extras
 
-当前 tensor-only Manager runtime 暴露五个生产后端（`mujoco`、`mjwarp`、
-`genesis`、`newton`、`motrix`），另有一个 scoped Drake owner。各自的仿真依赖
-均为可选。
+当前 CLI 可路由十个后端名称：`mujoco`、`mjwarp`、`genesis`、`newton`、
+`motrix`、`mtxwarp`、`superdex`、`drake`、`isaacsim` 和 `isaacgym`。各自的
+仿真依赖均为可选。名称可路由并不代表任务受支持；每个算法/任务/后端组合的
+证据等级请查看生成的支持矩阵。
 
 ```bash
 # 可组合的 MuJoCo 4.0 版本线后端：
-uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix
+uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix --extra mtxwarp
 
-# Newton 使用 MuJoCo 3.11，需与上面一组分开同步：
+# Newton 和 SuperDex 使用 MuJoCo 3.11，需与上面一组分开同步：
 uv sync --extra newton
+uv sync --extra superdex
 ```
 
 | 后端 | 安装路径 | 重要前置条件 |
 | --- | --- | --- |
 | MuJoCo | `make setup` 或 `uv sync --extra mujoco` | Python >=3.11；在可用平台上安装预编译 `mjbatch-uni==0.3.3` wheel |
 | MJWarp | `uv sync --extra mujoco --extra mjwarp` | Python >=3.11 与 NVIDIA CUDA；单 GPU 主机默认使用当前 CUDA 设备，多卡拓扑仍需显式配置 |
-| Genesis | `uv sync --extra genesis` | 已验证路径使用 Linux x86_64、NVIDIA GPU 及固定版本 torch/Genesis |
+| Genesis | `uv sync --extra genesis` | Linux x86_64 + NVIDIA CUDA；Linux ROCm 使用 HIP Torch 和 exact `gs.amdgpu`（见下方 ROCm 说明） |
 | Newton | `uv sync --extra newton` | Linux CUDA，并钉定 newton / MuJoCo-Warp / Warp 版本；需与 `mujoco`、`mjwarp` 使用独立环境 |
 | Motrix | `uv sync --extra motrix` | CPU-authoritative MotrixSim 与 packed Torch HOST_BRIDGE 传输 |
+| Motrix Warp | `uv sync --extra mtxwarp` | Linux x86_64 + NVIDIA CUDA 上的 CUDA-resident MotrixSim |
+| SuperDex | `uv sync --extra superdex` | Linux x86_64 上的 Python 3.12 或 3.13；当前 scoped 到已配置的 PPO `go2_joystick_flat` owner，并与 MuJoCo 4.0 版本线 extras 分开安装 |
 | Drake | `make setup-drake` | 本地 Drake C++ 前缀与 DrakeUni native batch extension；当前 scoped 到 PPO `go2_joystick_flat` |
+| IsaacGym | `bash scripts/tools/setup_isaacgym_env.sh` | Linux CUDA 上隔离的外部 Python 3.8 IsaacGym Preview 4 worker |
+| IsaacSim | `bash scripts/tools/setup_isaacsim_env.sh` | Linux CUDA 上隔离的外部 Python 3.11 IsaacSim/IsaacLab worker |
 
-CUDA-resident MotrixSim 运行时另有安装包路径：`uv sync --extra
-mtxwarp`（委托 UniSim 的 CUDA MotrixSim extra；Linux x86-64 + NVIDIA
-CUDA）。UniLab 侧统一使用 `mtxwarp` 命名；上游 extra 改名对齐见
-unilabsim/unisim#578。
-
-`isaacgym`、`isaacsim` 与 `superdex` 适配器在 issue #1811 期间由
-`unisim-core` 暂时搁置。它们的 extras 和历史后端页面不构成生产支持声明；
-在提供新的 capability、parity 与支持矩阵证据之前，UniLab train/eval CLI
-会直接拒绝这些后端。
+UniLab 侧统一使用 `mtxwarp` 命名 CUDA-resident MotrixSim；上游 extra 改名
+对齐见 unilabsim/unisim#578。
 
 runtime 变量、渲染器要求和验证命令见 scoped 后端页面：
 
 - {doc}`MuJoCo <../2-user_guide/3-backends/1-mujoco>`
-- {doc}`MJWarp <../2-user_guide/3-backends/0-index>`
+- {doc}`MJWarp 与 Motrix Warp <../2-user_guide/3-backends/0-index>`
 - {doc}`Genesis <../2-user_guide/3-backends/5-genesis>`
 - {doc}`Newton <../2-user_guide/3-backends/7-newton>`
 - {doc}`Motrix <../2-user_guide/3-backends/2-motrix>`
+- {doc}`SuperDex <../2-user_guide/3-backends/8-superdex>`
 - {doc}`Drake <../2-user_guide/3-backends/6-drake>`
+- {doc}`IsaacGym <../2-user_guide/3-backends/3-isaacgym>`
+- {doc}`IsaacSim <../2-user_guide/3-backends/4-isaacsim>`
 
 ## 算法 Extras
 
@@ -216,8 +216,8 @@ ROCm 配置档。`make sync-xpu` 会同步 scoped 后端依赖但不安装默认
 
 ROCm 说明：
 
-- `make sync-rocm` 要求 ROCm `>= 7.1`，并按仓库的 ROCm 依赖文件安装对应的 PyTorch
-  wheel。
+- `make sync-rocm` 从仓库配置的 `rocm7.2` 索引安装钉定的 `torch==2.14.0`
+  和 `triton-rocm==3.8.0`。
 - 它会把 `pyproject.rocm.toml` / `uv.rocm.lock` 激活为当前的 `pyproject.toml` /
   `uv.lock`，因此之后可以直接运行裸 `uv run ...`。
 - 切回默认 CUDA / macOS 配置档时，运行 `git restore -- pyproject.toml uv.lock`，然
@@ -242,7 +242,7 @@ ROCm 说明：
 
   ```bash
   pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/rocm7.2
-  pip install unilab
+  pip install "unilab[unirl]"
   ```
 
 Intel XPU 说明：

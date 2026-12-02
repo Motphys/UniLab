@@ -6,25 +6,25 @@ SAC 与 FlashSAC 会在探测环境或构造 learner 之前解析所有面向进
 边界的数据以及显存预算不可能满足的组合，都会在 collector 或 learner 进程
 启动前失败。
 
-该契约只覆盖当前 scoped 单 GPU off-policy runtime；它不是自动调参器，也不
-提供多 GPU scaling。
+这些有边界的设置按 rank 解析。当前 scoped 显存预算与生产证据仅覆盖单 GPU；
+SAC/FlashSAC 的数据并行设备放置见各算法页。
 
-## Owner 默认值与边界
+## 解析器默认值与边界
 
-| 设置 | 默认值 | 有效范围或约束 |
+| 设置 | 未配置时的默认值 | 有效范围或约束 |
 | --- | ---: | --- |
 | `training.inference_slot_capacity` | `1` | 正整数，最大 `16` |
 | `training.collector_metrics_interval` | `1` | 正整数，最大 `10000` |
 | `training.replay_ingress_depth` | `2` | 正整数，最大 `16` |
 | `training.replay_ingress_slot_rows` | `null` | `1` 到 `algo.num_envs`；`null` 表示 `algo.num_envs` |
-| `training.cuda_process_sharing` | `null` | `null` 或 device-resident CUDA 后端（`mjwarp`、`mtxwarp`）单 rank 显式 `mps` |
+| `training.cuda_process_sharing` | `null` | `null` 或 device-resident CUDA 后端（`mjwarp`、`mtxwarp`）按 rank 显式 `mps` |
 | Learner 每次同步的行数 | `algo.batch_size * algo.updates_per_step` | 受 CUDA 显存预算约束 |
 
 除 `training.cuda_process_sharing` 外，所有值必须是精确的正整数。布尔值、字符串、
 浮点数、零和负数都会 fail closed。`training.cuda_process_sharing` 只接受 `null`
-或显式字符串 `mps`。G1 Motion Tracking / MJWarp owner 仅有意将
-`collector_metrics_interval` 覆盖为 `100`；其他 tensor-runtime 默认值仍保持
-上表所示。
+或显式字符串 `mps`。仓库内置的 SAC 与 FlashSAC owner config 将
+`collector_metrics_interval` 设为 `32`，覆盖解析器回退值 `1`；G1 Motion Tracking /
+MJWarp owner 将其设为 `100`。其他解析器默认值仍保持上表所示。
 
 ## 设备语义与解析
 
@@ -133,7 +133,8 @@ Runtime manifest 记录审计 run 所需的有效证据：
 - `tensor_memory_budget` 记录 CUDA inference、replay storage、replay ingress、
   learner batch 与 workspace 的组合预算计算。
 - owner 显式请求 `mps` 时，`cuda_process_sharing` 记录已验证的
-  execution-sharing 证据；默认 `null` 模式下该字段不存在。
+  execution-sharing 证据。默认 `null` 模式仍会记录 best-effort 的环境级 host 状态，
+  包括透明运行的环境级 daemon；详见 {doc}`7-tensor_runtime_production`。
 
 预算决策在 spawn 前写入 manifest。如果不安全的组合被拒绝，错误会指出具体
 设置，且相关进程不会被启动。

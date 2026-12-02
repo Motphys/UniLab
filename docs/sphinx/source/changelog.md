@@ -13,6 +13,20 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- Refreshed the bilingual documentation against the current CLI, owner configs,
+  backend support evidence, training/runtime behavior, Sim2Sim and Sim2Real
+  contracts, and extension workflows. Corrected stale commands, dependency
+  constraints, and support claims; repaired Sphinx navigation and API
+  references; and added verified motion preprocessing and playback guidance.
+  按当前 CLI、owner 配置、后端支持证据、训练与运行时行为、Sim2Sim/Sim2Real
+  契约及扩展流程更新双语文档。修正过时命令、依赖约束与支持声明，修复 Sphinx
+  导航和 API 引用，并补充经过验证的运动数据预处理与回放指南
+  （[#2671](https://github.com/Motphys/UniLab/issues/2671)）。
+
 ## 1.6.4 (2026-11-28)
 
 ### Added / 新增

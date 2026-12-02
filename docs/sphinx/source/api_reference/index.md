@@ -24,7 +24,7 @@ read this section on the live site.
 :link: base/index
 :link-type: doc
 The contracts everything else depends on: `TorchEnv`, `SimBackend`,
-`Registry`, and `Scene`.
+`registry`, and `SceneCfg`.
 :::
 
 :::{grid-item-card} 🧪 `unilab.envs`
@@ -65,10 +65,10 @@ Runtime helpers, reward bookkeeping, runner orchestration.
 Shared-memory rollout and replay primitives in `unilab.rl.runtime`.
 :::
 
-:::{grid-item-card} 🧮 `unilab.backend`
+:::{grid-item-card} 🧮 `unisim.backend`
 :link: backend/index
 :link-type: doc
-MuJoCo and Motrix adapters that implement `SimBackend`.
+UniSim-owned simulation adapters that implement `SimBackend`.
 :::
 
 ::::
@@ -135,7 +135,6 @@ backend/index
 :hidden:
 :caption: Subsystems
 
-dr/index
 terrains/index
 visualization/index
 utils/index

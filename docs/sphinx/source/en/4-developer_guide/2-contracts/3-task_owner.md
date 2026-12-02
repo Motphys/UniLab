@@ -2,7 +2,9 @@
 
 Task owner YAML is the identity of a composed task/backend/algorithm path. The
 contract is recorded in
-{doc}`/adr/ADR-0003-task-owner-and-config-compose-contract`.
+{doc}`/adr/ADR-0003-task-owner-and-config-compose-contract`; composition from a
+same-directory `base.yaml` and backend leaf is defined by
+{doc}`/adr/ADR-0023-task-sim-owner-inherits-same-directory-base-only`.
 
 ## Owner Paths
 
@@ -15,9 +17,14 @@ contract is recorded in
 
 - Use public CLI flags to switch backend, for example
   `uv run train --algo ppo --task go2_joystick_flat --sim mujoco` or
-  `uv run train --algo ppo --task go2_joystick_flat --sim mujoco`.
+  `uv run train --algo sac --task g1_walk_flat --sim mjwarp`.
 - For off-policy entrypoints, `--algo <algo>` selects the per-algorithm config
   tree; the owner YAML path is `src/unilab/conf/<algo>/task/<task>/<backend>.yaml`.
+- Every task directory has a `base.yaml` holding the shared task contract. Each
+  backend leaf lists only `/task/<task>/base` and `_self_` in `defaults`; it must
+  not inherit another backend leaf. The base is not a trainable entrypoint. The
+  leaf directly owns `training.task_name`, `training.sim_backend`, and explicit
+  backend-specific differences.
 - `training.sim_backend` is an identity field inside the selected owner YAML. It
   is not an independent backend switch.
 - Backend-specific reward, env, scene, and algorithm differences belong in the

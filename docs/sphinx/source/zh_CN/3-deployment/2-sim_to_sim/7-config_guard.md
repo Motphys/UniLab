@@ -1,51 +1,90 @@
 # 跨后端配置守卫
 
-跨后端回放（在一个后端训练、到另一个后端 `eval`）时，UniLab 会自动校验目标后端配置与训练时的策略契约是否兼容，避免用错配置静默加载出行为异常的策略。整个过程无需手动干预。
+使用另一个 owner 回放 checkpoint 时，UniLab 会把目标配置与训练时捕获的策略契约进行比较。
+检查在创建环境前执行；checkpoint 加载时还有第二层维度检查。两项检查都不能证明物理或
+reward 一致性。
 
-## 一个可成功回放的例子
+## 仓库测试覆盖的示例
 
-`go2_joystick_flat` 的 MuJoCo 与 Motrix owner 在守卫字段上完全一致，因此跨后端回放可以直接通过：
+`g1_walk_flat` 的 MuJoCo 和 Genesis owner 在受守卫字段上保持一致。该组合由
+`tests/training/test_sim2sim_resolver.py` 和只读 owner 审计共同覆盖：
 
 ```bash
-# 1) MuJoCo 训练，产生 checkpoint
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco
+# 先用 MuJoCo 训练，再用 Genesis 回放生成的 run。
+uv run train --algo ppo --task g1_walk_flat --sim mujoco
+uv run eval --algo ppo --task g1_walk_flat --sim genesis --load-run -1
 
-# 2) Motrix 跨后端回放同一个 checkpoint —— 守卫校验通过，正常播放
-uv run eval  --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
+# 不创建环境，审计组合后的 PPO owner。
+uv run scripts/audit_sim2sim_contracts.py --trees ppo
 ```
 
-## 生效链路
+审计当前会对 MuJoCo/Genesis 组合输出 `TRANSFERABLE`。这只表示脚本比较的字段一致。如果
+最新 run 不是预期的源 run，应使用显式 run ID，而不是 `-1`。
 
-1. **训练时**：`ExperimentTracker` 把决定策略 I/O 的契约字段快照进 `run_config.json` 的 `contract_snapshot`（不改动 checkpoint 格式，历史 checkpoint 天然兼容）。
-2. **回放时**：`eval` 读取 `--sim` 指定的**目标后端** owner 配置（如 `src/unilab/conf/ppo/task/go2_joystick_flat/motrix.yaml`），并注入 `training.play_only=true`。若该任务没有所请求后端的 owner 配置，`eval` 会回退到同任务的兄弟后端 owner，并通过 ALLOWLIST 中的 `training.sim_backend` override 重新指定目标后端（`train` 仍要求 owner 配置必须存在）；下面的守卫链路不受影响。
-3. **建 env 前**：各 play 入口（rsl_rl / appo / sac / flashsac）调用 `resolve_sim2sim_config`，把目标配置与源 run 的契约快照逐字段比对。
-4. **加载权重时**：`policy_load_dim_guard` 包裹 checkpoint 加载，把底层 tensor 维度不匹配的晦涩报错重抛为清晰的 sim2sim 诊断。
+## 守卫链路
 
-## 守卫的字段
+1. **训练：** `ExperimentTracker.start()` 在 run 的 checkpoint 旁写入
+   `run_config.json`，其中包含由 `extract_contract_snapshot` 提取的
+   `contract_snapshot`。checkpoint 张量不会被改写。PPO 的默认位置是
+   `logs/rsl_rl_ppo/<TaskName>/<run>/run_config.json`。
+2. **Owner 选择：** `eval` 组合 `--algo`、`--task` 和 `--sim` 选定的目标，并注入
+   `training.play_only=true`。在普通训练脚本的 eval 路由上，目标 owner 缺失时可以回退到
+   兄弟 owner，并在内部重新应用请求的后端；训练没有这种回退。契约预检仍会执行，该回退
+   不构成任务支持声明，也不保证适用于每个专用 viewer 路由。
+3. **创建环境前：** PPO/APPO/SAC/FlashSAC 回放调用 `resolve_sim2sim_config`，传入源 run
+   目录和目标配置。
+4. **加载权重：** `policy_load_dim_guard` 把 checkpoint 张量大小不匹配转换为 sim2sim
+   诊断；无关的加载错误保持原样抛出。
 
-守卫按 dotted path 分三档（定义见 `src/unilab/utils/sim2sim.py`）：
+## 受守卫字段
 
-| 档位 | 行为 | 字段 |
+权威列表位于 `src/unilab/utils/sim2sim.py`。
+
+| 档位 | 行为 | 当前字段 |
 |---|---|---|
-| **DENYLIST** | 差异即 `CrossBackendIncompatibleError`，中断 | `algo.obs_groups`、Manager-Based `env.observations` / `env.actions` / policy 与 critic group mapping、`algo.actor.hidden_dims` / `algo.critic.hidden_dims`、`algo.actor.obs_normalization` / `algo.critic.obs_normalization` / `algo.obs_normalization`、`env.commands.motion.params.sampling_mode`，以及历史快照键 `env.control_config.action_scale`（当前 owner 配置已不声明） |
-| **WARNING_LIST** | 仅打印 warning，继续 | `reward.*`、`env.control_config.simulate_action_latency` |
-| **ALLOWLIST** | 自由覆盖，不检查 | `training.sim_backend`、`env.scene`、`training.play_steps`、`env.noise_config` |
+| **DENYLIST** | 严格模式下，值不匹配会抛出 `CrossBackendIncompatibleError` | `algo.obs_groups`；`env.observations`；`env.actions`；`env.policy_observation_group`；`env.critic_observation_group`；`env.control_config.action_scale`；`env.ctrl_dt`；`env.commands.vel_limit`；`env.commands.motion.params.sampling_mode`；`algo.actor.hidden_dims`；`algo.critic.hidden_dims`；`algo.actor.obs_normalization`；`algo.critic.obs_normalization`；`algo.obs_normalization` |
+| **WARNING_LIST** | 打印 warning 后继续 | `reward.scales`、`reward.base_height_target`、`reward.max_tilt_deg`、`reward.min_base_height`、`env.control_config.simulate_action_latency` |
+| **ALLOWLIST** | 不写入快照 | `training.sim_backend`、`env.scene`、`training.play_steps`、`env.noise_config` |
 
-## 当 DENYLIST 字段不一致时
+`env.control_config.action_scale` 为历史快照保留；当前 Manager-Based owner 通常在
+`env.actions` 内表达动作缩放。`env.*` DENYLIST 字段只在一侧存在时也会 fail closed，因为
+守卫无法证明省略一侧的运行时默认值等价。
 
-若目标后端的 DENYLIST 字段与训练时不同（例如某 task 的两端 owner 在 `action_scale` 上取值不同），守卫会在建 env 前中断并列出差异字段。处理方式二选一：
+有两项窄范围的规范化用于避免误拒绝：`log_goal` 和 `show_rays` 只影响回放调试可视化，
+比较 `env.actions` 时会移除；ray-caster 身份 `uni_ray` 会规范化为 `uniray`。其他
+observation/action 变化仍受守卫约束。
 
-- **对齐契约**（推荐）：让目标后端 owner 的 DENYLIST 字段与训练后端一致，再回放。
-- **强制放行**（自担风险）：`uv run eval ... training.sim2sim_strict=false`，把 DENYLIST 差异降级为 warning。它**不会**绕过下面的快照完整性检查。
+当前完整的 Manager-Based `reward` mapping **不会**写入快照。特别是，
+`reward.<term>.weight` 不在 `reward.scales` 的覆盖范围内。必须另行执行
+{doc}`4-reward_parity`。
 
-> 最低支持快照格式：当源 run 的 `run_config.json` 缺失、不是合法 JSON、缺少 `contract_snapshot` mapping、或含有当前契约 schema 之外的键（包括已退役的 legacy 键 `env.sampling_mode`、`algo.policy.actor_hidden_dims`、`algo.policy.critic_hidden_dims`、`algo.empirical_normalization`，这些键不再做别名解析）时，守卫一律 fail-closed（抛 `CrossBackendIncompatibleError`）。自合入本变更后的首个发布版本起，仅支持 1.3.5 基线 schema 的训练 run 写出的 canonical `contract_snapshot`；该破坏性变更不会回 port 到 1.3.5 patch release。没有离线迁移工具：要复用旧 run，需用当前版本重新训练（checkpoint 权重本身不变），再从新 run 回放。
+## 不匹配与快照完整性
 
-Manager-Based snapshot 会保存 Hydra 中完整的 typed observation/action 声明。缺少这些字段的旧
-snapshot 无法证明其 policy I/O 与 Manager-Based 目标等价，因此不对称出现时会 fail-closed。
-只有用户显式设置 `training.sim2sim_strict=false` 才会继续；加载权重时的维度守卫仍然生效。
+出现 DENYLIST 不匹配时，应让目标 owner 的策略 I/O 契约与训练契约对齐。显式执行
+`uv run eval ... training.sim2sim_strict=false` 会把契约不匹配（包括字段只在一侧存在）
+降级为 warning，但不会绕过快照完整性验证或 checkpoint 维度守卫。
+
+当源 `run_config.json` 缺失、不是合法 JSON、顶层不是 JSON object、缺少 mapping 形式的
+`contract_snapshot`，或包含当前 schema 之外的键时，无论 `sim2sim_strict` 如何设置都会
+fail closed。`env.sampling_mode`、`algo.policy.actor_hidden_dims`、
+`algo.policy.critic_hidden_dims` 和 `algo.empirical_normalization` 等退役键不会再做
+别名解析。仓库没有离线迁移工具：需要创建带有受支持快照的新训练 run，或显式使用无源 run
+的外部 checkpoint 路径。历史权重文件不会被修改，但仅有权重不能满足预检。
+
+直接 PPO 交互 viewer 为没有 UniLab run 快照的外部 checkpoint 提供显式
+`interactive.sim2sim=false` 开关。只有接受策略 I/O 来源未经验证时才应使用；它不能让正常
+eval 中损坏的快照变为有效，也不是 APPO/SAC/FlashSAC 共用的绕过开关。
+
+## 审计范围
+
+`uv run scripts/audit_sim2sim_contracts.py --trees ppo appo sac flashsac` 组合 owner 并比较
+DENYLIST/WARNING_LIST 值，不创建环境。当前会审计存在的 MuJoCo/MJWarp/Genesis 组合和
+MuJoCo/Isaac 组合。Motrix、Newton、SuperDex、Drake 和 `mtxwarp` 不会自动包含在这些
+后端对中。`N/A` 表示没有受审计的组合，不表示支持或不兼容；组合错误需要单独检查。
 
 ## 另请参阅
 
 - {doc}`1-backend_swap`
 - {doc}`4-reward_parity`
+- {doc}`5-playback_and_snapshot_differences`
 - {doc}`../../4-developer_guide/9-sim2sim_contract_status`

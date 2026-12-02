@@ -23,11 +23,15 @@ DR terms run under three lifecycle classes (see the lifecycle overview in
 
 ## Backend Applicability
 
-The exact field-by-backend matrix is owned by the external `unisim-core`
+The runtime field-by-backend matrix is owned by the external `unisim-core`
 package (`DomainRandomizationCapabilities.supported_reset_terms` /
-`supported_interval_terms`) and cannot be confirmed field by field from this
-repository, so this page deliberately does not print one. Two rules always
-hold:
+`supported_interval_terms`). It can depend on the realized model and available
+runtime APIs, so this page does not present a static matrix as universal.
+In-repo tests provide concrete examples: Motrix gravity and interval push are
+covered by `tests/base/test_sim_backend_smoke.py`, its conditional capability
+declarations by `tests/base/test_motrix_backend_options.py`, Genesis's lack of
+gravity reset by `tests/base/test_genesis_backend.py`, and MJWarp gravity by
+`tests/base/test_mjwarp_dr.py`. Two rules always hold:
 
 1. A requested term that the selected backend does not advertise fails closed
    at construction; there is no filtering or silent fallback.
@@ -128,8 +132,9 @@ The center of mass and the principal frame are left untouched.
 
 Additive center-of-mass randomization
 (`unilab.envs.mdp.randomize_rigid_body_com`). Supports `mode: reset` and
-`mode: startup`. The live `com_range` is re-read on every apply, so a
-curriculum can widen the range between resets.
+`mode: startup`. In reset mode, the live `com_range` is re-read on every apply,
+so a curriculum can widen the range between resets. Startup mode samples one
+full-width table and freezes it; later range changes do not alter those values.
 
 | Field | Type | Default / required | When it applies | Semantics and value hints |
 | --- | --- | --- | --- | --- |
@@ -190,7 +195,7 @@ physics model field, and requires the Torch control plane.
 
 | Field | Type | Default / required | When it applies | Semantics and value hints |
 | --- | --- | --- | --- | --- |
-| `bias_range` | `[lo, hi]` | required | sampled each reset | Uniform bias in radians (joint position units). The SAC G1 MuJoCo owner uses `[-0.01, 0.01]` on all joints. |
+| `bias_range` | `[lo, hi]` | required | sampled each reset | Uniform bias in the model's joint-position units. The SAC G1 MuJoCo owner uses `[-0.01, 0.01]` on all joints. |
 | `asset_cfg` | `SceneEntityCfg` | required | bound at construction | `joint_names`/`joint_ids` select the joints; at least one joint must be selected. |
 
 ## Reset-State Terms
@@ -336,16 +341,15 @@ Genesis owner scales `pelvis`/`torso_link` by `[0.9, 1.1]`), and `abs` sets
 absolute kilograms. The result is clamped below at `min_mass` (default
 `1e-6`).
 
-**How do I keep one task runnable on Motrix and MuJoCo when Motrix has no gravity reset?**
-Per {doc}`1-configuration`, gravity reset randomization is MuJoCo-only today;
-`MotrixBackend` advertises `base_mass_delta`, `base_com_offset`, `kp`, `kd`,
-and interval push only (see {doc}`0-index`). Keep shared terms in the task
-`base.yaml`, declare `randomize_physics_scene_gravity` only in `mujoco.yaml`,
-and if the shared base declares it, set `randomize_physics_scene_gravity: null`
-in `motrix.yaml` — the same pattern as `pd_gains: null` in
-`src/unilab/conf/ppo/task/g1_walk_flat/mjwarp.yaml`.
-Leaving the term enabled for Motrix would fail closed at construction instead
-of being skipped.
+**How do I keep one task runnable when a backend has no gravity reset?**
+Gravity reset is not MuJoCo-only: current tests cover MuJoCo, MJWarp, and
+Motrix, while Genesis rejects it (see {doc}`1-configuration`). Keep shared
+terms in the task `base.yaml`, declare `randomize_physics_scene_gravity` only
+in owners whose backends advertise it, and set
+`randomize_physics_scene_gravity: null` in an unsupported backend's owner if
+the shared base declares it — the same pattern as `pd_gains: null` in
+`src/unilab/conf/ppo/task/g1_walk_flat/mjwarp.yaml`. Leaving the term enabled
+on an unsupported backend fails closed at construction instead of skipping it.
 
 For the payload-level contract behind these terms, see
 {doc}`Domain Randomization Contract </en/4-developer_guide/2-contracts/4-dr_contract>`.

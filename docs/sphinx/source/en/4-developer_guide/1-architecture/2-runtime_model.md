@@ -9,10 +9,20 @@ summary close to the code paths.
 
 ### Synchronous PPO Paths
 
-`src/unilab/scripts/train_rsl_rl.py` composes Hydra config,
-calls registry bootstrap, constructs the strict `TorchEnv` through
-`registry.make(...)`, and runs the learner in the same process. The RSL-RL path
-adapts that tensor boundary through `src/unilab/rl/`.
+`src/unilab/scripts/train_rsl_rl.py` composes Hydra config, calls registry
+bootstrap, constructs the strict `TorchEnv` through `registry.make(...)`, and
+runs the learner in the same process. The default is single-process. When
+`CUDA_VISIBLE_DEVICES` selects multiple GPUs, the parent starts local workers
+through the PyTorch elastic launcher and each worker enters the same script.
+The RSL-RL path adapts the tensor boundary through `src/unilab/rl/`.
+
+Every rank creates the configured `algo.num_envs`, a policy copy, and rollout
+storage; data and GAE are not exchanged across ranks. RSL-RL owns startup model
+broadcast, adaptive-KL scalar synchronization, and gradient averaging for each
+PPO mini-batch. UniLab's launcher owns only device/rank setup, the shared log
+directory, seed offsets, and process-failure propagation. Only rank 0 writes
+logs and checkpoints; normalizer buffers, curriculum, and episode statistics
+remain rank-local.
 
 ### Async APPO And Off-Policy Paths
 
@@ -40,6 +50,8 @@ Environment tensor loop -> shared IPC carrier -> learner
   learner code, not env code.
 - Collector/learner protocols must reuse the existing IPC primitives instead of
   creating ad-hoc parallel protocols in scripts.
+- Multi-GPU PPO follows RSL-RL's distributed contract. `algo.num_envs` is a
+  per-rank value and is never silently divided by world size in scripts.
 
 ## Evidence In Repo
 

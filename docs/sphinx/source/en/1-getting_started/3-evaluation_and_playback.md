@@ -19,16 +19,16 @@ uv run demo dance
 Render modes:
 
 - `interactive` — open viewer window (default on macOS Motrix).
-- `record` — write MP4 to `runs/<run>/playback/`.
+- `record` — write `play_video.mp4` in the selected run directory.
 - `viser` — serve the rollout in a browser-based viser viewer (any backend
   with physics-state playback: `mujoco`, `mjwarp`, `newton`, `drake`,
   `superdex`).
 - `none` — skip rendering, just compute metrics.
 
-For `--sim mujoco --render-mode interactive`, `uv run eval` launches the dedicated
-`play_interactive.py` MuJoCo viewer directly. This mode rolls out one environment
-so the viewer camera and controls remain interactive; `training.play_env_num` is
-ignored.
+For `--sim mujoco` or `--sim mjwarp` with `--render-mode interactive`,
+`uv run eval` launches the dedicated `play_interactive.py` MuJoCo viewer
+directly. This mode rolls out one environment so the viewer camera and controls
+remain interactive; `training.play_env_num` is ignored.
 
 For `--sim mujoco` / `--sim mjwarp --render-mode viser`, `uv run eval` instead
 launches `play_viser.py`, serving the rollout at `http://localhost:8080`

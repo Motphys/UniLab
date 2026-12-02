@@ -48,6 +48,12 @@ Manager-Based construction, reset, interval, and backend capability boundaries.
 Contract ownership, schema policy, benchmark acceptance, and release transition.
 :::
 
+:::{grid-item-card} Sim2Sim contract status
+:link: 9-sim2sim_contract_status
+:link-type: doc
+Cross-backend snapshots, play validation, and current owner audit results.
+:::
+
 ::::
 
 ## Extending
@@ -100,4 +106,5 @@ Extend terrain generation while keeping asset access on cold paths.
 6-agent_quick_reference
 7-motion_assets
 8-tensor_runtime_production
+9-sim2sim_contract_status
 ```

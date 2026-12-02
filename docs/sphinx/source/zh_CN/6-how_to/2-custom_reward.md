@@ -1,8 +1,8 @@
 # 演练：添加自定义 Reward Term
 
-本演练从零开始添加一个 reward term，直到它在真实训练会话中运行、且其逐项
-数值在训练日志中可见。运行时是 Torch-only（1.3.4 起；见 changelog 与
-ADR-0011）——term 返回 `torch.Tensor`，没有 NumPy 路径。
+本演练从零开始添加一个 reward term，跑通真实训练会话，并说明如何在
+SAC/FlashSAC 训练日志中查看其逐项数值。运行时是 Torch-only（1.3.4 起；见
+changelog 与 ADR-0011）——term 返回 `torch.Tensor`，没有 NumPy 路径。
 
 ## 1. 定义 term
 
@@ -27,6 +27,13 @@ if TYPE_CHECKING:
 def action_magnitude_l1(env: ManagerBasedRlEnv) -> torch.Tensor:
     """Sum of absolute raw policy actions, one value per environment."""
     return torch.sum(torch.abs(env.action_manager.action), dim=1)
+```
+
+验证新函数能从稍后将写入 YAML 的精确路径导入：
+
+```bash
+uv run python -c 'from unilab.tasks.locomotion.common.sensor_reward_terms import action_magnitude_l1; print(action_magnitude_l1.__name__)'
+# 预期：action_magnitude_l1
 ```
 
 返回契约由 `RewardManager._compute_term` 强制执行
@@ -64,7 +71,8 @@ reward:
 惩罚项用负权重——框架的惩罚 term 返回非负代价，不要再取负一次。
 
 验证组合结果（仍会经过 CLI 的后端预检；`--sim mujoco` 需要 `mujoco`
-extra，且被路由的训练脚本会导入 RL 栈，因此还需要 `unirl` extra）：
+extra，且被路由的训练脚本会导入 RL 栈。源码检出中执行
+`uv sync --extra mujoco` 也会安装默认 `rl` 依赖组）：
 
 ```bash
 uv run train --algo ppo --task <task> --sim mujoco --cfg job \
@@ -82,22 +90,36 @@ uv run train --algo ppo --task <task> --sim mujoco \
   algo.num_envs=64 algo.max_iterations=5 training.no_play=true
 ```
 
-Manager-Based 环境在设备侧维护逐项加权 reward 均值
-（`src/unilab/managers/reward_manager.py` 的
+短跑成功完成即验证了 term 的构造与返回契约。Manager-Based 环境在设备侧维护
+逐项加权 reward 均值（`src/unilab/managers/reward_manager.py` 的
 `RewardManager.step_reward_means`——跨环境对 `raw_value * weight` 取均值，
 未乘 `dt`）。其中有多少进入训练日志取决于算法路由：
 
-- **PPO（rsl_rl）**：自 1.5.8 起，逐项 `reward/<term>` 标量不再写入
-  `info["log"]`，改以定长 `info["reward_components"]` 张量传递，只有
-  off-policy 运行时消费它。控制台与 TensorBoard
+- **PPO（rsl_rl）**：环境发布定长 `info["reward_components"]` 张量，但 PPO
+  adapter 不转发它；adapter 转发的 `info["log"]` 中也没有逐项 reward。
+  控制台与 TensorBoard
   （`uv run tensorboard --logdir logs/rsl_rl_ppo/<RegistryName>`——该级目录
   是 `training.task_name` 的 registry 名，不是 snake_case 的 CLI 任务名）
   显示聚合的 `Train/mean_reward`；首个 episode 结束后出现
   `Episode_Termination/<term>` 计数器。
-- **SAC / FlashSAC / APPO**：off-policy 运行时消费 `reward_components` 并
-  输出 `reward/<term>` 指标族（schema 见
+- **APPO**：worker 从 `info["log"]` 读取逐项 reward，但 Manager-Based 环境
+  不向该映射发布这些值，因此此路由同样不输出 `reward/<term>`。
+- **SAC / FlashSAC**：off-policy 运行时消费 `reward_components` 并输出
+  `reward/<term>` 指标族（schema 见
   `src/unilab/rl/logging/metric_schema.py`），同时出现在控制台与
   TensorBoard / W&B（{doc}`../2-user_guide/1-training/3-logging`）。
+
+要端到端验证新 term 的逐项数值，把同一个 reward 块加入
+`src/unilab/conf/sac/task/<task>/base.yaml`（或其 backend 兄弟文件），再运行
+对应的 SAC owner 并检查日志：
+
+```bash
+uv run train --algo sac --task <task> --sim mujoco \
+  algo.num_envs=64 algo.max_iterations=5 training.no_play=true
+uv run tensorboard --logdir logs/sac/<RegistryName>
+# 预期：collector 指标刷新后，控制台 reward 表出现 action magnitude 行，
+# TensorBoard 出现 reward/action_magnitude 标签。
+```
 
 在 1.5.9（MuJoCo 后端，单卡 RTX 4090）上实测。PPO（`go2_joystick_flat`，
 `algo.num_envs=16 algo.max_iterations=1`）终端节选——只有聚合值：
@@ -132,10 +154,11 @@ term 出错时在任一路由下失败都是显式的：构造错误会指出 te
 
 ## 4. 调整权重
 
-已声明的 term 可以在命令行直接调权，无需改 YAML：
+已声明的 term 可以在命令行直接调权，无需改 YAML。请选择其 owner 包含该
+term 的算法：
 
 ```bash
-uv run train --algo ppo --task <task> --sim mujoco \
+uv run train --algo <algo> --task <task> --sim mujoco \
   reward.action_magnitude.weight=-0.01
 ```
 

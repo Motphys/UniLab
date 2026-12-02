@@ -1,7 +1,8 @@
 # UniLab Sphinx Documentation
 
-UniLab 的文档源码全部在这里,**双语平行结构**——`source/en/` 是英文版,`source/zh_CN/`
-是中文版,`adr/`、`api_reference/`、`glossary.md`、`changelog.md`、`_static/` 共享。
+UniLab 的文档源码全部在这里，采用**双语平行结构**——`source/en/` 是英文版，
+`source/zh_CN/` 是中文版，`adr/`、`api_reference/`、`glossary.md`、`changelog.md`、
+`_static/` 共享。两语言使用相同的编号顶层结构，但不要求每个页面路径严格 1:1 镜像。
 
 CI 在 push to `main` 时用 sphinx-multiversion 构建 Sphinx,通过 deploy key 推到独立仓
 [`unilabsim/UniLab-doc`](https://github.com/unilabsim/UniLab-doc) 的 `gh-pages` 分支,
@@ -18,33 +19,38 @@ docs/sphinx/
 ├── requirements.txt          ← Sphinx + 扩展依赖,不含 unilab 本身
 └── source/
     ├── conf.py               ← Sphinx 配置
-    ├── index.md              ← 根 landing(语言 picker)
+    ├── index.md              ← 根 redirect → en/0-index.html
     │
     ├── _static/              ← 共享:CSS / 图片 / 视频 / teaser
-    ├── _templates/           ← 共享:autosummary 模板
+    ├── _templates/           ← 共享:侧栏与 autosummary 模板
     ├── adr/                  ← 共享:ADR(中英共用,中文为主)
     ├── api_reference/        ← 共享:autodoc 驱动(英文,从 src/ docstring 拉)
     ├── glossary.md           ← 共享:术语表
     ├── changelog.md          ← 共享
     │
     ├── en/                   ← 英文版
-    │   ├── index.md          ← 英文站根
-    │   ├── user_guide/       ← getting_started / backends / algorithms / tasks / DR / terrain / manipulation / tooling
-    │   ├── developer_guide/  ← architecture / contracts / extending / contributing
-    │   ├── transfer/         ← sim_to_real / sim_to_sim / framework_migration
-    │   └── agents/           ← 占位,待写
+    │   ├── 0-index.md        ← 英文站根
+    │   ├── 1-getting_started/
+    │   ├── 2-user_guide/
+    │   ├── 3-deployment/
+    │   ├── 4-developer_guide/
+    │   ├── 5-reference/      ← 共享资源的语言本地 wrapper
+    │   └── 6-how_to/
     │
     └── zh_CN/                ← 中文版
-        ├── index.md          ← 中文站根
-        ├── user_guide/       ← 01-getting-started / 02-simulation-backends / ... / A-E 速查
-        ├── developer_guide/  ← development-standard / collaboration / domain-randomization-contract / ...
-        ├── transfer/         ← 占位,待写
-        └── agents/           ← Agent 速查(中文,01-agent-quick-reference.md)
+        ├── 0-index.md        ← 中文站根
+        ├── 1-getting_started/
+        ├── 2-user_guide/
+        ├── 3-deployment/
+        ├── 4-developer_guide/
+        ├── 5-reference/      ← 共享资源的语言本地 wrapper
+        └── 6-how_to/
 ```
 
-URL 模式:`/`(重定向到 `main/en/0-index.html`)、`/main/en/...`、`/main/zh_CN/...`;
-历史大版本在 `/<tag>/en/...`(如 `/v1.5.11/en/...`)。站点按
-版本目录发布,版本目录内两种语言路径 1:1 镜像。
+URL 模式：`/`（重定向到 `main/en/0-index.html`）、`/main/en/...`、
+`/main/zh_CN/...`；历史版本在 `/<tag>/en/...`（如 `/v1.5.0/en/...`）。
+站点按版本目录发布。语言切换器优先使用同路径页面；路径不镜像时使用 `conf.py`
+的 `_LANGUAGE_PATH_FORWARD` 映射，未映射页面回退到目标语言首页。
 
 ## 本地构建
 
@@ -167,20 +173,18 @@ git push origin gh-pages
 
 详细规则见 [`AGENTS.md`](AGENTS.md)。要点:
 
-1. **双语平行**:英文进 `source/en/<section>/`,中文进 `source/zh_CN/<section>/`,**路径 1:1 镜像**(同名文件)
-2. **共享内容**:ADR、API reference、glossary、changelog、`_static` 都在根目录共享,不写双语
-3. **跨语言引用**:跨语言时用绝对路径 `/<lang>/<section>/<page>`,如 `{doc}`/zh_CN/user_guide/index``
-4. **API 文档 = autodoc**:`api_reference/` 下页面只放 `automodule` / `autosummary`,不写手写表格
-5. **图片放 `_static/`**:Sphinx 下用 `_static/assets/foo.png` 这种路径
-6. **ADR 命名**:`ADR-NNNN-kebab-title.md`,挂到 `adr/README.md` 索引和各语言 developer_guide 的 ADR toctree
+1. **双语平行**：英文进 `source/en/<section>/`，中文进 `source/zh_CN/<section>/`；
+   同主题优先保持同路径，但不要求两棵树严格 1:1 镜像。新增英文页面如有合适的中文
+   等价页，在 `conf.py` 的 `_LANGUAGE_PATH_FORWARD` 中登记映射。
+2. **共享内容**：ADR、API reference、glossary、changelog、`_static` 都在根目录共享，
+   不写双语；语言侧栏通过 `5-reference/` 下的 wrapper 页面链接共享资源，不把共享
+   页面直接加入语言 toctree。
+3. **跨语言引用**：跨语言时用绝对路径 `/<lang>/<section>/<page>`，如
+   `{doc}`/zh_CN/4-developer_guide/0-index``。
+4. **API 文档 = autodoc**：`api_reference/` 下页面使用 `automodule` / `autoclass` /
+   `autosummary` 等指令；公共 API 的详细散文写在源码 docstring 中。
+5. **图片放 `_static/`**：Sphinx 下用 `_static/assets/foo.png` 这种路径。
+6. **ADR 命名**：`ADR-NNNN-kebab-title.md`，加入 `adr/ADR-0000-index.md` 索引；
+   中英文 `5-reference/4-adr.md` wrapper 只链接共享索引。
 
-## 已知不全(框架已搭,内容待填)
-
-- `source/en/user_guide/` 个别页面(中文等价物在 `zh_CN/user_guide/`)
-- `source/en/developer_guide/architecture/`、`contracts/`、`extending/` 各页(中文等价物在 `zh_CN/developer_guide/`)
-- `source/en/transfer/sim_to_real/` 个别页面
-- `source/zh_CN/transfer/` 全部(等英文稳定后再翻)
-- `source/en/agents/` 全部
-- `source/en/agents/` 全部(中文版在 `source/zh_CN/agents/01-agent-quick-reference.md`)
-
-中文版多数已有完整内容,可作为英文翻译底稿;反过来,英文 transfer 一节内容完整,可作为中文翻译底稿。
+页面覆盖状态以各语言索引为准。

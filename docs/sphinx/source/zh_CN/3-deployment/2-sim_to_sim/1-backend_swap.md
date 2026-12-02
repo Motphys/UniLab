@@ -1,47 +1,55 @@
 # 切换后端
 
-UniLab 支持两个 CPU 物理后端：**MuJoCo**（通过官方 `mujoco` 包加
-`mjbatch` batch 引擎）和
-**Motrix**（通过 `motrixsim-core`）。两者实现了相同的 `SimBackend`
-contract 和相同的 env contract。后端特有的行为通过显式方法和能力记录
-（capability records）暴露出来。
+UniLab 的 registry 和 CLI 当前识别 `mujoco`、`mjwarp`、`genesis`、`newton`、
+`motrix`、`mtxwarp`、`superdex`、`drake`、`isaacsim` 和 `isaacgym`。实际支持由
+算法/任务/后端 owner YAML、已注册的环境工厂以及任务所需能力共同决定。
+
+后端特有行为必须放在 `unisim.backend.base.SimBackend` 和 owner 配置之后，不能在环境热
+路径中新增后端分支。
+
+例如，两个 CPU host-bridge 后端在当前 UniSim 适配器中暴露以下能力：
 
 | 维度 | MuJoCo | Motrix |
 |---|---|---|
-| 后端类 | `unisim.backend.mujoco.backend` | `unisim.backend.motrix.backend` |
-| 回放能力 | `get_play_capabilities()` 中的物理状态回放 | `get_play_capabilities()` 中的原生交互式渲染器与原生视频采集 |
-| 高度场扫描 | 实现 `bind_height_scanner(...)` | 实现 `bind_height_scanner(...)` |
-| DR 能力上报 | `get_dr_capabilities()` | `get_dr_capabilities()` |
+| 适配器模块 | `unisim.backend.mujoco.backend` | `unisim.backend.motrix.backend` |
+| 物理状态回放 | 支持 | 支持 |
+| 原生交互渲染器 / 视频采集 | 不支持 | 支持，whole-model-variant 模式除外 |
+| 高度场扫描 | `bind_height_scanner(...)` | `bind_height_scanner(...)` |
+| DR 支持 | 运行时 `get_dr_capabilities()` | 运行时 `get_dr_capabilities()` |
 
-**切换后端的正当理由**是以下之一：
-
-1. 目标任务已经有针对另一个后端的 owner YAML。
-2. 该后端暴露了工作流所需的能力。
-3. 你想在部署或更换后端之前做一次 sim-to-sim 一致性检查。
-
-切换始终是一次任务 owner 的变更，而不是临时的运行时调整。
+这些能力值不等同于任务支持或物理一致性。其他后端具有不同的回放配置；参见
+{doc}`5-playback_and_snapshot_differences` 和 {doc}`6-capability_gaps`。
 
 ## 如何切换
 
-UniLab **不**支持通过透传式（passthrough）Hydra override 来选择后端。后端是由
-`--task` 和 `--sim` 选定的 *任务 owner 身份* 的一部分：
+使用 CLI 标志选择算法、任务和后端：
 
 ```bash
-# wrong — backend is not an override
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco training.sim_backend=mujoco
-
-# right — choose the backend with --sim
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco
+uv run train --algo ppo --task go2_joystick_flat --sim motrix
 ```
 
-CLI 会把 `--algo`、`--task` 和 `--sim` 解析为一个 owner YAML，例如
-`src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml`。如果该文件不存在，则说明该任务
-**不支持**这个后端 —— 参见
-{doc}`../../4-developer_guide/2-contracts/3-task_owner`。
+`--task` 与 `--sim` 共同选择 owner 身份。CLI 会拒绝把透传的 `task` 和
+`training.sim_backend` override 用作后端选择机制。上述命令对应的 owner 分别是
+`src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml` 和
+`src/unilab/conf/ppo/task/go2_joystick_flat/motrix.yaml`。
+
+训练要求所选 owner YAML 必须存在。评估在目标 owner 缺失时有一条有限的回退路径：可以
+复用同任务的兄弟 owner，随后仍执行相同的契约预检。该回退不能证明目标后端支持此任务，
+也不是通用的后端开关；参见 {doc}`7-config_guard`。
+
+复用 checkpoint 前，先审计组合后的策略 I/O 契约，再执行任务特定的物理和 reward 检查：
+
+```bash
+uv run scripts/audit_sim2sim_contracts.py --trees ppo
+```
+
+审计的 `TRANSFERABLE` 结论只覆盖脚本实际比较的字段，不能证明接触、reward、收敛或渲染器
+一致性。
 
 ## 另请参阅
 
 - {doc}`2-owner_yaml_swap`
 - {doc}`4-reward_parity`
 - {doc}`6-capability_gaps`
+- {doc}`7-config_guard`

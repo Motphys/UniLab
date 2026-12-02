@@ -1,38 +1,61 @@
 # Playback and Snapshot Differences
 
-Beyond the physics step itself, the two backends differ in **how they let
-you replay** a run. This page captures the practical implications.
+Playback has two independent choices: which backend advances physics, and
+which renderer presents the resulting state. Do not infer one from the other.
+`--sim` selects the physics owner; `--render-mode` selects the play route.
 
-## Playback
+## Current playback profiles
 
-| Backend | Mechanism | Best for |
-|---|---|---|
-| MuJoCo | Physics-state playback path reported by `supports_physics_state_playback` | Record-mode playback and offline video export |
-| Motrix | Native interactive renderer and native video capture reported by `get_play_capabilities()` | Interactive playback and record-mode capture |
+| Backend | Physics-state playback | Native interactive renderer / video | UniLab playback route |
+|---|---|---|---|
+| MuJoCo | Yes | No / No | Shared MuJoCo interactive and offline rendering |
+| MJWarp | Yes | No / No | MJWarp physics with the shared MuJoCo renderer; owners normally use explicit `record` |
+| Motrix | Yes | Yes / Yes, except in whole-model-variant mode | Native `interactive` / `record`, or a physics-state frontend when supported |
+| Genesis | Yes in the UniSim adapter | Yes / Yes | Native `interactive` / `record`; top-level `eval --render-mode viser` currently rejects Genesis explicitly |
 
-Both backends resolve `training.play_render_mode` through
-`SimBackend.resolve_play_render_plan(...)`; unsupported modes should fail at
-the backend boundary instead of branching in training scripts.
+For native backend playback, `training.play_render_mode` is resolved through
+`SimBackend.resolve_play_render_plan(...)`. Unsupported modes fail at that
+boundary. Viser is a UniLab-level exception: it uses the physics-state playback
+contract and per-environment MuJoCo playback models, bypasses the backend's
+native render-plan resolver, and does not record a video.
 
-## Snapshot
+Use the top-level CLI so owner composition, play-only injection, and contract
+preflight all run:
 
-MuJoCo currently reports `supports_physics_state_playback=True`. Motrix reports
-native interactive rendering and native video capture instead. Treat these as
-different backend capabilities rather than feature parity.
+```bash
+# Record a G1 rollout with MJWarp physics through the shared MuJoCo renderer.
+uv run eval --algo ppo --task g1_walk_flat --sim mjwarp --load-run -1 --render-mode record
 
-The capability-boundary contract
-({doc}`../../4-developer_guide/2-contracts/2-backend_contract`) requires that
-*neither* env code nor algorithm code call snapshot-only paths directly —
-it must be routed through a capability-aware abstraction. ADR-0002
-codifies this.
+# Browser playback with MuJoCo physics; this requires a supporting checkpoint/run.
+uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 --render-mode viser
+```
 
-## What to put in your task owner
+`scripts/play_viser.py` is the source-checkout wrapper around the packaged
+viewer. The packaged implementation is `src/unilab/scripts/play_viser.py`, and
+its session setup shares `src/unilab/visualization/interactive_playback.py`.
+These are implementation references, not replacements for the canonical
+`uv run eval` commands above.
 
-If a task starts to require a playback or snapshot capability, add that need to
-the backend contract first, then validate it at the env/backend boundary. Do not
-hide the requirement in a training script branch.
+## Two meanings of “snapshot”
+
+A **physics-state snapshot** is the backend's detached
+`[time, qpos, qvel, ...]` representation used by interactive/Viser rendering.
+It is a render/diagnostic host boundary. Availability is reported by
+`get_play_capabilities().supports_physics_state_playback`; the viewer also
+checks the state layout and playback model before applying it.
+
+A **training config snapshot** is `run_config.json` beside a run's checkpoints.
+`ExperimentTracker` writes its `contract_snapshot` mapping at training start.
+It is used for policy-I/O validation, not for restoring or rendering physics
+state. See {doc}`7-config_guard`.
+
+Neither env nor algorithm code should call backend-private snapshot or renderer
+methods. New requirements belong in the public backend capability contract;
+unsupported combinations fail instead of silently changing renderer or physics
+backend.
 
 ## See also
 
 - {doc}`6-capability_gaps`
+- {doc}`7-config_guard`
 - {doc}`/adr/ADR-0002-backend-capability-boundary-for-play-and-snapshot`

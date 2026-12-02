@@ -18,9 +18,9 @@ defined by {doc}`/adr/ADR-0004-registry-bootstrap-contract` and implemented in
 5. Imported modules register configs with `@registry.envcfg(...)` and env
    implementations with `@registry.env(..., sim_backend=...)` or
    `registry.register_env(...)`.
-6. Runtime construction goes through `registry.make(...)`, which applies env
-   config overrides, validates the env config, selects the requested backend,
-   and instantiates the registered env class.
+6. Runtime construction goes through `registry.make(...)`, which applies and
+   validates env config overrides, selects the requested backend, calls the
+   registered env factory, and requires it to return a `TorchEnv`.
 
 ## Extension Rules
 

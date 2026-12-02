@@ -15,8 +15,11 @@
 
 ## 需要记住的契约
 
-- Env 契约：`src/unilab/base/torch_env.py`
+- Env 生命周期：`src/unilab/base/torch_env.py`；RL 注入契约：
+  `src/unilab/base/contracts/env.py`
 - Backend 契约：`unisim.backend.base`
+- RL 内部分层守卫：`tests/test_library_import_boundary.py`
+- Sim2Sim snapshot/validation：`src/unilab/utils/sim2sim.py`
 - 训练辅助工具：`src/unilab/training/run.py`
 - Config schema：`src/unilab/structured_configs.py`
 - Developer 标准：{doc}`1-architecture/1-overview`

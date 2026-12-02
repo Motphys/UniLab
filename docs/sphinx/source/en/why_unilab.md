@@ -59,9 +59,7 @@ prerequisite for robot training.
 
 UniLab is the RL infrastructure/runtime layer above that physics-engine evolution. It
 can connect MuJoCo, Motrix, Newton, or another registered adapter when the
-repository has the corresponding configuration and validation evidence. It
-does not claim that every solver or task combination is already production
-ready.
+repository has the corresponding configuration and validation evidence.
 
 ## Scope
 

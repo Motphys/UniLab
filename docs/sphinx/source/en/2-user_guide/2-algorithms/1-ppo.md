@@ -87,9 +87,9 @@ This is the upstream RSL-RL distributed semantic, not global-rollout PPO.
 
 The integrated launcher is single-node only. The repository has two-GPU MuJoCo
 smoke coverage for `go2_joystick_flat` and `g1_motion_tracking`; this does not
-claim multi-node or Motrix multi-GPU support. On the currently validated RTX
-6000D host, the launcher inherits the production NCCL compatibility defaults
-`NCCL_P2P_DISABLE=1` and `NCCL_SHM_DISABLE=1`; explicit environment values win.
+claim multi-node or Motrix multi-GPU support. The launcher sets the NCCL
+compatibility defaults `NCCL_P2P_DISABLE=1` and `NCCL_SHM_DISABLE=1`; explicit
+environment values win.
 
 ## Configuration reference
 

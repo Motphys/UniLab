@@ -10,9 +10,10 @@ registry entry (checklist view: {doc}`../4-developer_guide/3-extending/1-new_tas
 Steps that need a simulator install, a display, or a GPU are marked. The
 compose-only checks (`--cfg job`) still pass through the CLI's backend
 preflight, so `--sim mujoco` requires the `mujoco` extra; the routed PPO
-entrypoint also imports the built-in RL stack, so install the `unirl` extra
-as well (`uv sync --extra mujoco` in a source checkout — the
-same sync `make setup` runs).
+entrypoint also imports the built-in RL stack. In a source checkout, run
+`uv sync --extra mujoco` (the default `rl` dependency group supplies `unirl`;
+this is the same sync `make setup` runs). For a pip installation, use
+`pip install 'unilab[mujoco,unirl]'`.
 
 ## 0. Pick Names
 
@@ -25,6 +26,13 @@ Three names, used consistently everywhere:
   (`_check_task_name` in `src/unilab/cli.py`).
 - `<RegistryName>` — PascalCase registry key, e.g. `Go2JoystickFlat`.
 
+Verify the CLI task name with the same pattern used by `src/unilab/cli.py`:
+
+```bash
+uv run python -c 'from unilab.cli import TASK_NAME_PATTERN; assert TASK_NAME_PATTERN.fullmatch("<task>"); print("task name accepted")'
+# Expected: task name accepted
+```
+
 ## 1. Prepare the Assets
 
 Follow {doc}`../2-user_guide/7-tooling/5-robot_import`. For a URDF source:
@@ -35,10 +43,11 @@ uv run scripts/tools/import_robot.py <urdf_path> [robot_name]
 
 The script converts URDF through `urdf-to-mjcf`, organizes the meshes, and
 opens a `mujoco.viewer` for keyframe tuning (implementation:
-`scripts/tools/import_robot.py`). It writes the scene fragment as
-`scene.xml`; the fragment name is yours to keep or rename — the Go2
-reference uses `scene_flat.xml`. If the source is already MJCF, lay out the
-same directory contract by hand:
+`scripts/tools/import_robot.py`). It writes `scene.xml` with only the `home`
+keyframe. Before training, complete that fragment with an `<include>` of the
+robot XML, the ground, and any task sensors; keep the name `scene.xml` or
+rename it (the Go2 reference uses `scene_flat.xml`). If the source is already
+MJCF, lay out the same directory contract by hand:
 
 - `src/unilab/assets/robots/<robot>/assets/` — only `.stl` / `.obj` meshes.
 - `src/unilab/assets/robots/<robot>/<robot>.xml` — robot-only MJCF: bodies,
@@ -94,8 +103,10 @@ Verify:
 ```bash
 grep -n '<key name=' src/unilab/assets/robots/<robot>/scene_flat.xml  # or scene.xml from the import tool
 # Expected: one line per keyframe, e.g. <key name="home" ...>
-grep -c '<keyframe' src/unilab/assets/robots/<robot>/<robot>.xml
-# Expected: 0 — keyframes stay out of the robot XML.
+! grep -n '<keyframe' src/unilab/assets/robots/<robot>/<robot>.xml
+# Expected: no output and a successful exit — keyframes stay out of the robot XML.
+uv run python -c 'import mujoco; mujoco.MjModel.from_xml_path("src/unilab/assets/robots/<robot>/scene_flat.xml")'
+# Expected: no output; the scene, robot include, meshes, and keyframe compile.
 ```
 
 ## 3. Write the Owner YAMLs
@@ -208,9 +219,9 @@ Notes on the minimal set:
   `track_angular_velocity`) read root state instead of named sensors, so they
   work on any robot whose command is named `twist`; parameters and semantics
   are in {doc}`../5-reference/6-manager_terms/1-rewards`.
-- Add a `critic` observation group plus `env.critic_observation_group: critic`
-  when the algorithm should consume privileged observations (the Go2 owner
-  does both).
+- When the algorithm should consume privileged observations, add a `critic`
+  observation group, set `env.critic_observation_group: critic`, and add
+  `critic: [critic]` under `algo.obs_groups` (the Go2 owner does all three).
 
 The backend owner (`src/unilab/conf/ppo/task/<task>/mujoco.yaml`), following
 `src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml`:
@@ -283,15 +294,15 @@ Start with `mujoco` (the default backend). Each additional backend needs:
    {doc}`../2-user_guide/5-domain_randomization/2-field_reference`.
    Unsupported capabilities fail closed at construction; set a term the
    backend cannot serve to `null` in that backend's owner (pattern:
-   `pd_gains: null` in `src/unilab/conf/ppo/task/go2_joystick_flat/motrix.yaml`).
+   `pd_gains: null` in `src/unilab/conf/ppo/task/go2_joystick_flat/drake.yaml`).
 
 Verify per added backend: repeat the `--cfg job` compose check with
 `--sim <backend>`.
 
 ## 6. First Training Run
 
-Needs the backend's Python extra plus the `unirl` RL-stack extra (`uv sync
---extra mujoco --extra unirl`); a GPU for any meaningful run. Start small:
+Needs the backend's Python extra plus the RL stack (installation above); a GPU
+for any meaningful run. Start small:
 
 ```bash
 uv run train --algo ppo --task <task> --sim mujoco \
@@ -348,5 +359,5 @@ uv run eval --algo ppo --task <task> --sim mujoco --load-run -1
 - Add or tune reward terms: {doc}`2-custom_reward`.
 - Built-in term tables: {doc}`../5-reference/6-manager_terms/0-index`.
 - Checklist view of the same contract: {doc}`../4-developer_guide/3-extending/1-new_task`.
-- Interactive visual smoke check of the spawned scene (needs a display):
-  `uv run scripts/visualize_task_env.py --task <RegistryName> --backend mujoco --num_envs 4`.
+- Interactive visual smoke check of the trained policy (needs a display):
+  `uv run eval --algo ppo --task <task> --sim mujoco --load-run -1 --render-mode interactive`.

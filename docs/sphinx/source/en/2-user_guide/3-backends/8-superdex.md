@@ -1,8 +1,7 @@
 # SuperDex Backend
 
 > SuperDex participates in the tensor-only Manager runtime as a packed CPU
-> `HOST_BRIDGE` backend. Its Go2 owner remains a **Configured** research
-> profiles, not full-training or cross-platform production claims.
+> `HOST_BRIDGE` backend. Its Go2 owner remains a **Configured** research profile.
 
 
 SuperDex is an optional CPU physics adapter owned by `unisim.backend.superdex`.
@@ -12,7 +11,7 @@ full-training performance or platform support.
 
 ## Installation
 
-SuperDex Physics/Robotics 1.0.0 is published as Python wheels and is an
+SuperDex Physics/Robotics 1.3.0 is published as Python wheels and is an
 optional UniLab extra; no native source build is required. The wheels carry
 the native batch executor and support CPython 3.12/3.13 on Linux x86_64 only;
 on other platforms the extra is empty and the CLI reports a targeted runtime
@@ -75,8 +74,9 @@ uv run eval --algo ppo --task go2_joystick_flat --sim superdex \
 ```
 
 For the native SuperDex (Polyscope) viewer instead of a video, add
-`--render-mode interactive`; the CLI forces `training.play_env_num=1` and the
-owner layer switches the env to the serial executor for that run.
+`--render-mode interactive`; the CLI defaults `training.play_env_num=1` unless
+explicitly overridden, and the owner layer switches the env to the serial
+executor for that run.
 
 A checkpoint trained on MuJoCo can be evaluated on SuperDex directly
 (sim2sim): pass its run directory to `--load-run`. The play entrypoint
@@ -95,7 +95,7 @@ not change the PPO/APPO collector, learner or policy contracts. The decision is
 recorded in {doc}`/adr/ADR-0009-superdex-persistent-cpu-workers` and
 [unisim#41](https://github.com/unilabsim/unisim/issues/41).
 
-Both task owners select automatic workers by default:
+The task owner selects automatic workers by default:
 
 | Owner option | Meaning |
 | --- | --- |
@@ -114,7 +114,7 @@ debugging profile, not a performance configuration.
 `eval --sim superdex --render-mode interactive` renders through the native
 SuperDex (Polyscope) viewer instead of the MuJoCo viewer path. The owner layer
 automatically switches the env to `superdex_execution_mode=serial`, and the CLI
-forces `training.play_env_num=1` because the viewer draws exactly one scene;
+defaults `training.play_env_num=1` because the viewer draws exactly one scene;
 an explicit `training.play_env_num=...` override is preserved.
 
 With 1024 environments on a 16-core/32-thread host, automatic selection yields
@@ -139,11 +139,12 @@ control steps, not physics substeps. Existing contact approximations are unchang
 The fixed root still has a named entity and readable body state. Reset terms
 write joint state; they do not request a floating-root layout. The task does
 not require contact sensors, cameras, site Jacobians or runtime material DR.
-SuperDex has no native renderer. Its default record playback uses the offline
-MuJoCo renderer with the authored MJCF visual model while SuperDex remains the
-physics backend. `.superdex_bot` scenes must provide `visual_model_file` for
-this path. Selecting playback mode `none` skips playback entirely; it is not
-evidence that a checkpoint has executed a rollout.
+SuperDex does not provide the offline record renderer. Default record playback
+uses MuJoCo with the authored MJCF visual model while SuperDex remains the
+physics backend; native interactive playback instead uses Polyscope as described
+above. `.superdex_bot` scenes must provide `visual_model_file` for the record
+path. Selecting playback mode `none` skips playback entirely; it is not evidence
+that a checkpoint has executed a rollout.
 
 `superdex_allow_contact_approximation` defaults to `false`. It is reserved for
 explicitly audited MJCF conversion profiles: enabling it accepts a warning about
@@ -155,15 +156,16 @@ has completed. Kinematic body/joint getters are refreshed immediately at reset.
 
 ## Validation and Ownership
 
-The `go2_joystick_flat/superdex` PPO owner is a research sim2sim profile. It
-inherits the MuJoCo owner, preserving 49 actor observations, 52 critic
-observations, 12 position-target actions, normalization, network dimensions and
-control timing. It disables runtime PD gain randomization and explicitly opts
+The `go2_joystick_flat/superdex` PPO owner is a research sim2sim profile. Through
+the shared base owner, it preserves the MuJoCo owner's policy I/O: 49 actor
+observations, 52 critic observations, 12 position-target actions, normalization,
+network dimensions and control timing. It disables runtime PD gain randomization and explicitly opts
 into contact approximation. The adapter's cold-path MJCF conversion is restricted;
 this owner does not imply arbitrary scene support or equivalent walking behavior.
 
-Create a small source checkpoint with the MuJoCo owner, then pass its path to the
-optional checkpoint test:
+Create a small source checkpoint with the MuJoCo owner in a separate environment
+(the `mujoco` and `superdex` extras conflict), then pass its path to the optional
+checkpoint test in the SuperDex environment:
 
 ```bash
 uv run --no-sync train --algo ppo --task go2_joystick_flat --sim mujoco \

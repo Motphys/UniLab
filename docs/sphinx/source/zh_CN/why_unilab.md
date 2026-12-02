@@ -45,8 +45,7 @@ Warp 与 VBD/MPM 耦合，用于接触丰富的任务。solver 选择越来越�
 的 solver 都必须先 CUDA 化，机器人训练才能使用。
 
 UniLab 是位于 physics engine 演进之上的 RL 基础设施/runtime 层。当仓库具备对应配置和
-验证证据时，它可以连接 MuJoCo、Motrix、Newton 或其他注册 adapter。UniLab 不声称
-每个 solver 或 task 组合都已经达到生产就绪。
+验证证据时，它可以连接 MuJoCo、Motrix、Newton 或其他注册 adapter。
 
 ## 范围
 

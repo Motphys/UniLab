@@ -44,7 +44,7 @@ export HF_HUB_OFFLINE=1
 在有网络的环境中提前下载全部资产：
 
 ```bash
-huggingface-cli download unilabsim/unilab-motions \
+uv run hf download unilabsim/unilab-motions \
   --repo-type dataset \
   --local-dir src/unilab/assets
 ```
@@ -53,14 +53,15 @@ huggingface-cli download unilabsim/unilab-motions \
 
 ## CI 缓存
 
-在 CI 中可通过设置 `HF_HOME` 指向持久化缓存目录来避免重复下载：
+resolver 使用 `local_dir=ASSETS_ROOT_PATH` 下载，因此 CI 应持久化
+`src/unilab/assets/motions/` 与已注册的机器人资产目录，以便在 resolver 检查的
+原路径直接复用。这些下载内容已被 `.gitignore` 排除。此外，也可以让 `HF_HOME`
+指向持久化的 Hugging Face 缓存：
 
 ```yaml
 env:
   HF_HOME: /cache/huggingface
 ```
-
-或使用 `--local-dir` 预下载到仓库内目录（已被 `.gitignore` 排除）。
 
 ## 新增 motion 文件
 
@@ -68,7 +69,7 @@ env:
 2. 上传到 HF 仓库，保持目录结构一致：
 
    ```bash
-   huggingface-cli upload unilabsim/unilab-motions \
+   uv run hf upload unilabsim/unilab-motions \
      src/unilab/assets/motions motions \
      --repo-type dataset
    ```
@@ -126,3 +127,9 @@ uv run unilab-pull-assets --robot all   # 所有已注册机器人
 - `ASSETS_ROOT_PATH` 定义不变，下载落盘位置与原始本地路径完全一致。
 - 机器人二进制资产使用同一目录 resolver（`resolve_robot_asset_dir`）；同一
   resolver 也通过 `unilab-pull-assets` CLI 暴露。
+
+## 在风险点附近验证
+
+- Motion、scene 与机器人 resolver 行为：`tests/assets/test_hub.py`
+- 机器人预拉取 CLI：`tests/test_pull_assets.py`
+- Motion CSV 转换：`tests/scripts/test_csv_to_npz.py`

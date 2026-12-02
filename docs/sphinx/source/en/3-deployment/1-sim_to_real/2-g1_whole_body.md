@@ -37,32 +37,17 @@ owner that produced the checkpoint:
 uv run eval --algo ppo --task g1_motion_tracking --sim mujoco --load-run -1
 ```
 
-Every field your hardware loop needs is declared in that owner's YAML. Widths
-differ per owner:
-
-```{list-table}
-:header-rows: 1
-:widths: 34 22 44
-
-* - Owner
-  - Actor obs width
-  - Notes
-```
-
-::::{admonition} Read the width off the composed config, not off this table
-:class: warning
-Actor obs width is the sum of `dim * history_length` over the terms declared
-under `env.observations.actor.terms`, plus the motion command. A term set to
-`null` is dropped. If the ONNX input width disagrees with what your hardware
-loop assembles, that is a contract bug, not a hardware tuning problem.
-::::
+The current 29-DoF G1 motion-tracking owners have a 160-dimensional actor
+input. Read the width from the composed config and ONNX graph rather than
+treating this number as a permanent constant. For a flat group, each term
+contributes its current dimension, multiplied by `history_length` only when
+flattened history is configured; a term set to `null` is dropped. The current
+G1 motion owners declare no observation history.
 
 ## 2. Observation contract
 
-Term order and per-term history come from your own owner's
-`env.observations.actor.terms`. Terms carrying a `history_length` are
-flattened **oldest-first** within the term, and terms are concatenated in
-declaration order:
+For the retained owners, `env.policy_observation_group` is `actor`, and
+`env.observations.actor.terms` declares this order:
 
 ```{list-table}
 :header-rows: 1
@@ -71,81 +56,103 @@ declaration order:
 * - Term
   - Dim
   - Source on hardware
+* - `command`
+  - 58
+  - current reference joint positions (29, rad), then velocities (29, rad/s)
+* - `motion_anchor_pos_b`
+  - 3
+  - motion-anchor relative position term, m
 * - `motion_anchor_ori_b`
   - 6
-  - anchor orientation term from the reference and robot torso frames
+  - six-component relative orientation of the motion anchor
+* - `base_lin_vel`
+  - 3
+  - pelvis-frame linear velocity estimate, m/s
 * - `base_ang_vel`
-  - 3 per history step
-  - IMU gyro (`params.sensor_name: pelvis_gyro`)
+  - 3
+  - IMU gyro (`params.sensor_name: torso_gyro`), rad/s
 * - `joint_pos`
-  - 29 per history step
-  - measured joint position minus the `stand` keyframe joint angles
+  - 29
+  - measured position relative to the scene default and `joint_default_bias`, rad; SAC/FlashSAC also add encoder bias
 * - `joint_vel`
-  - 29 per history step
-  - joint velocity term
+  - 29
+  - measured joint velocity, rad/s
 * - `actions`
-  - 29 per history step
+  - 29
   - previous raw actor output
 ```
 
-The motion command contributes the reference joint position and velocity ahead
-of the observation terms when declared. Per-term oldest-first ordering is
-guaranteed by the `ObservationManager` per-term history buffers
-(`tests/managers/test_observation_buffers_noise.py`); mirror that ordering
-on hardware or the policy reads a permuted vector.
+These are single-frame terms in the current owners. If a custom owner adds
+per-term history, `ObservationManager` flattens each term **oldest-first** and
+concatenates terms in declaration order
+(`tests/managers/test_observation_buffers_noise.py`). Reproduce any scaling and
+history exactly; the critic-only body terms are not actor inputs.
 
 ## 3. Actuator interface
 
-Map actor output as `action * scale + default_angles`, then clamp to the
-scene's joint range before the target reaches the motor driver.
+The base mapping is `action * scale + default_joint_pos`. For
+`MotionJointPositionAction`, the applied target also adds the motion command's
+`joint_default_bias` and subtracts encoder bias. Clamp the resulting target to
+validated joint limits in the deploy controller before it reaches the motor
+driver; UniLab does not perform that hardware-side clamp.
 
-- `scale` is `env.actions.joint_pos.scale`. It may be a **scalar** or a
-  **regex → value map** resolved per actuator. Unitree's deploy owners map
-  joint-name patterns to distinct values.
-  Reproduce the owner's resolved per-actuator vector exactly — do not average a
-  map, take one entry, or broadcast a scalar over a map owner.
-- `default_angles` follows from `use_default_offset: true`, i.e. the `stand`
-  keyframe joint block of the owner's scene.
-- Joint limits and gains come from the same scene XML (`jnt_range`, position
-  actuator `gainprm` / `biasprm`).
+- `scale` is `env.actions.joint_pos.scale`. Current PPO/APPO motion owners use
+  `0.25`; current SAC/FlashSAC motion owners use `2.0`. Other action terms may
+  use a regex → value map resolved per actuator, so always reproduce the
+  selected owner's resolved vector.
+- `default_joint_pos` comes from `use_default_offset: true` and the `stand`
+  keyframe. Do not drop the motion/encoder bias terms when the selected owner
+  uses them.
+- Joint limits and nominal position-actuator `kp` / `kv` come from the composed
+  scene, including its robot XML includes. An enabled `env.events.pd_gains`
+  term can change gains at reset.
 
-Training applies the target directly with no smoothing. If hardware jitter
-forces you to add smoothing, verify the sim2sim impact first — every step of lag
-pushes observations out of the training distribution.
+Unless an action-delay setting is enabled, training applies the target directly
+with no smoothing. Adding deploy-only smoothing or filtering changes the
+closed-loop contract; reproduce it in simulation and revalidate before hardware
+use.
 
 ## 4. Reference motion sync
 
-The phase variable lets the policy track an externally-supplied motion
-clip. On hardware you need a wall-clock → phase mapping that is:
+`MotionCommand` reads the NPZ selected by
+`env.commands.motion.params.motion_file` (currently
+`motions/g1/dance1_subject2_part.npz` for the retained owners).
+`unilab.tasks.motion_tracking.common.motion_loader` requires `fps`,
+`joint_pos`, `joint_vel`, and body trajectory arrays. The command advances a
+reference **frame index**, and its 58 values are that frame's joint positions
+and velocities; there is no `(sin φ, cos φ)` motion-command input in this task.
 
-- **Monotonic** — no skipping back.
-- **Restartable** — survives a comms hiccup without producing a step
-  discontinuity in `(sin φ, cos φ)`.
-- **Bounded rate** — clip dφ/dt to the value the policy was trained with
-  (the motion loader records this; load `reference_motion.npz`).
-
-See `unilab.tasks.motion_tracking.common.motion_loader` for the sim-side
-loader you should mirror on hardware.
+The current owners use `env.ctrl_dt: 0.02` (20 ms, 50 Hz). A hardware runtime
+must reproduce the selected reference-frame sequence and anchor observations
+at the trained control timing. UniLab does not provide a deploy-side wall-clock
+synchronizer, communications-recovery policy, or half-rate motion mapping;
+those require a deploy-specific implementation and simulation revalidation.
 
 ## 5. Safety layer
 
-Hardware-side: see {doc}`7-safety_layers` for the standard structure. The G1
+Hardware-side: see {doc}`7-safety_layers` for the recommended checklist. The G1
 specifics:
 
 - Reject non-finite actions and shape mismatches before applying the action
   scale.
-- Clamp generated targets with the joint range from the owner's scene XML.
+- Clamp generated targets to validated limits derived from the composed scene
+  and the robot's hardware constraints.
 - Keep watchdog, pose monitor, and operator-stop thresholds in the deploy
   controller and test them independently of the policy.
 
 ## 6. Closed-loop bring-up sequence
 
-1. **Stand-on-stand**. Robot held by a gantry. Policy runs but actuators are
-   torque-disabled. Confirm observation pipeline.
-2. **Torque-enable, hand-held**. Operator catches the robot. Policy
-   commands actuators. Confirm action mapping.
-3. **Gantry-supported gait**. Track motion at half time-rate (dφ/dt halved).
-4. **Free-stand**. Full rate, then remove gantry.
+The following is a suggested deploy-side sequence, not a hardware-validated
+UniLab safety procedure:
+
+1. **Observation-only, supported robot**. Policy runs but actuators are
+   torque-disabled. Confirm the observation pipeline.
+2. **Torque-enable with physical support**. Apply commands only within the
+   robot/controller operating limits and confirm action mapping.
+3. **Supported closed-loop motion**. Keep the reference-frame timing consistent
+   with training.
+4. **Reduce support only after independent safety checks pass**. Stay within
+   the validated operating envelope.
 
 Do not skip the observation-only stage: it is where axis-order, joint-order,
 and `actions` wiring mistakes are easiest to catch.

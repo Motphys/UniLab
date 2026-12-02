@@ -7,9 +7,9 @@ in this reference, read this one.
 |---|---|
 | `TorchEnv` / `TorchEnvState` | The sole environment and state contract |
 | `SimBackend` | Abstract backend interface (MuJoCo / Motrix implement it) |
-| `Registry` | Task / backend / algorithm registration and lookup |
-| `Scene` | Cold-path scene materialization |
-| `observations`, `final_observation` | Observation builders & terminal handling |
+| `unilab.base.registry` | Environment / backend registration and lookup |
+| `SceneCfg` | Cold-path scene declaration and materialization |
+| `base.contracts.env` | Dictionary observations and terminal `final_observation` handling |
 | `curriculum` | Curriculum schedule primitives |
 
 ```{eval-rst}
@@ -38,13 +38,12 @@ in this reference, read this one.
 ```
 
 ```{eval-rst}
-.. autoclass:: unilab.base.registry.Registry
+.. automodule:: unilab.base.registry
    :members:
-   :show-inheritance:
 ```
 
 ```{eval-rst}
-.. autoclass:: unilab.base.scene.Scene
+.. autoclass:: unilab.base.scene.SceneCfg
    :members:
    :show-inheritance:
 ```

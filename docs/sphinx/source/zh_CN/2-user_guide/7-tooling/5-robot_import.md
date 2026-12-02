@@ -14,7 +14,8 @@ task/reward/env 语义。
 
 - `assets/`：只放 `.stl` / `.obj` mesh。
 - `<robot_name>.xml`：纯机器人 MJCF，只包含 body / joint / actuator / sensor 等机器人描述。
-- task/scene fragment：例如 `scene.xml`，放场景、地面、任务传感器和 keyframe。
+- task/scene fragment：例如 `scene.xml`，放任务 keyframe，并按任务需要放场景、地面和
+  任务传感器。导入器生成的 `scene.xml` 只包含初始 `home` keyframe。
 
 不要复制完整外部资源包。`<keyframe>` 属于 task/scene fragment，不能放进机器人 XML。
 

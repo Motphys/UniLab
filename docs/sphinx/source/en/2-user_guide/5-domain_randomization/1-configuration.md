@@ -17,15 +17,18 @@ the selected backend does not advertise fails closed.
 
 ## Reset Gravity
 
-Use `--sim mujoco` when enabling gravity reset randomization; Motrix does not
-advertise the gravity reset capability. Configure gravity through a reset event
-term that calls `randomize_physics_scene_gravity`.
+Configure gravity through a reset event term that calls
+`randomize_physics_scene_gravity`, and enable it only when the selected backend
+advertises `gravity`. Current tests cover gravity reset on MuJoCo, MJWarp, and
+Motrix; Genesis rejects this term. Support is therefore not MuJoCo-only, but it
+is not universal either.
 
 ## Interval Push
 
-Manager-Based tasks configure interval push through the `env.events.push_robot`
-term using `push_by_setting_velocity` with an interval and per-axis velocity
-ranges.
+Manager-Based tasks configure interval push through an interval event term that
+calls `push_by_setting_velocity` with per-axis velocity ranges. The G1 motion
+owners name it `env.events.push_robot`; the Go2 FlashSAC MuJoCo owner names the
+same operation `env.events.push_by_setting_velocity`.
 
 ## Owner-Local Defaults
 

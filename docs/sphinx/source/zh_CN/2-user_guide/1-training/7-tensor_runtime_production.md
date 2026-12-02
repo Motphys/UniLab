@@ -30,7 +30,8 @@ canonical 组合使用：
 uv run train --algo flashsac --task g1_motion_tracking --sim mjwarp
 ```
 
-MJWarp owner 继承 FlashSAC MuJoCo owner，并解析为：
+MJWarp 与 MuJoCo 叶子分别继承同目录的 `base.yaml`；MJWarp 叶子再声明自身的
+backend 身份与指标间隔，并解析为：
 
 | 有效设置 | 值 |
 | --- | --- |
@@ -45,11 +46,11 @@ MJWarp owner 继承 FlashSAC MuJoCo owner，并解析为：
 | Scene | `src/unilab/assets/robots/g1/scene_flat.xml` |
 | Motion | `motions/g1/dance1_subject2_part.npz` |
 
-MuJoCo owner 使用同样的 2048 环境训练预算，但每步发布 collector metric。
-MJWarp owner 继承同样的 canonical DR（reset 模式模型字段随机化 + 线速度
-interval push），仅将角速度推扰收窄为零，因为其 selected-row tensor reset
-不协商 interval angular root-velocity。Newton owner 不支持 reset 随机化，
-将 canonical DR 显式置 `null`。
+MuJoCo owner 使用同样的 2048 环境训练预算，并采用根配置的默认
+`collector_metrics_interval: 32`。两个叶子都继承共享 base 的 reset 模式模型字段
+随机化。MuJoCo 保留六轴 interval `push_robot`，MJWarp 则将其置为 `null`，因为其
+selected-row tensor reset 不协商 interval root-velocity 能力。Newton owner 不支持
+reset 随机化，将 canonical DR 显式置 `null`。
 
 在当前生成证据等级中，FlashSAC / `g1_motion_tracking` / MJWarp 是
 `Configured`。本地 soak 成功不会自动把它提升为 `Benchmarked` 或
@@ -87,9 +88,9 @@ trainer 进程内所有 CUDA ordinal 都相对于该 mask。不要添加更多�
 execution-sharing 模式。它不是 backend 开关，也不替代 `--sim mjwarp` 或 owner
 YAML 选择。
 
-默认 `null` 表示 learner 与 collector 保持独立 CUDA context。初始支持拓扑为
-Linux、NVIDIA CUDA、单物理 GPU、MJWarp、SAC/FlashSAC 且 `world_size=1`。使用以下
-设置请求共享 GPU 执行：
+默认 `null` 表示 learner 与 collector 保持独立 CUDA context。本指南的 canonical
+拓扑为 Linux、NVIDIA CUDA、单物理 GPU、MJWarp、SAC/FlashSAC 且 `world_size=1`。
+校验按 rank 执行，也接受 MJWarp/MTXWarp 的 DP rank。使用以下设置请求共享 GPU 执行：
 
 ```bash
 training.cuda_process_sharing=mps
@@ -194,11 +195,13 @@ selector 会解析成 canonical 物理 GPU UUID。MIG UUID 显式拒绝。逗号
 server PID，以及 best-effort 的 learner/collector GPU UUID——当环境级 daemon 在
 生效 control pipe 上应答时 `ambient_server=true`，使透明走 MPS 的 run 可以从自身
 manifest 自证。ambient 观测永不 fail closed；无法解析的事实记录为 `null`。
-该 section 是 runtime-manifest v1 的 producer diagnostic，不是稳定标量契约。
+该 section 是 runtime-manifest v2 的 producer diagnostic，不是稳定标量契约。
 
 MPS 只改变 GPU execution sharing，不改变 `env_steps_per_sync`、
-learner/collector placement 或训练语义。多 GPU DP 在独立的 gate 与 daemon 拓扑
-决策完成前保持不支持。CUDA MPS 仍依赖 host 与部署方式：在共享容器、多用户主机或
+learner/collector placement 或训练语义。多 GPU DP 中，每个 rank 都需要一个覆盖其
+GPU 的既有 daemon；`uni-cumps` 每次调用只接受一个 GPU selector，不会用一条命令
+provision DP daemon 拓扑。本指南不提供多 GPU MPS 生产配方。CUDA MPS 仍依赖 host 与
+部署方式：在共享容器、多用户主机或
 受限 runner 中 control 可能不可用，显式请求会 fail closed 而不是静默降级。
 
 无法使用 UniLab CLI 的受限部署仍可以用 `nvidia-cuda-mps-control` 手动运行既有
@@ -250,7 +253,7 @@ payload 形状：
 ```
 
 与 `runtime_manifest.cuda_process_sharing` 一样，该 section 是
-runtime-manifest v1 的 producer diagnostic，不是稳定标量契约；runtime
+runtime-manifest v2 的 producer diagnostic，不是稳定标量契约；runtime
 manifest schema（`unilab.rl.logging.runtime_manifest_schema`）
 在该 section 存在时会 fail-closed 校验。这些诊断
 仅用于 observability：不改变 CUDA graph 启用策略，也不是验收 gate。它们是
@@ -332,7 +335,7 @@ run 目录必须包含：
 - soak monitor 消费的进度文件。
 
 `run_summary.json` 必须携带 metric schema `1` 与内嵌 runtime-manifest
-schema `1`。manifest 记录有效 runtime limits、发生预算决策时的 inference /
+schema `2`。manifest 记录有效 runtime limits、发生预算决策时的 inference /
 tensor memory budget、collector/backend device、inference-flight 状态、
 replay-ingress 状态、shutdown diagnostics，以及 backend tensor runtime 诊断
 （`runtime_manifest.backend_diagnostics`；PPO run 以顶层
