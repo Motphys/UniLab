@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # ADR-0231 Integration-only K=1 MJWarp collector CUDA graph contract
 
 语言: English

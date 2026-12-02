@@ -1,47 +1,62 @@
 # Backend Swap
 
-UniLab supports two CPU physics backends: **MuJoCo** (via the official `mujoco`
-package plus the `mjbatch` batch engine) and
-**Motrix** (via `motrixsim-core`). Both implement the same `SimBackend`
-contract and the same env contract. Backend-specific behavior is exposed
-through explicit methods and capability records.
+UniLab's registry and CLI currently recognize `mujoco`, `mjwarp`, `genesis`,
+`newton`, `motrix`, `mtxwarp`, `superdex`, `drake`, `isaacsim`, and `isaacgym`.
+Support is the combination of an algorithm/task/backend owner YAML, a registered
+environment factory, and the capabilities required by that task.
+
+Backend-specific behavior belongs behind `unisim.backend.base.SimBackend` and
+in owner configuration. Do not add backend branches to environment hot paths.
+
+For example, the two CPU host-bridge backends expose these capabilities through
+their current UniSim adapters:
 
 | Axis | MuJoCo | Motrix |
 |---|---|---|
-| Backend class | `unisim.backend.mujoco.backend` | `unisim.backend.motrix.backend` |
-| Playback capabilities | Physics-state playback in `get_play_capabilities()` | Native interactive renderer and native video capture in `get_play_capabilities()` |
-| Height-field scan | Implements `bind_height_scanner(...)` | Implements `bind_height_scanner(...)` |
-| DR capability reporting | `get_dr_capabilities()` | `get_dr_capabilities()` |
+| Adapter module | `unisim.backend.mujoco.backend` | `unisim.backend.motrix.backend` |
+| Physics-state playback | Yes | Yes |
+| Native interactive renderer / video capture | No | Yes, except in whole-model-variant mode |
+| Height-field scanner | `bind_height_scanner(...)` | `bind_height_scanner(...)` |
+| DR support | Runtime `get_dr_capabilities()` | Runtime `get_dr_capabilities()` |
 
-**The right reason to switch** is one of:
-
-1. The target task has an owner YAML for the other backend.
-2. The backend exposes the capability the workflow needs.
-3. You want a sim-to-sim parity check before deployment or a backend change.
-
-Switching is still a task-owner change, not an ad hoc runtime tweak.
+These capability values are not interchangeable with task support or physical
+parity. Other backends have different playback profiles; see
+{doc}`5-playback_and_snapshot_differences` and {doc}`6-capability_gaps`.
 
 ## How to switch
 
-UniLab does **not** support backend choice via passthrough Hydra overrides. The
-backend is part of the *task owner identity* selected by `--task` and `--sim`:
+Select the algorithm, task, and backend with CLI flags:
 
 ```bash
-# wrong — backend is not an override
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco training.sim_backend=mujoco
-
-# right — choose the backend with --sim
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco
+uv run train --algo ppo --task go2_joystick_flat --sim motrix
 ```
 
-The CLI resolves `--algo`, `--task`, and `--sim` to an owner YAML such as
-`src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml`. If that file doesn't exist, the
-task **does not support** the backend — see
-{doc}`../../4-developer_guide/2-contracts/3-task_owner`.
+`--task` and `--sim` select the owner identity. The CLI rejects passthrough
+`task` and `training.sim_backend` overrides as backend-selection mechanisms.
+For these commands, the corresponding owners are
+`src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml` and
+`src/unilab/conf/ppo/task/go2_joystick_flat/motrix.yaml`.
+
+Training requires the selected owner YAML to exist. Evaluation has a narrow
+fallback for a missing target owner: it can reuse a sibling owner and then run
+the same contract preflight. That fallback is not evidence that the target
+backend supports the task, and it is not a general backend switch; see
+{doc}`7-config_guard`.
+
+Before reusing a checkpoint, audit the composed policy-I/O contract and then
+run task-specific physics and reward checks:
+
+```bash
+uv run scripts/audit_sim2sim_contracts.py --trees ppo
+```
+
+A `TRANSFERABLE` audit verdict covers only the fields compared by that script.
+It does not prove contact, reward, convergence, or renderer parity.
 
 ## See also
 
 - {doc}`2-owner_yaml_swap`
 - {doc}`4-reward_parity`
 - {doc}`6-capability_gaps`
+- {doc}`7-config_guard`

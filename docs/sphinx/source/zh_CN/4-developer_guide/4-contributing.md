@@ -73,8 +73,9 @@ UNILAB_DOCS_SKIP_AUTODOC=1 uv run --no-project --with-requirements requirements.
 
 `Docs` GitHub Actions workflow 会在 base 为 `main` 的匹配 PR 和 `main` push 上运行
 同样的 prose-only 构建，也可以在 GitHub Actions 网页界面通过 `workflow_dispatch`
-手动触发。它不会用
-`pip install -e .` 安装 UniLab，不生成 API reference 页面，也不发布外部文档仓库。
+手动触发。PR 构建不安装 UniLab，也不生成 API reference 页面。`main` 上的检查构建
+成功后，独立的 deploy job 运行 `sphinx-multiversion` 并发布外部 `UniLab-doc`
+仓库；其中 UniLab 安装失败时会回退为 prose-only 部署。
 
 如果要在本地对完整站点（含面向 `UniLab-doc` 发布流程的 API reference 页面）做最终
 刷新，请从已同步的开发环境用并行 Sphinx 构建：
@@ -92,6 +93,10 @@ uv run --no-sync sphinx-build -j auto -b html -n source build/html
 与发布的唯一规则来源是 {doc}`5-contributing_workflow`。创建或更新 PR 前，在最终 head
 运行贴近改动契约的检查和 `make test-all`。
 
+每个包含用户可见改动的 PR 都必须按 `CONTRIBUTING.md` 的说明，在
+`docs/sphinx/source/changelog.md` 的 `Unreleased` 小节添加条目。纯内部重构、
+仅测试改动和 CI 设施改动可以不加。
+
 ## 测试
 
 测试按 owner 区域分组，位于 `tests/`：
@@ -101,13 +106,16 @@ tests/
 ├── base/         # registry、backend 选择、env contract
 ├── config/       # Hydra / dataclass / reward 注入
 ├── envs/         # 环境配置与实例化
-├── dr/           # domain-randomization 类型与 manager
+├── managers/     # Manager-Based term 与 observation/reset 行为
+├── tasks/        # 任务自有 term、注册与包边界
 ├── terrains/     # 地形生成器与场景 materialization
-├── ipc/          # shared-memory 与 async-runner 原语
+├── rl/           # 算法、adapter、分布式/IPC/off-policy runtime
+├── algos/        # 训练 runner 集成
+├── assets/       # 托管资产 resolver
 ├── scripts/      # 训练脚本配置与入口工具
-├── algos/        # runner 集成、RSL-RL PPO
-├── integration/  # 跨模块 reward / config 集成
 ├── training/     # 训练运行辅助
+├── architecture/ # 跨 owner 架构边界
+├── benchmark/    # benchmark 契约与 smoke 覆盖
 └── utils/        # 辅助工具与实验跟踪
 ```
 
@@ -140,7 +148,7 @@ tests/
   `Registered`、`Configured`、`Tested`、`Benchmarked` 或 `Recommended`。
 - 不要把 `training.sim_backend=<backend>` 描述为独立的后端切换方式。在
   面向用户的命令中使用 `--sim <backend>`，并在内部选择 owner YAML 路径。
-- 让英文页面不含手写的导航块。
+- 中英文页面都不得包含手写导航块或页面级语言选择行。
 
 ## 配置改动
 

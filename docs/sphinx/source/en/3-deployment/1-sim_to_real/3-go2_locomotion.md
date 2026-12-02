@@ -1,48 +1,52 @@
 # Go2 Locomotion Deployment
 
-This page describes the retained `go2_joystick_flat` reference owner. Unitree
-production deployment variants are documented by their ecosystem package.
+This page describes the retained `go2_joystick_flat` reference owner. UniLab
+does not ship a Go2 hardware runtime or hardware validation results for this
+page.
 
 ## Observation contract
+
+The current PPO/APPO/SAC/FlashSAC owners declare these terms, in this order,
+under `env.observations.policy.terms`. The flat actor input is 49-dimensional
+for the 12-DoF robot; confirm it against the selected composed owner and ONNX
+input rather than treating that total as a permanent constant.
 
 ```{list-table}
 :header-rows: 1
 :widths: 30 15 55
 
-* - Group
+* - Term
   - Dim
   - Source on hardware
-* - Base linear velocity
+* - `base_ang_vel`
   - 3
-  - state estimator (KF over IMU + leg odometry); NOT raw integration
-* - Base angular velocity
+  - IMU gyro, rad/s
+* - `projected_gravity`
   - 3
-  - IMU gyro
-* - Projected gravity
-  - 3
-  - IMU orientation
-* - Joystick command (vx, vy, ωz)
-  - 3
-  - operator input
-* - Joint positions
+  - gravity projected into the base frame from IMU orientation
+* - `joint_pos`
   - 12
-  - encoder
-* - Joint velocities
+  - encoder position relative to the `home` keyframe, rad
+* - `joint_vel`
   - 12
-  - encoder velocity after the deploy controller's filtering path
-* - Previous action
+  - encoder velocity, rad/s
+* - `actions`
   - 12
-  - last policy output
-* - Foot contact
+  - previous raw policy output
+* - `command`
+  - 3
+  - operator command `(vx, vy, ωz)`, in m/s, m/s, rad/s
+* - `gait_phase`
   - 4
-  - contact sensor or estimated from foot height
+  - four foot-phase values generated at the configured frequency
 ```
 
-::::{admonition} State estimator caveat
+::::{admonition} Actor and critic inputs differ
 :class: warning
-The policy is trained against the observation terms emitted by the selected env
-owner. If deployment cannot provide the same base-velocity signal, train a
-variant whose actor observation matches the estimator you can run on the robot.
+`base_lin_vel` is critic-only in these owners, and foot contact is used by reward
+terms rather than the actor observation. Do not append either to the deploy actor
+input. If a task variant changes the terms, reproduce that variant's selected
+policy group instead.
 ::::
 
 ## See also

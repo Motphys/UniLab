@@ -1,9 +1,9 @@
 # Walkthrough: Add a Custom Reward Term
 
-This walkthrough adds a reward term from zero to the point where it runs in
-a real training session and its per-term value is visible in the training
-logs. The runtime is Torch-only (since 1.3.4; see the changelog and
-ADR-0011) — terms return `torch.Tensor`, and there is no NumPy path.
+This walkthrough adds a reward term from zero to a real training session and
+shows how to expose its per-term value in SAC/FlashSAC training logs. The
+runtime is Torch-only (since 1.3.4; see the changelog and ADR-0011) — terms
+return `torch.Tensor`, and there is no NumPy path.
 
 ## 1. Define the Term
 
@@ -29,6 +29,14 @@ if TYPE_CHECKING:
 def action_magnitude_l1(env: ManagerBasedRlEnv) -> torch.Tensor:
     """Sum of absolute raw policy actions, one value per environment."""
     return torch.sum(torch.abs(env.action_manager.action), dim=1)
+```
+
+Verify that the new function is importable at the exact path you will put in
+YAML:
+
+```bash
+uv run python -c 'from unilab.tasks.locomotion.common.sensor_reward_terms import action_magnitude_l1; print(action_magnitude_l1.__name__)'
+# Expected: action_magnitude_l1
 ```
 
 Return contract, enforced by `RewardManager._compute_term`
@@ -67,8 +75,9 @@ the pre-dt weighted value). Use a negative weight for penalties — the framewor
 penalty terms return non-negative costs, so do not negate them a second time.
 
 Verify composition (still passes the CLI's backend preflight; `--sim mujoco`
-needs the `mujoco` extra, and the routed training script imports the RL stack,
-so the `unirl` extra is required as well):
+needs the `mujoco` extra, and the routed training script imports the RL stack.
+In a source checkout, `uv sync --extra mujoco` installs the default `rl`
+dependency group as well):
 
 ```bash
 uv run train --algo ppo --task <task> --sim mujoco --cfg job \
@@ -86,24 +95,40 @@ uv run train --algo ppo --task <task> --sim mujoco \
   algo.num_envs=64 algo.max_iterations=5 training.no_play=true
 ```
 
+Successful completion verifies the term's construction and return contract.
 The Manager-Based environment tracks per-term weighted reward means on device
 (`RewardManager.step_reward_means` in
 `src/unilab/managers/reward_manager.py` — mean across environments of
 `raw_value * weight`, before `dt` scaling). How much of that reaches the
 training log depends on the algorithm route:
 
-- **PPO (rsl_rl)**: since 1.5.8 the per-term `reward/<term>` scalars are no
-  longer copied into `info["log"]`; they travel as the fixed-width
-  `info["reward_components"]` tensor, which only the off-policy runtimes
-  consume. The console and TensorBoard
+- **PPO (rsl_rl)**: the environment publishes a fixed-width
+  `info["reward_components"]` tensor, but the PPO adapter does not forward it;
+  per-term rewards are also absent from the `info["log"]` mapping it does
+  forward. The console and TensorBoard
   (`uv run tensorboard --logdir logs/rsl_rl_ppo/<RegistryName>` — the
   directory level is the `training.task_name` registry name, not the
   snake_case CLI task) show the aggregate `Train/mean_reward`, and
   `Episode_Termination/<term>` counters appear once episodes complete.
-- **SAC / FlashSAC / APPO**: the off-policy runtimes consume
-  `reward_components` and emit the `reward/<term>` metric family (schema:
+- **APPO**: its worker reads per-term rewards from `info["log"]`, but the
+  Manager-Based environment does not publish them there, so this route does
+  not emit `reward/<term>` either.
+- **SAC / FlashSAC**: the off-policy runtimes consume `reward_components` and
+  emit the `reward/<term>` metric family (schema:
   `src/unilab/rl/logging/metric_schema.py`), on the console and in
   TensorBoard / W&B ({doc}`../2-user_guide/1-training/3-logging`).
+
+To verify the new term's own value end-to-end, add the same reward block to
+`src/unilab/conf/sac/task/<task>/base.yaml` (or its backend sibling), then run
+that SAC owner and inspect its log:
+
+```bash
+uv run train --algo sac --task <task> --sim mujoco \
+  algo.num_envs=64 algo.max_iterations=5 training.no_play=true
+uv run tensorboard --logdir logs/sac/<RegistryName>
+# Expected: an action magnitude row in the console reward table and a
+# reward/action_magnitude TensorBoard tag after collector metrics flush.
+```
 
 Verified on 1.5.9 (MuJoCo backend, single RTX 4090). PPO
 (`go2_joystick_flat`, `algo.num_envs=16 algo.max_iterations=1`) console
@@ -139,10 +164,11 @@ and a NaN/Inf return raises `RewardManager term '<term>' returned NaN/Inf`
 
 ## 4. Tune the Weight
 
-Retune a declared term from the command line — no YAML edit needed:
+Retune a declared term from the command line — no YAML edit needed. Select the
+algorithm whose owner contains the term:
 
 ```bash
-uv run train --algo ppo --task <task> --sim mujoco \
+uv run train --algo <algo> --task <task> --sim mujoco \
   reward.action_magnitude.weight=-0.01
 ```
 

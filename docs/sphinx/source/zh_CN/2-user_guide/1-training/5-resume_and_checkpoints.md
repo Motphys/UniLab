@@ -5,22 +5,28 @@
 
 ## 续训
 
-PPO/APPO 直接通过 `algo.load_run` 续训。使用 run id，或用 `-1` 表示相关日志目录中最新的一次运行：
+PPO 与 APPO 只有在 `algo.load_run` 显式选择非 `-1` 的值（通常是 run id）时才续训。
+默认的 `algo.load_run=-1` 表示不续训，而不是“从最新 run 续训”。例如：
 
 ```bash
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
-  algo.load_run=-1 \
+  algo.load_run=2026-10-05_14-28-04_mujoco \
   training.no_play=true
 ```
 
-off-policy 算法（SAC/FlashSAC/WarpSAC）的续训是显式开启的，以避免
+PPO 恢复 RSL-RL runner 状态，包括 logger 进度以及下文所述、受支持的环境
+training state。APPO 从自己的 checkpoint 格式恢复 actor、critic 与 optimizer，
+随后用恢复后的 actor 重新同步 target actor，而不是恢复此前的 target actor
+状态。它会从迭代 1 开始一个带全新日志进度的 run，不恢复 rollout ring、环境状态
+或 RNG 状态。
+
+off-policy 算法（SAC/FlashSAC）的续训是显式开启的，以避免
 `algo.load_run=-1` 的默认值把全新启动意外变成续训。设置 `algo.resume=true`，并用
 `algo.load_run`（run id 或 `-1` 表示最新 run）与可选的 `algo.checkpoint`
 （迭代号或文件名；`-1` 表示最新 checkpoint）选择检查点：
 
 ```bash
 uv run train --algo flashsac --task g1_motion_tracking --sim mjwarp \
-  --profile <owner-profile> \
   algo.resume=true \
   algo.load_run=2026-10-05_14-28-04_mjwarp \
   training.no_play=true
@@ -33,11 +39,12 @@ off-policy checkpoint 恢复完整的 learner 状态（网络、优化器、调�
 
 ## 检查点格式支持边界
 
-PPO/APPO 续训加载的是 UniLab patch 过的 rsl-rl checkpoint。受支持的 checkpoint 必须
+PPO 续训加载的是 UniLab patch 过的 RSL-RL checkpoint。受支持的 PPO checkpoint 必须
 携带 `unilab_logger_state`（logger 的 `tot_time` / `tot_timesteps` 计数器，必需），
 并且当任务环境发布版本化 training state 时，还需携带对应的
 `unilab_env_training_state`。自 resume-state patch（issue #441，v1.0.0 起发布）以来
-UniLab 一直写入这两个键，新保存的 checkpoint 保持不变。
+UniLab 一直写入这两个键，新保存的 checkpoint 保持不变。这些键及下面的 fail-closed
+规则仅适用于 PPO，不适用于 APPO 的原生 checkpoint 格式。
 
 从包含 issue #2416 的 1.3.5 之后的第一个 UniLab 版本起，加载改为 fail closed：
 

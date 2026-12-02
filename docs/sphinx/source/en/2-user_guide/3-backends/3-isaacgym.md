@@ -120,14 +120,9 @@ uv run --no-project "$UNILAB_BENCHMARK_HSGYM_PYTHON" \
 Once the external environment is installed, training works out of the box.
 The worker runtime is discovered automatically from `~/.cache/unisim/isaacgym`;
 when using a custom install root, export `UNISIM_ISAACGYM_HOME` before
-training. `g1_walk_flat` currently ships isaacgym owner configs for PPO and
-SAC:
+training. `g1_walk_flat` currently ships an isaacgym owner config for SAC only:
 
 ```bash
-# SAC
-uv run train --algo sac --task g1_walk_flat --sim isaacgym
-
-# PPO
 uv run train --algo sac --task g1_walk_flat --sim isaacgym
 ```
 
@@ -135,14 +130,14 @@ Playback rendering is provided natively by IsaacGym: the interactive mode
 opens the gym viewer inside the worker process, and the record mode renders
 offscreen with a camera sensor and writes `play_video.mp4` (the camera tracks
 env 0's root; the view is adjustable via `training.cam_distance` /
-`cam_elevation` / `cam_azimuth`). `play_render_mode=auto` (the default)
-selects the interactive viewer when a display is reachable
-(`DISPLAY`/`WAYLAND_DISPLAY`) and falls back to recording on headless hosts;
-recording requires a finite `training.play_steps` (the default configs
-provide one).
+`cam_elevation` / `cam_azimuth`). The owner selects
+`training.play_render_mode: record`; an explicit `auto` selects the interactive
+viewer when a display is reachable (`DISPLAY`/`WAYLAND_DISPLAY`) and falls back
+to recording on headless hosts. Recording requires a finite
+`training.play_steps` (the default configs provide one).
 
 ```bash
-# Training enters playback automatically (auto); headless servers record video
+# Training enters playback automatically; the owner records video
 uv run train --algo sac --task g1_walk_flat --sim isaacgym
 
 # Evaluate a trained checkpoint in the interactive viewer

@@ -5,11 +5,11 @@ UniLab 是一个 contract 驱动的机器人学习基础设施仓库。其核心
 
 ## 运行时模型
 
-异步路径采用从 CPU 仿真到加速器 learner 的流水线：
+异步路径采用从仿真环境到 learner 的流水线；具体传输取决于 backend 声明的数据平面：
 
 ```text
-CPU physics backend -> collector / IPC -> learner
-MuJoCo or Motrix      shared memory       torch
+Physics backend                  -> collector / IPC          -> learner
+HOST_BRIDGE or DEVICE_RESIDENT      declared tensor transport    torch
 ```
 
 PPO 是同步路径：默认单进程，也可在单机上按一卡一进程运行 RSL-RL 数据并行；
@@ -25,8 +25,9 @@ off-policy 算法则使用异步 runner、共享缓冲区，以及位于 `unilab
 | Backend | `unisim.backend` | `SimBackend`、物理状态、可选能力 |
 | Env | `src/unilab/envs/`、`src/unilab/base/torch_env.py` | MDP 语义、观测、奖励、reset |
 | Config 与 registry | `src/unilab/conf/`、`src/unilab/base/registry.py`、`src/unilab/structured_configs.py` | Schema、owner YAML、env/backend 注册 |
-| 算法与 IPC | `src/unilab/rl/algos/`、`src/unilab/rl/runtime/ipc/` | Learner、runner、buffer、权重同步 |
-| Scripts | `scripts/`、`src/unilab/cli.py` | 轻量装配与 CLI 路由 |
+| RL 算法、适配器与 runtime | `src/unilab/rl/` | RSL-RL 适配、learner、runner、buffer、IPC 与分布式原语 |
+| 训练装配 | `src/unilab/training/` | 实验元数据、`run_config.json` 快照、log/checkpoint/playback helper |
+| Scripts 与 CLI | `src/unilab/scripts/`、`scripts/`、`src/unilab/cli.py` | 轻量装配与 CLI 路由 |
 
 ## 设计规则
 

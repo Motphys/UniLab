@@ -16,13 +16,17 @@ Backend 支持通过 `unisim.backend.base` 显式声明。所选 backend 未声�
 
 ## Reset Gravity
 
-启用 gravity reset 随机化时使用 `--sim mujoco`；Motrix 未声明 gravity reset
-能力。请通过调用 `randomize_physics_scene_gravity` 的 reset event term 配置。
+请通过调用 `randomize_physics_scene_gravity` 的 reset event term 配置 gravity，
+并且只在所选 backend 声明支持 `gravity` 时启用。当前测试覆盖 MuJoCo、MJWarp
+和 Motrix 的 gravity reset；Genesis 会拒绝该 term。因此，该能力并非
+MuJoCo 独占，也不是所有 backend 都支持。
 
 ## Interval Push
 
-Manager-Based 任务通过 `env.events.push_robot` term 配置周期推扰，使用
-`push_by_setting_velocity`，并按轴声明速度范围。
+Manager-Based 任务通过调用 `push_by_setting_velocity` 的 interval event term
+配置周期推扰，并按轴声明速度范围。G1 motion owner 将其命名为
+`env.events.push_robot`；Go2 FlashSAC MuJoCo owner 对同一操作使用
+`env.events.push_by_setting_velocity`。
 
 ## Owner 本地默认值
 

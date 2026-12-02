@@ -44,20 +44,46 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
   training.no_play=true
 ```
 
-## Single-node multi-GPU device placement
+## Single-node multi-GPU data parallelism
 
-`CUDA_VISIBLE_DEVICES` is the sole GPU topology source. Each parent entry maps to one
-rank, and within that rank the learner, collector, inference ring, replay ingress, and
-backend payload all use the same physical GPU as local `cuda:0`. Off-policy collectors
-never consume another rank's device or a parent-global CUDA ordinal.
+`CUDA_VISIBLE_DEVICES` is the sole GPU topology source. Each parent entry maps to
+one rank; rank 0 spawns the other ranks, and every rank uses its local `cuda:0`:
 
-IsaacGym, IsaacSim, and Genesis receive the rank-local simulator ordinal through the
-environment override. Genesis binds its process-wide session before initialization.
+```bash
+export CUDA_VISIBLE_DEVICES=<gpu-a>,<gpu-b>
+uv run train --algo sac --task g1_walk_flat --sim mujoco \
+  training.no_play=true
+```
 
-MuJoCo has a committed multi-GPU scaling benchmark. The mjwarp per-rank placement contract is
-covered by `tests/base/backend/test_process_device.py` and the off-policy runner/worker unit
-tests; the repository does not currently contain an mjwarp multi-GPU throughput or convergence
-benchmark.
+Each rank owns one learner and one collector. Rank 0 broadcasts the actor,
+critics, target critics, and temperature once at startup. Before each actual
+optimizer step, the corresponding flat gradients are synchronously averaged
+with `all_reduce(SUM) / world_size`; replay data is not exchanged. `algo.num_envs`,
+`algo.batch_size`, and `algo.updates_per_step` are per-rank values.
+
+The learner, collector, probe environment, replay, inference ring, and backend
+payload in one rank share the same physical GPU. Rank 0 alone owns the terminal,
+TensorBoard/W&B output, checkpoints, and run metadata. Automatically named
+multi-rank run directories append `_gpuxN`. Collector CPU affinity is partitioned
+per rank by default; `training.dp_collector_cpu_ids` supplies explicit per-rank
+CPU ids.
+
+Current limits and implementation details:
+
+- The integrated launcher is single-node and uses a run-directory FileStore.
+  For NCCL compatibility it defaults `NCCL_P2P_DISABLE=1` and
+  `NCCL_SHM_DISABLE=1`; explicit environment values win. These flags do not
+  select a particular network interface.
+- Attaching DP gradient synchronization makes SAC leave its learner-owned
+  whole-cycle CUDA graph path. DP gradient averaging remains in the per-update
+  path; `algo.algo_params.use_compile=true` does not imply SAC DP whole-cycle
+  capture.
+- IsaacGym, IsaacSim, and Genesis receive the rank-local simulator ordinal.
+  Genesis binds its process-wide session before `gs.init`.
+- MuJoCo has a committed multi-GPU scaling benchmark. MJWarp per-rank placement
+  is covered by `tests/base/backend/test_process_device.py` and off-policy
+  runner/worker unit tests, but the repository has no MJWarp multi-GPU
+  throughput or convergence benchmark.
 
 ## Configuration reference
 
@@ -75,17 +101,17 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 
 | Override key | Type | Default | Practical effect |
 | --- | --- | --- | --- |
-| `algo.num_envs` | int | 4096 | Parallel collector environments |
-| `algo.batch_size` | int | 8192 | Learner batch per update |
+| `algo.num_envs` | int | 4096 | Parallel collector environments per rank |
+| `algo.batch_size` | int | 8192 | Learner batch per update per rank |
 | `algo.replay_buffer_n` | int | 512 | Replay capacity in env-vector sweeps (rows = n × num_envs) |
-| `algo.updates_per_step` | int | 4 | Learner updates per env step |
+| `algo.updates_per_step` | int | 4 | Learner updates per env step per rank |
 | `algo.learning_starts` | int | 1 | Env-vector sweeps to collect before learner updates start |
-| `algo.policy_frequency` | int | 4 | One actor/target update every N learner updates |
+| `algo.policy_frequency` | int | 4 | One actor/temperature update every N learner updates; the target critic updates every learner update by default |
 | `algo.max_iterations` | int | 500 | Number of training iterations |
 | `algo.save_interval` | int | 500 | Checkpoint save interval in iterations |
-| `algo.algo_params.use_compile` | bool | true | torch.compile on the learner update |
+| `algo.algo_params.use_compile` | bool | true | torch.compile on the learner update; NVIDIA CUDA always uses the validated compiled path, while `false` is an opt-out only on compatibility tiers |
 | `algo.seed` | int | 1 | Random seed |
-| `training.use_amp` | bool | true | bf16 autocast on the learner update path |
+| `training.use_amp` | bool | true | Enable device-supported AMP; the dtype and device gates are controlled by `algo.algo_params.amp_dtype` |
 | `training.log_interval` | int | 1 | TensorBoard/W&B scalar reporting interval in iterations |
 
 ### Policy performance
@@ -105,7 +131,7 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.alpha_init` | float | 0.01 | Initial entropy temperature |
 | `algo.algo_params.target_entropy_ratio` | float | 0.0 | Target entropy = −action_dim × ratio (0.0 → target 0) |
 | `algo.algo_params.max_grad_norm` | float | 0.0 | Gradient norm clip; 0 disables clipping |
-| `algo.algo_params.amp_dtype` | str | auto | AMP dtype under `training.use_amp` |
+| `algo.algo_params.amp_dtype` | str | auto | AMP dtype: `auto` selects bf16 on CUDA; Apple MPS requires explicit `bf16` plus a runtime capability probe (auto disables AMP there). CUDA `fp16` uses GradScaler and is incompatible with the whole-cycle graph |
 
 ### Training runtime (`training:` section)
 
@@ -115,7 +141,8 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 | `training.play_only` | bool | false | Skip training and only play a checkpoint |
 | `training.export_onnx` | bool | true | Export `policy.onnx` during playback |
 | `training.cuda_process_sharing` | str / null | null | null = independent CUDA contexts; `mps` requests CUDA MPS (user-managed daemon via `uni-cumps`) |
-| `training.dp_gradient_wire_dtype` | str | float32 | Gradient wire dtype for multi-GPU averaging; `bfloat16` compresses |
+| `training.dp_gradient_wire_dtype` | str | float32 | Multi-GPU gradient wire dtype; `bfloat16` compresses only FP32 groups with at least 1024 elements, restores FP32 before averaging, and changes precision independently of AMP |
+| `training.replay_storage_dtype` | str | float16 | Device replay storage: `float16` quantizes obs/action/critic columns while keeping rewards/dones/truncated in FP32 and up-casting sampled batches to FP32; `float32` keeps the full-FP32 ring |
 | `training.nan_guard.enabled` | bool | true | Detect non-finite tensors and dump diagnostics |
 | `training.nan_guard.check_interval` | int | 32 | Env steps between NaN checks |
 | `env.finite_validation_interval` | int | 32 | Steps per batched finite-check poll cycle (env-owned validation strictness) |

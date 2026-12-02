@@ -9,7 +9,7 @@ contract-driven layout.
 :::{grid-item-card} From Isaac Lab
 :link: 1-from_isaac_lab
 :link-type: doc
-Keep Manager-Based terms while adapting Hydra config, NumPy execution, and scene access.
+Keep Manager-Based terms while adapting Hydra config, Torch execution, and scene access.
 :::
 
 :::{grid-item-card} From Legged Gym
@@ -21,7 +21,7 @@ Move class-based environments into the Manager-Based `TorchEnv` contract.
 :::{grid-item-card} From RSL-RL
 :link: 3-from_rsl_rl
 :link-type: doc
-Separate trainer assumptions from UniLab runner assembly.
+Use upstream `OnPolicyRunner` through UniLab's adapter; treat APPO separately.
 :::
 
 :::{grid-item-card} From skrl

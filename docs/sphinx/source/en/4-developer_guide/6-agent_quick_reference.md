@@ -16,8 +16,11 @@ repo facts.
 
 ## Contracts To Keep In Mind
 
-- Env contract: `src/unilab/base/torch_env.py`
+- Env lifecycle: `src/unilab/base/torch_env.py`; RL injection contract:
+  `src/unilab/base/contracts/env.py`
 - Backend contract: `unisim.backend.base`
+- RL internal layering guard: `tests/test_library_import_boundary.py`
+- Sim2Sim snapshot/validation: `src/unilab/utils/sim2sim.py`
 - Training helpers: `src/unilab/training/run.py`
 - Config schema: `src/unilab/structured_configs.py`
 - Developer standard: {doc}`1-architecture/1-overview`

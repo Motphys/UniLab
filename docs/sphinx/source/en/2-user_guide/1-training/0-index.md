@@ -58,10 +58,10 @@ Opt-in fixed-shape autoreset, reset CUDA graph, and `ResetSelection` terms.
 
 ::::
 
-## When to Drop to `scripts/train_*.py`
+## When to Drop to `src/unilab/scripts/train_*.py`
 
 Day-to-day runs should use the unified CLI. Reach for the low-level
-`scripts/train_*.py` entrypoints only when you are:
+`src/unilab/scripts/train_*.py` entrypoints only when you are:
 
 - debugging a specific training stack,
 - observing Hydra compose behavior directly, or

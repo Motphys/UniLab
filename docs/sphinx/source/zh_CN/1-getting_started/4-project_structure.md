@@ -4,12 +4,13 @@ UniLab 将运行时 contract、配置、训练脚本和文档分置于不同的 
 
 | 路径 | Owner 角色 |
 | --- | --- |
-| `scripts/` | 轻量的训练与工具入口。脚本负责组合 Hydra 配置并调用 owner 层代码。 |
+| `scripts/` | 仓库级开发者、benchmark 与支持矩阵工具。 |
+| `src/unilab/scripts/` | 由顶层 CLI 路由的随包训练与回放入口。 |
 | `src/unilab/conf/` | Hydra 根配置和任务 owner YAML。顶层 CLI 将后端选择暴露为 `--task` 加 `--sim`，然后组合出匹配的 owner YAML。 |
 | `src/unilab/base/` | Registry、env state、scene 以及 backend contract。 |
 | `src/unilab/envs/` | 任务 env 实现，以及任务专属的 reset、reward、observation 和 DR 逻辑。 |
 | `src/unilab/rl/algos/` | APPO 和 off-policy 算法代码。 |
-| `src/unilab/rl/runtime/ipc/` | 共享内存与异步 runner 原语。 |
+| `src/unilab/rl/runtime/` | 异步 runner、分布式启动、IPC 与 off-policy runtime 原语。 |
 | `src/unilab/rl/adapters/` | 直接集成 RSL-RL PPO 的适配层（VecEnv adapter 与分布式辅助）。 |
 | `src/unilab/training/` | 共享的训练辅助工具，用于日志、回放、种子处理和配置守卫（config guard）。 |
 | `src/unilab/visualization/` | 回放、渲染、NaN 检查以及 scene/export 工具。 |
@@ -30,7 +31,7 @@ UniLab 将运行时 contract、配置、训练脚本和文档分置于不同的 
 
 ```bash
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco
+uv run train --algo appo --task go2_joystick_flat --sim mujoco
 uv run train --algo sac --task g1_walk_flat --sim mujoco
 ```
 

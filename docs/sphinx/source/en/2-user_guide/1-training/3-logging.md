@@ -34,8 +34,9 @@ Run directories default to `logs/<algo.algo_log_name>/<TaskName>/`, where
 | SAC | `logs/sac/<TaskName>/` | `src/unilab/conf/sac/config.yaml` |
 | FlashSAC | `logs/flash_sac/<TaskName>/` | `src/unilab/conf/flashsac/config.yaml` |
 
-A run directory is named `YYYY-MM-DD_HH-MM-SS_<sim_backend>`, for example
-`2026-03-09_18-30-00_mujoco`. Common artifacts include `run_config.json`,
+A single-rank run directory is named `YYYY-MM-DD_HH-MM-SS_<sim_backend>`, for
+example `2026-03-09_18-30-00_mujoco`; automatically named multi-rank runs append
+`_gpuxN`. Common artifacts include `run_config.json`,
 `run_summary.json`, checkpoints, and `play_video.mp4` when that run produced one.
 
 Enable W&B with:
@@ -47,24 +48,24 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
 ```
 
 Shared fields include `training.wandb_project`, `training.wandb_entity`,
-`training.wandb_group`, `training.wandb_name`, `training.wandb_tags`,
-`training.wandb_notes`, and `training.wandb_mode`. `ExperimentTracker` writes
+`training.wandb_group`, `training.wandb_job_type`, `training.wandb_name`,
+`training.wandb_tags`, `training.wandb_notes`, and `training.wandb_mode`. `ExperimentTracker` writes
 `run_config.json` and `run_summary.json`; RSL-RL PPO also connects its writer in W&B
 mode. A MuJoCo `play_video.mp4` is uploaded when the run produces one.
 
 ## Manager-Based Reward Metrics
 
 Manager-Based environments place structured metrics in `info["log"]`. The reward
-per-term path differs by training stack: off-policy runs (SAC / FlashSAC / APPO)
-publish each term's value through `info["reward_components"]` and log it as
-`reward/<term>`; the RSL-RL PPO path does not emit per-term reward keys — its
+per-term path differs by training stack: SAC/FlashSAC off-policy runs publish each
+term's value through `info["reward_components"]` and log it as `reward/<term>`.
+RSL-RL PPO and current Manager-Based APPO do not emit per-term reward keys. PPO's
 TensorBoard output carries the native aggregate metrics (`Loss/*`, `Perf/*`,
 `Policy/*`, `Train/*`) plus episode-level UniLab keys. The reward-related keys have
 the following contract:
 
 | Key | Owner | Meaning |
 | --- | --- | --- |
-| `reward/<term>` | UniLab `RewardManager` via the off-policy logging stack | Per-term diagnostic for the current reward computation: the mean across environments of `raw_value * weight`, before `dt` scaling. Emitted by SAC / FlashSAC / APPO runs; not emitted on the PPO (rsl-rl) path |
+| `reward/<term>` | UniLab `RewardManager` via the off-policy logging stack | Per-term diagnostic for the current reward computation: the mean across environments of `raw_value * weight`, before `dt` scaling. Emitted by SAC / FlashSAC runs; not emitted by PPO or current Manager-Based APPO |
 | `Train/mean_reward` | Native RSL-RL PPO logger | Aggregate mean completed-episode return; use this for overall training progress |
 | `Train/mean_episode_length` | Native RSL-RL PPO logger | Aggregate mean completed-episode length |
 | `Episode_Termination/<term>` | UniLab `TerminationManager` | Count of reset environments for which that termination term fired; this is a distinct diagnostic and is not a reward |
@@ -156,10 +157,10 @@ copy / gather interval instead of treating submit wall time as extra iteration s
 
 ### Tags in Existing Runs
 
-Historical TensorBoard event files are not rewritten. Runs made with unilab-rl 1.4.1
-or later use the canonical tags below (source of truth:
-`unilab.rl.logging.metric_schema`, with the full migration table in the former
-unilab_rl repo's `docs/metrics.md`), while an older run continues to show its retired names:
+Historical TensorBoard event files are not rewritten. Runs originally made with
+unilab-rl 1.4.1 or later use the canonical tags below (current source of truth:
+`unilab.rl.logging.metric_schema`), while an older run continues to show its
+retired names:
 
 | Old tag | New tag | Note |
 | --- | --- | --- |
@@ -197,15 +198,15 @@ source of truth is `unilab.rl.logging.metric_schema` and
 | Namespace | Current value | Storage |
 | --- | ---: | --- |
 | TensorBoard / W&B metric schema | `metric_schema_version = 1` | top level of `run_summary.json` |
-| Runtime process/device/IPC manifest | `runtime_manifest.schema_version = 1` | embedded runtime manifest |
+| Runtime process/device/IPC manifest | `runtime_manifest.schema_version = 2` | embedded runtime manifest |
 | Long-soak monitor artifact | `schema_version = "0.3.0"` | soak JSON artifact |
 
 The three values are intentionally independent: bumping the soak monitor artifact does
 not change metric semantics, and a metric-schema change does not invalidate every
 runtime-manifest field. The current soak monitor accepts only metric schema 1,
-runtime-manifest schema 1, and soak artifact `0.3.0`.
+runtime-manifest schema 2, and soak artifact `0.3.0`.
 
-Runtime-manifest v1 freezes the public configuration and lifecycle fields already
+Runtime-manifest v2 freezes the public configuration and lifecycle fields already
 consumed by UniLab: inference ring capacity, collector metric interval,
 `collector_backend_device`, inference-flight counters, replay-ingress counters/timing,
 and the CUDA inference IPC event count when that budget exists. `collector_backend_device`
@@ -236,7 +237,7 @@ the monitor classification (for example `timeout/stale_tick` or
 `runtime_manifest.shutdown` mapping when available; it is `null` when teardown
 could not produce diagnostics. Producer shutdown snapshots are best-effort:
 they are appended to, and never replace, the original soak failure reason. The
-runtime-manifest v1 `shutdown` mapping remains opaque so that this soak
+runtime-manifest v2 `shutdown` mapping remains opaque so that this soak
 artifact contract does not make producer-owned diagnostic extensions stable.
 
 Within a major schema version, producers may add optional fields with schema, test, and

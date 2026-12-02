@@ -11,7 +11,8 @@ adapter 只在环境构建阶段物化地形。
 - `unilab.base.scene.SceneCfg`：`terrain` 与 scene 文件。
 - `unilab.terrains` sub-terrain factory：generator 组合。
 
-例如，owner 可以声明生成式 terrain，而不让 backend 感知任务语义：
+例如，owner 可以声明生成式 terrain，而不让 backend 感知任务语义。
+`TerrainGeneratorCfg` 要求提供 `size`，且 `sub_terrains` 至少有一项：
 
 ```yaml
 env:
@@ -21,12 +22,20 @@ env:
       geom_name: floor
       generator:
         _target_: unilab.terrains.TerrainGeneratorCfg
+        size: [2.0, 2.0]
+        num_rows: 2
+        curriculum: true
         seed: 42
+        sub_terrains:
+          flat:
+            _target_: unilab.terrains.HfFlatTerrainCfg
+            proportion: 1.0
 ```
 
 UniLab 在 `src/unilab/base/terrain.py` 中持有运行时地形 spawn 状态；UniSim
-持有 generator 组合与 backend materialization。启用该能力的 task owner 需要自行
-持有训练证据。
+持有 generator 组合与 backend materialization。该声明是集成示例，不是
+`src/unilab/conf` 中现成的注册 owner；`tests/base/test_terrain.py` 直接构造了
+等价的类型化配置。
 
 ## 物化边界
 
@@ -35,12 +44,14 @@ UniLab 在 `src/unilab/base/terrain.py` 中持有运行时地形 spawn 状态；
 1. Hydra 将选中的 owner 物化为 `ManagerBasedRlEnvCfg`。
 2. `create_backend` 解析所需机器人资产，并将 `SceneCfg` 传给选中的 UniSim
    backend。
-3. backend 的公开 scene materializer 生成 terrain matrix、origins、hfield
-   与合并后的 scene model。
+3. 实现公开 scene materializer 的 backend 生成 terrain matrix、origins、hfield
+   与合并后的 scene model。当前测试覆盖 MuJoCo 和 Motrix 的物化。
 4. task owner 自行持有 scanner binding 与缓存 ID。
 
 step 和 reset 不解析机器人 XML，也不检查 asset metadata；它们只消费缓存
-ID 和公开 backend capability。
+ID 和公开 backend capability。如果 backend 声明了生成式 terrain，却未返回
+`SimBackend.get_terrain_spawn_data()` 元数据，`src/unilab/base/terrain.py` 会
+fail closed。
 
 ## Owner 集成
 
@@ -77,8 +88,8 @@ curriculum:
 ## 核心验证
 
 ```bash
-uv run pytest tests/terrains tests/utils/test_xml_utils.py -q
+uv run pytest tests/terrains tests/base/test_terrain.py tests/utils/test_xml_utils.py -q
 ```
 
-核心验证同时覆盖 terrain generator 与 backend materialization 边界；
-额外任务族的证据由 ecosystem 包持有。
+这些测试覆盖 terrain generator、运行时课程和 backend materialization 边界；缺少可选
+仿真依赖时，对应的物化用例可能跳过。

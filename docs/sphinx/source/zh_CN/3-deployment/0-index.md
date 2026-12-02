@@ -25,7 +25,7 @@
 :link-type: doc
 :class-card: sd-shadow-md
 
-在 MuJoCo 与 Motrix 之间切换同一任务，无需从头重新训练。
+通过 owner YAML 在受支持的后端之间迁移，并分别验证策略 I/O、物理、reward 和回放。
 :::
 
 :::{grid-item-card} 🔁 框架迁移
@@ -33,7 +33,7 @@
 :link-type: doc
 :class-card: sd-shadow-md
 
-从 Isaac Lab / Legged Gym / rsl_rl / skrl 迁移任务。
+从 Isaac Lab / Legged Gym / rsl_rl / skrl / unilab-rl 迁移任务。
 :::
 
 ::::
@@ -97,7 +97,7 @@ Go2 joystick-flat 部署。
 
 ---
 
-## 🔀 仿真 → 仿真（MuJoCo ↔ Motrix）
+## 🔀 仿真 → 仿真
 
 ::::{grid} 1 1 2 3
 :gutter: 3
@@ -105,11 +105,13 @@ Go2 joystick-flat 部署。
 :::{grid-item-card} 🤔 后端切换
 :link: 2-sim_to_sim/1-backend_swap
 :link-type: doc
+用 `--algo`、`--task` 和 `--sim` 选择 owner。
 :::
 
 :::{grid-item-card} 📝 Owner YAML 切换
 :link: 2-sim_to_sim/2-owner_yaml_swap
 :link-type: doc
+新增后端 leaf，避免跨后端继承。
 :::
 
 :::{grid-item-card} 🔬 接触与摩擦对齐
@@ -122,7 +124,7 @@ Go2 joystick-flat 部署。
 :link-type: doc
 :::
 
-:::{grid-item-card} 🎞 回放差异
+:::{grid-item-card} 🎞 回放与快照
 :link: 2-sim_to_sim/5-playback_and_snapshot_differences
 :link-type: doc
 :::
@@ -130,6 +132,12 @@ Go2 joystick-flat 部署。
 :::{grid-item-card} 🚫 已知能力缺口
 :link: 2-sim_to_sim/6-capability_gaps
 :link-type: doc
+:::
+
+:::{grid-item-card} 🛡 跨后端配置守卫
+:link: 2-sim_to_sim/7-config_guard
+:link-type: doc
+在 checkpoint 回放前验证训练时的策略契约。
 :::
 
 ::::
@@ -144,7 +152,7 @@ Go2 joystick-flat 部署。
 :::{grid-item-card} 来自 **Isaac Lab**
 :link: 3-framework_migration/1-from_isaac_lab
 :link-type: doc
-GPU 常驻 → CPU + 共享内存。
+Manager-Based term → Torch runtime 与 Hydra owner。
 :::
 
 :::{grid-item-card} 来自 **Legged Gym**
@@ -156,7 +164,7 @@ GPU 常驻 → CPU + 共享内存。
 :::{grid-item-card} 来自 **rsl_rl**
 :link: 3-framework_migration/3-from_rsl_rl
 :link-type: doc
-训练器拆分：collector + learner。
+直接集成上游 `OnPolicyRunner`；APPO 是独立算法。
 :::
 
 :::{grid-item-card} 来自 **skrl**
@@ -175,6 +183,12 @@ GPU 常驻 → CPU + 共享内存。
 :link: 3-framework_migration/6-reward_porting
 :link-type: doc
 以 UniLab 风格表达常见奖励项。
+:::
+
+:::{grid-item-card} 来自 **unilab-rl**
+:link: 3-framework_migration/7-from_unilab_rl
+:link-type: doc
+将 `uni_rl` import 和安装方式迁移到 `unilab.rl` 与 `unirl` extra。
 :::
 
 ::::

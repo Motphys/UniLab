@@ -26,7 +26,7 @@ The current namespaces are independent:
 | Namespace | Version | Producer owner |
 | --- | ---: | --- |
 | TensorBoard / W&B metric schema | `1` | `unilab.rl.logging.metric_schema` |
-| Runtime process/device/IPC manifest | `1` | `unilab.rl.logging.runtime_manifest_schema` |
+| Runtime process/device/IPC manifest | `2` | `unilab.rl.logging.runtime_manifest_schema` |
 | UniLab long-soak monitor artifact | `0.3.0` | `unilab.training.soak` |
 
 Within a major version, producers may add optional fields with schema, tests,

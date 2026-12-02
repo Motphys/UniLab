@@ -7,20 +7,24 @@ The former `unilab-rl` distribution (import namespace `uni_rl`, repository
 [unilabsim/unilab_rl](https://github.com/unilabsim/unilab_rl)) is merged into
 this repository under `unilab.rl` (issue #2372, decision in
 {doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`). There is a single
-`unilab` distribution: the APPO / SAC / FlashSAC runners, the async IPC
-runtime, and the RL logging stack ship in the base install.
+`unilab` distribution containing the APPO / SAC / FlashSAC runners, async IPC
+runtime, and RL logging stack. Their third-party training dependencies are
+still packaged separately in the current `unirl` extra.
 
 ## Install changes
 
-- Drop `--extra uni_rl` from `uv sync` commands and `unilab[uni_rl]` from
-  pip installs; the RL stack needs no extra.
-- The empty transitional `uni_rl` extra has been removed, so the old commands
-  now fail with an unknown-extra error. Remove the extra from scripts and CI.
+- Remove `--extra uni_rl` from `uv sync` commands and `unilab[uni_rl]` from
+  pip installs. The legacy extra has been removed and fails with an
+  unknown-extra error.
+- For a published-package installation, install `unilab[unirl]` to pull in
+  `rsl-rl-lib`, `tensordict`, `tensorboard`, and `wandb`. In a source checkout,
+  the default `rl` dependency group already installs `unilab[unirl]`, so the
+  usual backend-specific `uv sync --extra <backend>` is sufficient.
 - Remove any standalone `unilab-rl` install from your environment
   (`pip uninstall unilab-rl`) so no stale copy of the old implementation
   lingers next to `unilab.rl`.
 - CLI algorithm names, log paths, checkpoint fields, and metric schemas are
-  unchanged.
+  unchanged by the namespace merge.
 
 ## Import path mapping
 

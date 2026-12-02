@@ -9,7 +9,7 @@ shortest path to a first smoke run.
 :::{grid-item-card} Quick Demo
 :link: 1-quick_demo
 :link-type: doc
-Clone the repo, sync Motrix dependencies, run PPO, then evaluate or demo.
+Clone the repo, sync MuJoCo dependencies, run PPO, then evaluate or demo.
 :::
 
 :::{grid-item-card} Installation

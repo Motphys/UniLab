@@ -1,11 +1,11 @@
 # Migrating from Isaac Lab
 
-Port an Isaac Lab Manager-Based task to UniLab by keeping its manager and term
-structure, then adapting configuration, numeric execution, and scene access at
-their owner boundaries. Do not rewrite it as a monolithic environment subclass.
+Port an Isaac Lab Manager-Based task by preserving its manager and term
+structure, then adapting configuration, tensor access, and scene capabilities
+at their owner boundaries. Do not rewrite it as a monolithic environment
+subclass or convert its terms to NumPy.
 
-This is source-compatible migration, not a promise that an arbitrary Isaac Lab
-task runs unchanged. The target path is:
+This is source-level migration. The current target path is:
 
 ```text
 Hydra owner YAML
@@ -33,13 +33,13 @@ Hydra owner YAML
   - Change imports to `unilab.managers`; keep term boundaries and partial
     `reset(env_ids)` semantics.
 * - `ManagerBasedRLEnv` / `ManagerBasedRLEnvCfg`
-  - Compatible spelling aliases
+  - Available aliases
   - The canonical UniLab names are `ManagerBasedRlEnv` and
-    `ManagerBasedRlEnvCfg`; the aliases point to the same implementation.
+    `ManagerBasedRlEnvCfg`; the aliases refer to the same implementation.
 * - Tensor values and operations
   - Adapted
-  - Replace `torch.Tensor` with `np.ndarray` and use vectorized NumPy. There is
-    no manager-facing device API.
+  - Keep `torch.Tensor` and Torch operations. Adapt reads/writes to UniLab's
+    packed entity views, manager contracts, dtypes, and `env.device`.
 * - Nested `@configclass` task configuration
   - Adapted
   - Move the complete task declaration to one Hydra owner YAML. `_target_`
@@ -47,17 +47,24 @@ Hydra owner YAML
 * - `InteractiveSceneCfg`, USD, and PhysX views
   - Adapted or unsupported
   - Declare a task-owned `SceneCfg` and `EntityCfg`; access state and control
-    only through `SceneEntityCfg` and the public entity facade. Unsupported
-    capabilities raise during cold-path binding.
-* - Omniverse, Isaac renderer, and Torch/PhysX mutation
-  - Unsupported
-  - UniLab does not install or silently emulate these runtimes.
+    only through `SceneEntityCfg` and the public entity/backend contracts.
+* - Omniverse, Isaac renderer, and direct PhysX mutation
+  - Not a portable Manager-term API
+  - Do not emulate these calls in terms. Use them only behind a declared backend
+    capability; unsupported requests fail during cold-path binding.
 ```
 
-The normative boundary is
-{doc}`ADR-0006 </adr/ADR-0006-community-manager-api-on-numpy-runtime>`. Only
-surfaces backed by registration, configuration, and tests should be described
-as compatible.
+The current tensor-runtime boundary is
+{doc}`ADR-0012 </adr/ADR-0012-sole-tensor-manager-and-scoped-backends>`.
+ADR-0006's NumPy design is superseded historical context, not the migration
+target.
+
+UniLab also has explicit `isaacsim` and `isaacgym` backend selections using
+external workers (Python 3.11 and Python 3.8 respectively). That integration is
+separate from porting an Isaac Lab task: it still requires the corresponding
+owner YAML and registered task support, and does not make USD/PhysX-specific
+terms portable. The CLI points to `scripts/tools/setup_isaacsim_env.sh` and
+`scripts/tools/setup_isaacgym_env.sh` for those external runtimes.
 
 ## Migration procedure
 
@@ -68,35 +75,37 @@ order, parameters, observation dimensions, action dimensions, reset behavior,
 and episode timing. Classify each dependency before writing code:
 
 - reuse an existing `unilab.managers` config or `unilab.envs.mdp` term;
-- adapt a task-specific term from Torch to NumPy;
+- adapt a task-specific Torch term to the public entity/manager views;
 - stop if the term requires a capability absent from the public entity or
   `SimBackend` contract.
 
-Do not probe backend objects with `getattr`/`hasattr`, return zeros, or route the
-task back to a legacy environment.
+Do not probe backend objects with `getattr`/`hasattr`, return zeros, or route
+the task back to a legacy environment.
 
 ### 2. Port scene and assets on the cold path
 
-Replace Isaac Lab's USD/`InteractiveSceneCfg` declaration with a task-owned
-`SceneCfg`. Declare every entity and selector needed by terms. The
-`SceneEntityCfg` selector resolves names and regular expressions once during
-materialization; reset and step reuse cached IDs and NumPy views.
+Replace the source task's USD/`InteractiveSceneCfg` declaration with a
+task-owned `SceneCfg`. Declare every entity and selector needed by terms.
+`SceneEntityCfg` resolves names and regular expressions once during
+materialization; reset and step reuse cached IDs and Torch views.
 
 The Cartpole fixture uses a minimal task-owned MJCF asset. More complex assets
 must follow
 {doc}`scene composition <../../4-developer_guide/1-architecture/4-scene_composition>`
-and the selected backend's formal capabilities.
+and the selected backend's formal capabilities. Choosing the external IsaacSim
+backend is not a substitute for this declaration.
 
 ### 3. Port term code, not the manager structure
 
-Keep each function/class term and its parameters. Replace Torch types and
-operators mechanically with NumPy, preserve batch shapes, and return one value
-per environment where the source term does. Stateful terms resolve selectors
-and allocate buffers in their constructor, then update only NumPy buffers on
-the hot path.
+Keep each function/class term and its parameters. Preserve Torch batch shapes
+and return one value per environment where the source term does. Check the
+manager's required dtype and device; for example, rewards are float32 tensors
+of shape `(num_envs,)` on `env.device`.
 
-Python owns term implementations and reusable config dataclasses. It must not
-hold a second task-specific list of enabled terms or default weights.
+Stateful terms resolve selectors and allocate Torch buffers in their
+constructor, then reuse those buffers on the hot path. Python owns term
+implementations and reusable config dataclasses. It must not hold a second
+task-specific list of enabled terms or default weights.
 
 ### 4. Make Hydra the only task configuration owner
 
@@ -168,9 +177,8 @@ env:
       delay_max_lag: 2
 ```
 
-The Manager samples delay independently per environment and physical substep,
-and selected resets clear only the selected histories. The first target after
-initialization or reset backfills the history. These fields cover command
+Selected resets clear only the selected delay histories, and the first target
+after initialization or reset backfills the history. These fields cover command
 delay, not a DC motor's torque-speed saturation curve.
 
 ### 5. Register one generic runtime path
@@ -187,11 +195,11 @@ uv run train --algo ppo --task <task> --sim mujoco
 Do not add a task-specific training-script branch, environment factory, runner,
 or IPC path.
 
-One maintainer-approved factory wrapper is the only registered exception to
+One maintainer-approved factory wrapper is the current registered exception to
 the generic-factory rule: `make_g1_walk_env`
 (`src/unilab/tasks/locomotion/g1/manager_terms.py`) constructs the
-`G1WalkManagerBasedEnv` subclass that owns the G1 walk manager-based runtime,
-Every other Compatible task registers `make_manager_based_rl_env` directly.
+`G1WalkManagerBasedEnv` subclass for the G1 walk runtime. Other Compatible
+production tasks register `make_manager_based_rl_env` directly.
 
 ### 6. Validate near each adaptation
 
@@ -202,26 +210,23 @@ benchmark only after semantic migration is complete.
 
 ## Final task status
 
-The task migration status is maintained in the registry and migration matrix.
-The fail-closed source of truth is
-`src/unilab/tasks/migration_matrix.py`: `migration_record()` raises `KeyError`
-for a production task name with no entry, so adding a production registration
-requires an explicit migration decision.
-
-- 36 tasks are **Compatible** (`target=complete`): the Hydra owner YAML
-  materializes the canonical tensor-only Manager-Based runtime.
+The fail-closed migration source is `src/unilab/tasks/migration_matrix.py`:
+`migration_record()` raises `KeyError` for a production task with no entry.
+The current matrix contains three production tasks, all marked **Compatible**
+with `target=complete`: `Go2JoystickFlat`, `G1WalkFlat`, and
+`G1MotionTracking`. This count describes the matrix, not the number of Isaac
+Lab tasks that can be ported without adaptation.
 
 ## Repository evidence
 
 `tests/fixtures/isaac_lab_cartpole/` ports the Manager-Based Cartpole task from
 Isaac Lab commit `b0542fe2d45bf91c4e1d9ef6952b9c709c80b4e8`. It preserves all
-12 source term names and their order while adapting Torch to NumPy, nested
-config objects to Hydra YAML, and the scene/action/reset boundaries to a
-fixture-local MJCF implementation. It is test-only evidence, not a production
-task or a blanket Isaac Lab support claim.
+12 source term names and their order while adapting nested config objects to
+Hydra YAML and scene/action/reset access to the fixture-local MJCF/entity
+boundary. Its current terms return Torch tensors. This is test-only evidence.
 
 ## See also
 
 - {doc}`Manager-Based API <../../4-developer_guide/1-architecture/6-manager_based_api>`
 - {doc}`Environment contract <../../4-developer_guide/2-contracts/1-env_contract>`
-- {doc}`ADR-0006 </adr/ADR-0006-community-manager-api-on-numpy-runtime>`
+- {doc}`ADR-0012 </adr/ADR-0012-sole-tensor-manager-and-scoped-backends>`

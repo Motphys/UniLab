@@ -21,7 +21,7 @@ This page is the deployment checklist for domain randomization. For the
   - Affects balance and tracking margins.
 * - Friction
   - Foot ↔ ground μ, hand ↔ object μ
-  - In-hand cube tasks fail without this.
+  - Changes contact, locomotion, and grasp behavior.
 * - Observation noise
   - IMU noise, joint encoder bias, deploy-side observation history
   - Keeps actor inputs close to deploy-side sensor behavior.
@@ -49,11 +49,11 @@ The legacy task-level provider protocol has been removed. The capability
 boundary is described in
 {doc}`../../4-developer_guide/2-contracts/4-dr_contract`.
 
-## Recipe: starting ranges
+## Example from a retained owner
 
-Use the selected owner YAML as the source of truth. This excerpt shows a
-PD-gain term; evaluate absolute gain ranges together with the robot's control
-settings.
+Use the selected owner YAML as the source of truth. This is the absolute PD-gain
+reset term in `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml`, not a
+recommended hardware range or a hardware-validated safe envelope:
 
 ```yaml
 env:
@@ -62,10 +62,14 @@ env:
       func: unilab.envs.mdp.pd_gains
       mode: reset
       params:
-        kp_range: [17.5, 70.0]
-        kd_range: [0.25, 1.0]
+        kp_range: [31.5, 38.5]
+        kd_range: [0.45, 0.55]
         operation: abs
 ```
+
+Here `operation: abs` samples absolute gains rather than multipliers of the
+nominal gains. Other owners may use `operation: scale` or disable the term on a
+backend that does not support it.
 
 ## Curriculum: ramp DR with skill
 

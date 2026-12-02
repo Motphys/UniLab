@@ -40,8 +40,8 @@ watchdog, is in the "Install Error Signatures" section of
 
 Python `>=3.10,<3.14` (`pyproject.toml`), with resolved dependency profiles
 for Linux x86_64, Linux aarch64, and Apple Silicon macOS; `3.13` is the
-recommended interpreter. On Windows the `mjbatch` engine ships no wheels, so
-the MuJoCo physics backend stays Linux/macOS-only there. ROCm and Intel XPU
+recommended interpreter. `mjbatch-uni` ships Windows wheels, but the MuJoCo
+physics backend is not a validated Windows support lane. ROCm and Intel XPU
 use the dedicated `make sync-rocm` / `make sync-xpu` profiles. Details:
 {doc}`2-installation`.
 
@@ -260,12 +260,14 @@ Moved out of UniLab in 1.2.0: Go2 arm manipulation and HIM-PPO live in
 Sharpa in-hand and HORA in `sharpa_rl_unilab`; their configs, assets, and
 scripts were removed from this repository. Release notes: {doc}`/changelog`.
 
-### `import uni_rl` fails / the `unirl` extra is gone
+### `import uni_rl` fails / the `uni_rl` extra is gone
 
 The unilab-rl package is merged back into this repository as `unilab.rl`
-({doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`); the RL stack
-ships in the base install and the legacy `uni_rl` extra was removed — do not
-pass it to `uv sync` or `pip install`. Import mapping:
+({doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`). The RL code ships in the
+package, while published-package training dependencies require the `unirl`
+extra. Source checkouts install them through uv's default `rl` dependency
+group. The legacy `uni_rl` extra was removed — do not pass it to `uv sync` or
+`pip install`. Import mapping:
 {doc}`../3-deployment/3-framework_migration/7-from_unilab_rl`.
 
 ### v1.4 reset code raises `TypeError` on `reset_mask`

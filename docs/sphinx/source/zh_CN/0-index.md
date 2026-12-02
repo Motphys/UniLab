@@ -174,7 +174,7 @@ flowchart LR
   env --> backend["SimBackend<br/>unisim-core adapters"]
   env --> factory["EnvFactory contract"]
   factory --> runtime["Runner / IPC<br/>unilab.rl async runtime"]
-  runtime --> learner["Learner<br/>PPO / APPO / SAC"]
+  runtime --> learner["Learner<br/>PPO / APPO / SAC / FlashSAC"]
 ```
 
 承载核心的 contract 记录在
@@ -189,8 +189,8 @@ recommendation 元数据。
 
 | 机器人 / 任务族 | 有仓库证据的算法路径 | 后端证据 |
 | --- | --- | --- |
-| Go2 joystick | PPO、FlashSAC | PPO 有已测试的 MuJoCo 与 Motrix 行。FlashSAC 有 `go2_joystick_flat` 的 MuJoCo owner YAML。 |
-| G1 reference locomotion / tracking | PPO、APPO、SAC | PPO、APPO、SAC 都为保留的 G1 任务提供了已提交的 MuJoCo 与 Motrix owner YAML。 |
+| Go2 joystick | PPO、APPO、FlashSAC | PPO 和 APPO 有已测试的 MuJoCo 与 Motrix 行。FlashSAC 有 `go2_joystick_flat` 的已测试 MuJoCo 行。 |
+| G1 reference locomotion / tracking | PPO、APPO、SAC、FlashSAC | 四条算法路径都为保留的 G1 任务提供了已提交的 MuJoCo 与 Motrix owner YAML。 |
 
 Unitree production 任务族由 `unitree_rl_unilab` 维护，不计入核心仓库证据。
 

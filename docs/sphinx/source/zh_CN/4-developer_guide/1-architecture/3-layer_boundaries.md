@@ -11,9 +11,19 @@
 | --- | --- | --- |
 | L0 Backend | `unisim.backend` | 物理 backend 抽象、由 backend 拥有的场景 materialization、backend 能力。 |
 | L1 Env | `src/unilab/envs/`、`src/unilab/base/torch_env.py` | MDP 语义、观测、奖励、reset 逻辑、backend 到任务的适配。 |
-| L2 Config 与 Registry | `src/unilab/conf/`、`src/unilab/structured_configs.py`、`src/unilab/base/registry.py`、`src/unilab/training/reward.py` | Hydra compose、owner YAML 身份、env/reward 注册。 |
+| L2 Config 与 Registry | `src/unilab/conf/`、`src/unilab/structured_configs.py`、`src/unilab/base/registry.py` | Hydra compose、owner YAML 身份、env/reward 注册。 |
 | L3 算法与 IPC | `src/unilab/rl/algos/`、`src/unilab/rl/runtime/ipc/` | Learner、runner、collector、replay 与 rollout buffer、权重同步。 |
 | L4 Scripts | `scripts/` | 仅做入口装配。 |
+
+## RL 内部依赖
+
+`src/unilab/base/contracts/` 是 RL 核心唯一允许依赖的 `unilab.base` 叶子，只包含
+类型/tensor 契约，不 import registry、Manager、backend 或算法。`rl.runtime` 不得依赖
+`rl.algos`、`training` 或 env 构造层；`rl.algos` 与 `rl.adapters` 不得构造具体环境。
+`unilab.rl`、`rl.runtime` 和 `rl.runtime.distributed` 的 package initializer 保持轻量，
+不 eager import Torch 或算法栈。`tests/test_library_import_boundary.py` 同时以 AST 和隔离
+进程 import probe 守护这些规则，详见
+{doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`。
 
 ## 规则
 

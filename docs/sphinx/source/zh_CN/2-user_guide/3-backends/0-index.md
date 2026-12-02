@@ -8,14 +8,17 @@ task owner YAML；不要单独覆盖 `training.sim_backend`。
 ## Runtime 前置条件
 
 - 任何使用 `--sim mujoco`、MuJoCo 回放或 MuJoCo 专属调试工具的运行，都需要
-  `mujoco` extra 及其钉住的 `mjbatch` runtime。
-- MJWarp 需要 `mjwarp` extra、NVIDIA CUDA；多 GPU 主机必须显式配置
-  process-device topology。
-- Genesis 需要 `genesis` extra 以及已验证的 Linux x86_64 GPU 路径。
+  Python 3.11–3.13、`mujoco` extra 及其钉住的 `mjbatch` runtime。该 extra 在
+  Python 3.10 上为空，后端会 fail closed。
+- MJWarp 需要 Python 3.11–3.13、`mjwarp` extra 和 NVIDIA CUDA；多 GPU 主机必须
+  显式配置 process-device topology。
+- Genesis 需要 `genesis` extra 和受支持的 Linux GPU runtime：NVIDIA CUDA 搭配
+  `gs.cuda`，或 ROCm/HIP 搭配 `gs.amdgpu`。
 - Newton 需要 `newton` extra 与 NVIDIA CUDA 设备；当前 tensor-native 支持范围
   为 SAC `g1_walk_flat` 和 FlashSAC `g1_motion_tracking`。
-- Motrix 需要 `motrix` extra，提供 CPU-authoritative packed HOST_BRIDGE；当前
-  canonical 支持范围为 SAC `g1_walk_flat` 和 FlashSAC `g1_motion_tracking`。
+- Motrix 需要 `motrix` extra，提供 CPU-authoritative packed HOST_BRIDGE。已配置的
+  owner 包括 `go2_joystick_flat`（PPO/APPO）、`g1_walk_flat`
+  （PPO/SAC/FlashSAC）和 `g1_motion_tracking`（PPO/APPO/SAC/FlashSAC）。
 - Motrix Warp 需要 `mtxwarp` extra，在 NVIDIA CUDA 上运行物理仿真和 Manager
   张量；当前 canonical 支持范围为 FlashSAC `g1_motion_tracking`。
 - SuperDex 在 CPython 3.12/3.13 Linux x86_64 上需要 `superdex` extra，提供
@@ -31,9 +34,9 @@ task owner YAML；不要单独覆盖 `training.sim_backend`。
 
 | 后端 | 操作系统 | GPU |
 | --- | --- | --- |
-| MuJoCo | Linux / macOS / Windows | 不要求：CPU physics；离线回放可在 CPU 渲染 |
+| MuJoCo | Linux / macOS / Windows（Windows 未经 CI 验证） | 不要求：CPU physics；离线回放可在 CPU 渲染 |
 | MJWarp | Linux（已验证路径） | 要求：NVIDIA CUDA；单 GPU 主机默认使用当前 CUDA 设备 |
-| Genesis | Linux x86_64 | 要求：NVIDIA GPU 与 driver；仅验证 `gs.gpu` channel |
+| Genesis | Linux | 要求：NVIDIA CUDA 搭配 `gs.cuda`，或 ROCm/HIP 搭配 `gs.amdgpu`；不支持 CPU、MPS、Metal |
 | Newton | Linux | 要求：NVIDIA CUDA；selected-reset 通道为 device-resident |
 | Motrix | Linux / macOS / Windows | CPU-authoritative physics；Torch CUDA buffer 可选 |
 | Motrix Warp | Linux x86_64 | 要求 NVIDIA CUDA，状态和重置张量驻留设备 |
@@ -56,7 +59,7 @@ UniLab 通过 task owner config 选择仿真后端。常规用法通过 `--task`
 | --- | --- |
 | 默认路径或 owner 覆盖最广 | MuJoCo |
 | `scripts/play_viser.py` 等 MuJoCo 专属工具 | MuJoCo |
-| Device-resident tensor owner | MJWarp、Genesis 或 Newton，且支持矩阵标记该组合为 supported |
+| Device-resident tensor owner | MJWarp、Genesis、Newton 或 Motrix Warp，具体组合以任务支持矩阵为准 |
 | CPU-authoritative packed HOST_BRIDGE | Motrix；SuperDex 或 scoped Drake 的 configured research owner |
 
 支持矩阵由 registry、owner YAML 与测试生成；当前证据源见
@@ -108,17 +111,19 @@ uv sync --extra mujoco
 uv run python -c "import unisim; print(unisim.ADAPTER_SPECS)"
 ```
 
-`unisim` 不依赖 UniLab、Hydra 或训练组件。scoped
-MuJoCo/MJWarp/Genesis/Newton/Motrix/SuperDex 适配器与暂时搁置的适配器使用同一个
-public contract。缺失 proprietary SDK 或 GPU worker 时会产生明确的
-cold-path diagnostic；不会静默切换到另一个引擎。
+`unisim` 不依赖 UniLab、Hydra 或训练组件。所有 UniSim 适配器使用同一个 public
+contract。缺失 proprietary SDK 或 GPU worker 时会产生明确的 cold-path diagnostic；
+不会静默切换到另一个引擎。
 
 ```{toctree}
 :hidden:
 
 1-mujoco
-5-genesis
-7-newton
 2-motrix
+3-isaacgym
+4-isaacsim
+5-genesis
+6-drake
+7-newton
 8-superdex
 ```

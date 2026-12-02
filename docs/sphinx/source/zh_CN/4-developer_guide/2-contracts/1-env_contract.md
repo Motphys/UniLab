@@ -1,9 +1,11 @@
 # Env 契约
 
-Env 契约由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
-在代码层拥有。观测语义
-记录在 {doc}`/adr/ADR-0005-unified-obs-critic-env-and-ipc-contract`，并被
-{doc}`/adr/ADR-0011-torch-only-manager-based-runtime` 取代。
+Env 生命周期由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
+拥有，注入 RL runner/collector 的结构契约位于 `src/unilab/base/contracts/`。
+观测分组语义记录在 {doc}`/adr/ADR-0005-unified-obs-critic-env-and-ipc-contract`；
+{doc}`/adr/ADR-0011-torch-only-manager-based-runtime` 与
+{doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends` 更新了 tensor carrier，
+并未取代 `obs` 加可选 `critic` 的语义。
 
 ## 必需形状
 
@@ -12,8 +14,9 @@ Env 契约由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
 - 唯一可选的、仅供 critic 使用的观测 key 是 `critic`。
 - `obs_groups_spec` 将每个观测组名映射到其扁平维度。Wrapper 与 learner 利用该
   映射来确定 actor 与 critic 路径的尺寸。
-- `reset(env_indices)` 接受一维 Torch integer tensor 或 `None`，并为被 reset
-  的 env 行返回 `(obs_dict, info_dict)`。
+- `reset(env_ids)` 接受一维 Torch integer tensor 或 `None`，返回
+  `(obs_dict, info_dict)`。observation tensor 保持全宽 `(num_envs, dim)`；只有选中行被
+  reset 和更新，未选中行保留此前观测。
 - 在 `TorchEnv` 上调用 `step(actions)` 接受 contiguous float32 Torch tensor，
   并返回 `TorchEnvState`；外部适配器只能在适配边界做 trainer device transfer。
 - 公共 `obs`、`reward`、`terminated` 与 `truncated` 输出逐步 fresh 且归调用方
@@ -50,9 +53,9 @@ Env 契约由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
 ## 仓库中的证据
 
 - Env base 契约：`src/unilab/base/base.py`
+- RL 注入结构契约：`src/unilab/base/contracts/env.py`
 - Torch env 生命周期：`src/unilab/base/torch_env.py`
-- RSL-RL 适配边界：`src/unilab/rl/vec_env.py`
-- Final observation helper：`src/unilab/base/final_observation.py`
-- 测试：`tests/base/test_torch_env.py`、
-  `tests/envs/test_manager_based_rl_env.py`、
-  `tests/utils/test_final_observation.py`、`tests/ipc/`
+- RSL-RL 适配边界：`src/unilab/rl/adapters/rsl_rl/vec_env.py`
+- Final observation 生命周期：`src/unilab/base/torch_env.py`
+- 测试：`tests/base/test_torch_env.py`、`tests/base/contracts/test_env.py`、
+  `tests/envs/test_manager_based_rl_env.py`、`tests/rl/runtime/ipc/`

@@ -18,10 +18,14 @@ DR term 运行在三个生命周期类别下（见 {doc}`0-index` 的生命周�
 
 ## Backend 适用性
 
-字段 × backend 的精确矩阵由外部包 `unisim-core` 持有
+运行时字段 × backend 矩阵由外部包 `unisim-core` 持有
 （`DomainRandomizationCapabilities.supported_reset_terms` /
-`supported_interval_terms`），无法从本仓库逐字段确认，因此本页刻意不给出
-该矩阵。有两条规则始终成立：
+`supported_interval_terms`）。它可能取决于实际模型和可用的运行时 API，因此本页
+不把静态矩阵当作通用结论。仓库测试提供了具体例证：
+`tests/base/test_sim_backend_smoke.py` 覆盖 Motrix gravity 与 interval push，
+`tests/base/test_motrix_backend_options.py` 覆盖其条件能力声明，
+`tests/base/test_genesis_backend.py` 证明 Genesis 不支持 gravity reset，
+`tests/base/test_mjwarp_dr.py` 覆盖 MJWarp gravity。有两条规则始终成立：
 
 1. 所选 backend 未声明支持的 term 在构造期 fail closed；不存在过滤或静默
    回退。
@@ -114,8 +118,9 @@ DR term 运行在三个生命周期类别下（见 {doc}`0-index` 的生命周�
 ### `randomize_rigid_body_com`
 
 加性质心随机化（`unilab.envs.mdp.randomize_rigid_body_com`）。支持
-`mode: reset` 与 `mode: startup`。每次应用都会重新读取实时的
-`com_range`，因此 curriculum 可以在两次 reset 之间放宽范围。
+`mode: reset` 与 `mode: startup`。reset 模式下，每次应用都会重新读取实时的
+`com_range`，因此 curriculum 可以在两次 reset 之间放宽范围。startup 模式采样
+一张全宽表并冻结，之后的范围变更不会改变这些取值。
 
 | 字段 | 类型 | 默认值/必填 | 生效时机 | 语义与合理取值线索 |
 | --- | --- | --- | --- | --- |
@@ -174,7 +179,7 @@ DR term 运行在三个生命周期类别下（见 {doc}`0-index` 的生命周�
 
 | 字段 | 类型 | 默认值/必填 | 生效时机 | 语义与合理取值线索 |
 | --- | --- | --- | --- | --- |
-| `bias_range` | `[lo, hi]` | 必填 | 每次 reset 采样 | 均匀偏置，单位为弧度（关节位置单位）。SAC G1 MuJoCo owner 在全部关节上用 `[-0.01, 0.01]`。 |
+| `bias_range` | `[lo, hi]` | 必填 | 每次 reset 采样 | 均匀偏置，使用模型的关节位置单位。SAC G1 MuJoCo owner 在全部关节上用 `[-0.01, 0.01]`。 |
 | `asset_cfg` | `SceneEntityCfg` | 必填 | 构造期绑定 | 用 `joint_names`/`joint_ids` 选择 joint；至少选中一个关节。 |
 
 ## Reset 状态 Term
@@ -313,16 +318,14 @@ owner 给 `base` 加 ±1.5 kg），`scale` 乘无量纲因子（SAC G1 Genesis o
 把 `pelvis`/`torso_link` 缩放 `[0.9, 1.1]`），`abs` 直接设绝对千克数。
 结果按 `min_mass`（默认 `1e-6`）做下限截断。
 
-**Motrix 不支持 gravity 时，如何写一份 Motrix 与 MuJoCo 都能跑的 owner YAML？**
-按 {doc}`1-configuration`，gravity reset 随机化目前仅 MuJoCo 可用；
-`MotrixBackend` 只声明支持 `base_mass_delta`、`base_com_offset`、`kp`、
-`kd` 与 interval push（见 {doc}`0-index`）。共享 term 留在任务的
-`base.yaml`，只在 `mujoco.yaml` 声明
-`randomize_physics_scene_gravity`；如果共享 base 已声明它，就在
-`motrix.yaml` 中设置 `randomize_physics_scene_gravity: null` —— 与
+**某个 backend 不支持 gravity 时，如何写一份跨 backend 可运行的 owner YAML？**
+gravity reset 并非 MuJoCo 独占：当前测试覆盖 MuJoCo、MJWarp 和 Motrix，而
+Genesis 会拒绝该能力（见 {doc}`1-configuration`）。共享 term 留在任务的
+`base.yaml`，只在 backend 声明支持该能力的 owner 中声明
+`randomize_physics_scene_gravity`；如果共享 base 已声明它，就在不支持的
+backend owner 中设置 `randomize_physics_scene_gravity: null` —— 与
 `src/unilab/conf/ppo/task/g1_walk_flat/mjwarp.yaml` 中 `pd_gains: null`
-的模式相同。若让 Motrix 保留该 term，构造期会 fail
-closed 而不是被跳过。
+的模式相同。若在不支持的 backend 上保留该 term，构造期会 fail closed 而不是被跳过。
 
 这些 term 背后的 payload 级契约见
 {doc}`Domain Randomization Contract </zh_CN/4-developer_guide/2-contracts/4-dr_contract>`。

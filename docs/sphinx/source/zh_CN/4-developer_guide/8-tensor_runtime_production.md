@@ -26,7 +26,7 @@ fail closed。
 | Namespace | 版本 | Producer owner |
 | --- | ---: | --- |
 | TensorBoard / W&B metric schema | `1` | `unilab.rl.logging.metric_schema` |
-| Runtime 进程 / 设备 / IPC manifest | `1` | `unilab.rl.logging.runtime_manifest_schema` |
+| Runtime 进程 / 设备 / IPC manifest | `2` | `unilab.rl.logging.runtime_manifest_schema` |
 | UniLab 长 soak 监控 artifact | `0.3.0` | `unilab.training.soak` |
 
 同一 major version 内，producer 可以伴随 schema、测试与文档增加可选字段。

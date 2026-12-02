@@ -31,7 +31,8 @@ For the canonical combination:
 uv run train --algo flashsac --task g1_motion_tracking --sim mjwarp
 ```
 
-the MJWarp owner inherits the MuJoCo FlashSAC owner and resolves to:
+the MJWarp and MuJoCo leaves each inherit the same-directory `base.yaml`.
+The MJWarp leaf then declares its backend identity and metric interval, resolving to:
 
 | Effective setting | Value |
 | --- | --- |
@@ -46,13 +47,13 @@ the MJWarp owner inherits the MuJoCo FlashSAC owner and resolves to:
 | Scene | `src/unilab/assets/robots/g1/scene_flat.xml` |
 | Motion | `motions/g1/dance1_subject2_part.npz` |
 
-The MuJoCo owner uses the same 2048-environment training budget, but publishes
-collector metrics every step. The MJWarp owner inherits the same canonical DR
-(reset-mode model-field randomization plus the linear-velocity interval push)
-and only zeroes the angular-velocity kicks, because its selected-row tensor
-reset does not negotiate the interval angular root-velocity capability. The
-Newton owner does not support reset randomization and sets the canonical DR
-terms to `null` explicitly.
+The MuJoCo owner uses the same 2048-environment training budget and the root
+default `collector_metrics_interval: 32`. Both leaves inherit reset-mode
+model-field randomization from the shared base. MuJoCo also keeps the six-axis
+interval `push_robot` term, while MJWarp sets it to `null` because its
+selected-row tensor reset does not negotiate the interval root-velocity
+capability. The Newton owner does not support reset randomization and sets the
+canonical DR terms to `null` explicitly.
 
 At the current generated evidence grade, FlashSAC /
 `g1_motion_tracking` / MJWarp is `Configured`. A successful local soak does not
@@ -94,8 +95,9 @@ already-required rank-local topology. It is not a backend switch and does not
 replace `--sim mjwarp` or owner YAML selection.
 
 The default remains `null`: learner and collector keep independent CUDA contexts.
-The supported initial topology is Linux, NVIDIA CUDA, one physical GPU, MJWarp,
-SAC/FlashSAC, and `world_size=1`. Request shared GPU execution with:
+This guide's canonical topology is Linux, NVIDIA CUDA, one physical GPU, MJWarp,
+SAC/FlashSAC, and `world_size=1`. Validation is performed per rank and also
+accepts MJWarp/MTXWarp DP ranks. Request shared GPU execution with:
 
 ```bash
 training.cuda_process_sharing=mps
@@ -209,13 +211,15 @@ kind, the answering server PID, and best-effort learner/collector GPU UUIDs —
 with `ambient_server=true` when an environment-level daemon answered at the
 effective control pipe, so a transparent-MPS run is identifiable from its own
 manifest. Ambient observation never fails closed; unresolvable facts record
-`null`. The section is a runtime-manifest v1 producer diagnostic, not a
+`null`. The section is a runtime-manifest v2 producer diagnostic, not a
 stable scalar contract.
 
 MPS changes only GPU execution sharing. It does not change
-`env_steps_per_sync`, learner/collector placement, or training semantics.
-Multi-GPU DP remains unsupported until its separate gate and daemon topology
-decision are completed. CUDA MPS remains host- and deployment-dependent: in
+`env_steps_per_sync`, learner/collector placement, or training semantics. For
+multi-GPU DP, each rank requires an existing daemon covering its own GPU;
+`uni-cumps` accepts only one GPU selector per invocation and does not provision
+a DP daemon topology in one command. This guide does not provide a multi-GPU
+MPS production recipe. CUDA MPS remains host- and deployment-dependent: in
 shared containers, multi-user hosts, or restricted runners, control may be
 unavailable, and an explicit request fails closed rather than silently
 degrading.
@@ -275,7 +279,7 @@ unavailable marker, never a bare `null`:
 ```
 
 Like `runtime_manifest.cuda_process_sharing`, this section is a
-runtime-manifest v1 producer diagnostic, not a stable scalar contract; the
+runtime-manifest v2 producer diagnostic, not a stable scalar contract; the
 runtime manifest schema (`unilab.rl.logging.runtime_manifest_schema`)
 validates the section fail-closed when it is
 present. The diagnostics are observability only: they do not change CUDA graph
@@ -365,7 +369,7 @@ The run directory must contain:
 - progress files consumed by the soak monitor.
 
 `run_summary.json` must carry metric schema `1` and an embedded runtime-manifest
-schema `1`. The manifest records effective runtime limits, inference and tensor
+schema `2`. The manifest records effective runtime limits, inference and tensor
 memory budgets when a budget decision is made, the collector/backend device,
 inference-flight state, replay-ingress state, shutdown diagnostics, and the
 backend tensor runtime diagnostics (`runtime_manifest.backend_diagnostics`; PPO

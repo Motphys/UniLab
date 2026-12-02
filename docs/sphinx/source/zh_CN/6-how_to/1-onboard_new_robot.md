@@ -9,8 +9,9 @@ owner YAML（{doc}`../2-user_guide/1-training/2-hydra_config`）以及 registry
 
 需要安装仿真器、显示器或 GPU 的步骤都已标注。纯组合检查（`--cfg job`）仍会
 经过 CLI 的后端预检，因此 `--sim mujoco` 需要 `mujoco` extra；被路由的 PPO
-入口还会导入内置 RL 栈，所以还需要 `unirl` extra（源码检出中执行
-`uv sync --extra mujoco`——与 `make setup` 相同的同步命令）。
+入口还会导入内置 RL 栈。源码检出中执行 `uv sync --extra mujoco`（默认 `rl`
+依赖组会提供 `unirl`；与 `make setup` 相同）；使用 pip 安装时则执行
+`pip install 'unilab[mujoco,unirl]'`。
 
 ## 0. 选定名称
 
@@ -22,6 +23,13 @@ owner YAML（{doc}`../2-user_guide/1-training/2-hydra_config`）以及 registry
   （`src/unilab/cli.py` 中的 `_check_task_name`）。
 - `<RegistryName>` —— PascalCase 的 registry 键，例如 `Go2JoystickFlat`。
 
+用 `src/unilab/cli.py` 的同一正则验证 CLI 任务名：
+
+```bash
+uv run python -c 'from unilab.cli import TASK_NAME_PATTERN; assert TASK_NAME_PATTERN.fullmatch("<task>"); print("task name accepted")'
+# 预期：task name accepted
+```
+
 ## 1. 准备资产
 
 按 {doc}`../2-user_guide/7-tooling/5-robot_import` 操作。URDF 源：
@@ -31,9 +39,10 @@ uv run scripts/tools/import_robot.py <urdf_path> [robot_name]
 ```
 
 脚本通过 `urdf-to-mjcf` 转换 URDF、整理 mesh，并打开 `mujoco.viewer` 供
-keyframe 调整（实现：`scripts/tools/import_robot.py`）。它把场景 fragment
-写为 `scene.xml`；fragment 的名字可以保留或自行修改——Go2 的参考实现用的是
-`scene_flat.xml`。如果源已经是 MJCF，手工按同一目录契约摆放：
+keyframe 调整（实现：`scripts/tools/import_robot.py`）。它写出的 `scene.xml`
+只有 `home` keyframe。训练前必须在该 fragment 中补齐机器人 XML 的
+`<include>`、地面和所需任务传感器；文件名可保留 `scene.xml` 或自行修改（Go2
+参考实现使用 `scene_flat.xml`）。如果源已经是 MJCF，手工按同一目录契约摆放：
 
 - `src/unilab/assets/robots/<robot>/assets/` —— 仅 `.stl` / `.obj` mesh。
 - `src/unilab/assets/robots/<robot>/<robot>.xml` —— 仅含机器人的 MJCF：
@@ -84,8 +93,10 @@ ls src/unilab/assets/robots/<robot>/
 ```bash
 grep -n '<key name=' src/unilab/assets/robots/<robot>/scene_flat.xml  # 或导入工具写出的 scene.xml
 # 预期：每个 keyframe 一行，例如 <key name="home" ...>
-grep -c '<keyframe' src/unilab/assets/robots/<robot>/<robot>.xml
-# 预期：0 —— keyframe 不进入机器人 XML。
+! grep -n '<keyframe' src/unilab/assets/robots/<robot>/<robot>.xml
+# 预期：无输出且命令成功——keyframe 不进入机器人 XML。
+uv run python -c 'import mujoco; mujoco.MjModel.from_xml_path("src/unilab/assets/robots/<robot>/scene_flat.xml")'
+# 预期：无输出；场景、机器人 include、mesh 与 keyframe 均可编译。
 ```
 
 ## 3. 编写 owner YAML
@@ -198,8 +209,9 @@ reward:
   `track_angular_velocity`）读 root state 而不是具名传感器，只要 command 名为
   `twist` 就能用于任意机器人；参数与语义见
   {doc}`../5-reference/6-manager_terms/1-rewards`。
-- 当算法需要消费特权观测时，再加 `critic` 观测组和
-  `env.critic_observation_group: critic`（Go2 owner 两者都有）。
+- 当算法需要消费特权观测时，添加 `critic` 观测组，设置
+  `env.critic_observation_group: critic`，并在 `algo.obs_groups` 下添加
+  `critic: [critic]`（Go2 owner 三者齐备）。
 
 后端 owner（`src/unilab/conf/ppo/task/<task>/mujoco.yaml`），参照
 `src/unilab/conf/ppo/task/go2_joystick_flat/mujoco.yaml`：
@@ -270,15 +282,15 @@ print(registry.list_registered_envs()['<RegistryName>'])
    {doc}`../5-reference/5-support_matrix`，DR term 另查
    {doc}`../2-user_guide/5-domain_randomization/2-field_reference`。
    不支持的能力在构造期 fail closed；后端无法服务的 term 在该后端 owner 里
-   置为 `null`（模式：`src/unilab/conf/ppo/task/go2_joystick_flat/motrix.yaml`
+   置为 `null`（模式：`src/unilab/conf/ppo/task/go2_joystick_flat/drake.yaml`
    中的 `pd_gains: null`）。
 
 每加一个后端验证一次：用 `--sim <backend>` 重跑 `--cfg job` 组合检查。
 
 ## 6. 首次训练
 
-需要后端的 Python extra 以及 `unirl` RL 栈 extra
-（`uv sync --extra mujoco`）；有意义的运行需要 GPU。先小规模：
+需要后端的 Python extra 以及 RL 栈（安装命令见上文）；有意义的运行需要 GPU。
+先小规模：
 
 ```bash
 uv run train --algo ppo --task <task> --sim mujoco \
@@ -332,5 +344,5 @@ uv run eval --algo ppo --task <task> --sim mujoco --load-run -1
 - 添加或调权 reward term：{doc}`2-custom_reward`。
 - 内置 term 速查表：{doc}`../5-reference/6-manager_terms/0-index`。
 - 同一契约的清单视角：{doc}`../4-developer_guide/3-extending/1-new_task`。
-- 对出生场景做交互式目视冒烟检查（需要显示器）：
-  `uv run scripts/visualize_task_env.py --task <RegistryName> --backend mujoco --num_envs 4`。
+- 对训练后的策略做交互式目视冒烟检查（需要显示器）：
+  `uv run eval --algo ppo --task <task> --sim mujoco --load-run -1 --render-mode interactive`。

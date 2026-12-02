@@ -23,36 +23,42 @@
 
 ### 2. `runtime_resolver`：算法代码放在自己的仓库
 
-研究者在自己的仓库里 import `unilab.rl` 作为库，
-实现 runner / learner / play 逻辑，**不需要 fork UniLab**。owner YAML
-通过 `algo.runtime_resolver` 声明一个 dotted path（`module:attr`）：
+研究者在自己的仓库里 import `unilab.rl` 作为库，实现算法族特定的 runtime
+定制，**不需要 fork UniLab**。owner YAML 通过 `algo.runtime_resolver` 声明一个
+dotted path（`module:attr`）：
 
 ```yaml
 algo:
   runtime_resolver: my_pkg.my_module:resolve_my_runtime
 ```
 
-约定：
+resolver 以 `(rl_cfg: dict)` 接收解析后的算法字典，返回约定取决于算法族：
 
-- 签名为 `(rl_cfg: dict) -> Runtime | None`；返回 `None` 表示回落到该算法的
-  默认 runtime；
-- 返回对象必须携带 `runner_cls`；按算法族可选携带 `play_fn`（APPO 风格）；
-- 解析发生在 RL runtime 侧（`unilab.rl.algos.appo.resolution`），dotted path 可以指向
-  任何可 import 的模块。PPO 路径不再使用 `runtime_resolver` —— 它通过
-  `unilab.rl` 直接驱动上游 RSL-RL，因此 PPO 的定制化走
-  `class_name` 配置键（第一档）。
+- APPO 使用 `unilab.rl.algos.appo.resolution`。返回对象必须携带
+  `runner_cls`；`play_fn` 可选，缺省时回落到通用 APPO play 入口。
+- SAC 家族的 off-policy 定制使用
+  `unilab.rl.runtime.offpolicy.resolution`，并且必须返回
+  `OffPolicyRuntime`。其可选字段覆盖 learner 类、算法类型、actor
+  kwargs/adapter 模块与 learner 准备 hook，共享 off-policy runner 和 IPC
+  生命周期保持不变。
+- 未配置 `runtime_resolver` 时选择默认 runtime。如果已配置的 resolver 返回
+  `None`，APPO 与 off-policy 解析都会 fail closed；`None` 不是回退信号。
+- PPO 不使用 `runtime_resolver`：它通过 `unilab.rl.adapters.rsl_rl` 驱动上游
+  RSL-RL，因此 PPO 定制化走 `class_name` 配置键（第一档）。
 
-### 3. 在 UniLab 中修改 `unilab/rl/algos/`
+### 3. 在 UniLab 中修改 `unilab.rl` owner 层
 
-只有当需要改动 runner / learner / collector 的共享实现（例如新的 IPC
-生命周期）时，才在本仓库修改
-`src/unilab/rl/algos/`。异步算法应复用 `AsyncRunner`、`ReplayBuffer` /
-`TensorRolloutRingBuffer` 与 `SharedWeightSync`，而不是新建一套 IPC 生命周期。
+算法专用 learner 与 runner 放在 `src/unilab/rl/algos/`。共享 collector、
+IPC、off-policy 或分布式行为只能在 `src/unilab/rl/runtime/` 中修改，上游
+RSL-RL 集成保留在 `src/unilab/rl/adapters/rsl_rl/`。异步算法应复用
+`AsyncRunner`、`ReplayBuffer` / `TensorRolloutRingBuffer` 与
+`SharedWeightSync`，而不是新建一套 IPC 生命周期。算法接收可 pickle 的
+`EnvFactory`，不得自行构造具体 env。
 
 ## CLI 可路由算法的 footprint
 
 `uv run train --algo <algo>` / `uv run eval --algo <algo>` 采用约定式路由
-（`src/unilab/cli.py` 的 `available_algos` 与 `build_route`）：algo 名
+（`src/unilab/cli.py` 的 `available_algos` 与 `build_route`）。非内置 algo 名
 `<algo>` 可路由，当且仅当以下两个文件同时存在，**不需要修改 cli.py**：
 
 1. `src/unilab/conf/<algo>/config.yaml` —— Hydra config 根，算法超参数内联；
@@ -87,12 +93,18 @@ fail-closed，报错信息列出全部可用 algo（内置 + 约定发现的）�
 - CLI 路由与约定式发现：`tests/test_cli.py`
 - 脚本/配置测试：`tests/scripts/test_train_script_configs.py`、
   `tests/scripts/test_train_scripts.py`
+- Runtime 解析与生命周期：`tests/rl/runtime/offpolicy/test_resolution.py`、
+  `tests/rl/runtime/test_async_runner.py`
+- RL import owner 边界：`tests/test_library_import_boundary.py`
 
 ## 仓库内证据
 
 - 结构化 config dataclass：`src/unilab/structured_configs.py`
 - 训练辅助工具：`src/unilab/training/common.py`、
   `src/unilab/training/run.py`
+- Runtime resolver：`src/unilab/rl/algos/appo/resolution.py`、
+  `src/unilab/rl/runtime/offpolicy/resolution.py`
+- 可 pickle 的 env 注入：`src/unilab/base/env_factory.py`
 - 现有算法包：本仓库的 `unilab.rl.algos`（并自原
   [unilabsim/unilab_rl](https://github.com/unilabsim/unilab_rl)；见
   {doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`）

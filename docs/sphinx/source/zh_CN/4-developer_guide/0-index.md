@@ -48,6 +48,12 @@ Manager-Based construction、reset、interval 与后端能力边界。
 契约所有权、schema 策略、benchmark 验收与 release transition。
 :::
 
+:::{grid-item-card} Sim2Sim 契约状态
+:link: 9-sim2sim_contract_status
+:link-type: doc
+跨后端 snapshot、play 校验与当前 owner 审计结果。
+:::
+
 ::::
 
 ## 扩展

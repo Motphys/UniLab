@@ -8,7 +8,7 @@
 :::{grid-item-card} 从 Isaac Lab 迁移
 :link: 1-from_isaac_lab
 :link-type: doc
-保留 Manager-Based term 结构，适配 Hydra 配置、NumPy 执行和场景访问。
+保留 Manager-Based term 结构，适配 Hydra 配置、Torch 执行和场景访问。
 :::
 
 :::{grid-item-card} 从 Legged Gym 迁移
@@ -20,7 +20,7 @@
 :::{grid-item-card} 从 RSL-RL 迁移
 :link: 3-from_rsl_rl
 :link-type: doc
-把 trainer 的假设与 UniLab 的 runner 组装分离开。
+通过 UniLab 适配器使用上游 `OnPolicyRunner`，并单独理解 APPO。
 :::
 
 :::{grid-item-card} 从 skrl 迁移

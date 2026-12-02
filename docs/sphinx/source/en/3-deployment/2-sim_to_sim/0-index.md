@@ -1,7 +1,7 @@
 # Sim-to-Sim
 
-Move the same task between MuJoCo and Motrix through owner YAMLs and backend
-contracts.
+Move a task between supported physics backends through owner YAMLs and
+capability contracts. Check policy I/O, physics, rewards, and playback separately.
 
 ::::{grid} 1 1 2 2
 :gutter: 3
@@ -30,10 +30,10 @@ Align contact-related assumptions across simulators.
 Check reward terms near backend boundaries.
 :::
 
-:::{grid-item-card} Playback differences
+:::{grid-item-card} Playback and snapshots
 :link: 5-playback_and_snapshot_differences
 :link-type: doc
-Understand renderer and snapshot capability differences.
+Distinguish renderer routes, physics-state snapshots, and training config snapshots.
 :::
 
 :::{grid-item-card} Capability gaps

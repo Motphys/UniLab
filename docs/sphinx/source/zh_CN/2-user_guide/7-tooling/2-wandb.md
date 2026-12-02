@@ -1,6 +1,6 @@
 # W&B 与 TensorBoard
 
-训练配置默认通过 `training.logger=tensorboard` 使用 TensorBoard。设置 `training.logger=wandb` 以使用 Weights & Biases。共享的 W&B 字段位于训练配置块中，包括 `wandb_project`、`wandb_entity`、`wandb_group`、`wandb_name`、`wandb_tags`、`wandb_notes` 和 `wandb_mode`。
+训练配置默认通过 `training.logger=tensorboard` 使用 TensorBoard。设置 `training.logger=wandb` 以使用 Weights & Biases。共享的 W&B 字段位于训练配置块中，包括 `wandb_project`、`wandb_entity`、`wandb_group`、`wandb_job_type`、`wandb_name`、`wandb_tags`、`wandb_notes` 和 `wandb_mode`。
 
 ## 示例
 

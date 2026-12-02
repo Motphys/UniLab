@@ -17,8 +17,9 @@ repository format:
 - `assets/`: only `.stl` / `.obj` meshes.
 - `<robot_name>.xml`: robot-only MJCF containing body / joint / actuator /
   sensor descriptions.
-- task/scene fragment: for example `scene.xml`, containing the scene, ground,
-  task sensors, and keyframes.
+- task/scene fragment: for example `scene.xml`, containing task keyframes and,
+  when the task needs them, scene elements, ground, and task sensors. The
+  importer-generated `scene.xml` contains only the initial `home` keyframe.
 
 Do not copy the full external package. `<keyframe>` belongs in the task/scene
 fragment, not in the robot XML.

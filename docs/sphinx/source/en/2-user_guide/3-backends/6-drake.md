@@ -1,8 +1,7 @@
 # Drake Backend
 
 > **Scoped runtime support.** Drake currently has one Manager-runtime owner:
-> PPO `go2_joystick_flat`. The page is not a broader production support claim.
-> Task support remains governed by the generated support matrix.
+> PPO `go2_joystick_flat`. Task support remains governed by the generated support matrix.
 
 
 Drake is an experimental CPU batch backend. UniLab still owns the task,
@@ -51,9 +50,10 @@ To use an existing Drake installation instead:
 make setup-drake DRAKE_HOME=/path/to/drake
 ```
 
-The prefix must contain `include/drake/`, `include/pybind11/`, and
-`lib/libdrake.so`. On macOS, the setup script also discovers Homebrew `fmt`
-and adds the required `gcc` library directory to `DYLD_LIBRARY_PATH`.
+The prefix must contain `include/drake/`, `include/pybind11/`, and either
+`lib/libdrake.so` (Linux) or `lib/libdrake.dylib` (macOS). On macOS, the setup
+script also discovers Homebrew `fmt` and adds the required `gcc` library
+directory to `DYLD_LIBRARY_PATH`.
 
 The setup script prints the environment exports needed by later shells. On
 macOS they are normally:

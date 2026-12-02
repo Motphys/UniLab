@@ -5,21 +5,12 @@ materializer 在初始化期间将该声明转换为 backend 的原生模型。
 
 ## 契约
 
-`SceneCfg` 与 `TerrainSceneCfg` 位于 `src/unilab/base/scene.py`：
-
-```python
-@dataclass
-class TerrainSceneCfg:
-    generator: TerrainGeneratorCfg | None = None
-    hfield_name: str = "terrain_hfield"
-    geom_name: str | None = None
-
-@dataclass
-class SceneCfg:
-    model_file: str
-    fragment_files: list[str] = field(default_factory=list)
-    terrain: TerrainSceneCfg | None = None
-```
+`TerrainSceneCfg` 由 `unisim.scene` 定义，并从 `src/unilab/base/scene.py`
+re-export。UniLab 的 `SceneCfg` 继承 UniSim scene config，保留 `model_file`、
+`fragment_files` 与 `terrain`，并增加 `entities`、`entity_assets`、`entity_variant`、
+`primary_entity` 和 `tracked_body_names` 等任务字段。物理场景字段与 backend-facing
+行为由 UniSim 拥有；UniLab 只在冷路径把 Hydra/OmegaConf entity mapping 物化为 typed
+facade config。
 
 `EnvCfg.scene` 是唯一的 scene source。静态场景使用 `SceneCfg(model_file=...)`。
 程序化地形场景则将机器人模型、任务 fragment 与地形配置组合在一起：
@@ -66,8 +57,9 @@ materializer。
 5. `MjSpec.from_string(...).compile()` 返回编译好的 `MjModel`，连同
    `terrain_origins`（以及可选的 surface sampler）。
 
-程序化路径返回预编译的 `MjModel`，不把最终 `scene.xml` path 作为契约暴露。诸如
-`terrain_origins` 这类场景上下文通过 backend 属性传回 env。
+程序化路径返回预编译的 `MjModel`，不把最终 `scene.xml` path 作为契约暴露。地形
+上下文通过公开 `SimBackend.get_terrain_spawn_data()` 在冷路径返回；UniLab 不读取
+backend 私有场景属性。
 
 ## 分层所有权
 
@@ -102,6 +94,7 @@ production rough-terrain 任务：
 - 地形生成器：`unisim.terrain.generator`
 - MuJoCo materializer：`unisim.backend.mujoco.xml`
 - Motrix materializer：`unisim.backend.motrix.scene`
-- 契约覆盖：`tests/utils/test_xml_utils.py`
+- 契约覆盖：`tests/base/test_terrain.py`、`tests/terrains/test_terrain_generator.py`、
+  `tests/utils/test_xml_utils.py`
 
 用户使用说明见 {doc}`../../2-user_guide/6-terrain/1-procedural`。

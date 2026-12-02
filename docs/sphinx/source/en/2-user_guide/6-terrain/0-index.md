@@ -1,7 +1,9 @@
 # Terrain
 
-Terrain support is currently documented through the Go2 rough-terrain owner
-path and the shared terrain generator.
+Terrain support is provided by the shared generator, scene configuration, and
+backend materialization contracts. No registered owner under `src/unilab/conf`
+currently declares `env.scene.terrain`; the examples below are integration
+patterns backed by generator, materialization, and Manager runtime tests.
 
 ::::{grid} 1 1 2 2
 :gutter: 3

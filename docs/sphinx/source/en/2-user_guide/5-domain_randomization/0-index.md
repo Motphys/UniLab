@@ -24,24 +24,19 @@ These three paths correspond to three lifecycle classes:
 1. Reset/interval randomization consists of `events:` manager terms in the owner YAML, executed uniformly by the manager lifecycle.
 2. Manager-Based owners declare reset behavior through Hydra command/event terms. G1 motion reset perturbations belong to the device-resident `MotionCommandCfg`, while task owners add `EventTermCfg` reset and interval terms.
 3. `TensorResetRandomizationPayload` (the torch-first reset payload) expresses curated reset terms; a backend must advertise every requested term in its unified capability set and own its derived-quantity and device-execution obligations.
-4. `MotrixBackend` currently supports `base_mass_delta`, `base_com_offset`, `kp`, `kd`, and interval push; and it requires all model actuators to be position actuators during initialization.
+4. Backend capabilities are conditional on the realized model and runtime APIs. Current Motrix tests cover `base_mass_delta`, `base_com_offset`, `gravity`, `kp`, `kd`, and interval push; kp/kd gain overrides additionally require an all-position-actuator model. This is not a requirement for every Motrix capability.
 5. Fixed mesh/tool identity is declared by `env.fixed_model_variants`; reset-time geometry fields remain behind backend capability declarations and never change that identity.
 
-## Uniformity Assessment Table
+## Owner Inventory
 
-| Task | Declaration path | Structured form? | reset form | interval form | Code |
-| --- | --- | --- | --- | --- | --- |
-| `Go2JoystickFlat` | Hydra `events:` terms | Yes: owner YAML declares reset events | root-state reset + `pd_gains` kp/kd | none | `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` |
-| `G1WalkFlat` | Hydra `events:` terms | Yes: Hydra `EventTermCfg` + Manager-Based reset terms | root-state reset + kp/kd via `pd_gains` | none | `g1/manager_terms.py` |
-| `G1MotionTracking` | Hydra command term | Yes: Hydra device-resident `MotionCommandCfg` + Manager-Based command reset | motion frame, root pose/velocity, and joint-position sampling | none | `motion_tracking/common/manager_terms.py` |
+A task name does not uniquely determine DR: shared base owners and algo/backend leaves differ. These rows describe the named owners rather than claiming one matrix for every algorithm.
 
-## Per-task Domain Randomization List
-
-| Task | Currently implemented reset domain randomization | Currently implemented interval domain randomization | Default state |
+| Owner | Reset/startup randomization | Interval randomization | Evidence |
 | --- | --- | --- | --- |
-| `Go2JoystickFlat` | base xy/yaw and base qvel via `reset_root_state_uniform`; command sampling; kp/kd via `pd_gains` | none | event terms declared and enabled by default in `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` |
-| `G1WalkFlat` | base xy/yaw and base qvel via `reset_root_state_uniform`; command sampling with a planar dead zone; `gait_phase` sampling; kp/kd randomization via `pd_gains` | none | kp/kd enabled on the mujoco, genesis, and motrix owners by default; disabled on the mjwarp owner |
-| `G1MotionTracking` | Motion-command frame sampling; root pose perturbation `x/y/z/roll/pitch/yaw`; root velocity perturbation `x/y/z/roll/pitch/yaw`; joint-position noise clipped through the public entity soft limits; action-manager state reset | none | `pose_range`, `velocity_range`, and `joint_position_range` have non-zero perturbations in the base owner |
+| Go2 shared base | Root-state reset, command sampling, and kp/kd through `pd_gains` | None | `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` |
+| Go2 FlashSAC MuJoCo leaf | Inherited base terms plus base mass, COM, and a zero-width gravity term | Linear root-velocity push every 15 s | `src/unilab/conf/flashsac/task/go2_joystick_flat/mujoco.yaml` |
+| G1 walk shared base | Root-state reset, command and gait-phase sampling, and kp/kd through `pd_gains`; the PPO MJWarp leaf disables `pd_gains` | None | `src/unilab/conf/ppo/task/g1_walk_flat/base.yaml`, `src/unilab/conf/ppo/task/g1_walk_flat/mjwarp.yaml` |
+| G1 motion SAC/FlashSAC shared base | Motion-command pose/velocity sampling plus COM, encoder-bias, and foot-friction event terms | Six-axis velocity push; Motrix leaves disable it | `src/unilab/conf/sac/task/g1_motion_tracking/base.yaml`, `src/unilab/conf/flashsac/task/g1_motion_tracking/base.yaml` |
 
 ## Current DR Capabilities and Boundaries
 
@@ -57,7 +52,7 @@ filtering or silent fallback.
 
 ## Reset gravity Usage
 
-`gravity` is a reset-lifecycle DR: on each reset, a full MuJoCo gravity vector
+`gravity` is a reset-lifecycle DR: on each reset, a full 3D gravity vector
 `(gx, gy, gz)` is sampled per selected environment and dispatched through
 `TensorResetRandomizationPayload.gravity`. Configure it with a reset `EventTermCfg`
 that calls `randomize_physics_scene_gravity`; unsupported backends fail closed.
@@ -66,9 +61,10 @@ early task unlearnable.
 
 ## Interval push Usage
 
-Manager-Based tasks configure interval push through the `env.events.push_robot`
-term using `push_by_setting_velocity` with an interval and per-axis velocity
-ranges.
+Manager-Based tasks configure interval push through an interval event term that
+calls `push_by_setting_velocity` with per-axis velocity ranges. The G1 motion
+owners name it `env.events.push_robot`; the Go2 FlashSAC MuJoCo owner names the
+same operation `env.events.push_by_setting_velocity`.
 
 ## Fixed Model/Tool Variant Boundary
 
@@ -85,20 +81,24 @@ env:
       - name: tool_b
         source_model_file: tools/tool_b.xml
     # Omit explicit_variant_names for deterministic round-robin assignment.
+    # Otherwise provide exactly num_envs entries (this example assumes two).
     explicit_variant_names: [tool_a, tool_b]
 ```
 
 The Manager factory turns the declaration into a read-only `int32` assignment
-with shape `(num_envs,)`; an empty explicit list selects round-robin.
+with shape `(num_envs,)`; an empty explicit list selects round-robin. A
+non-empty list whose length differs from `num_envs` is rejected.
 The assignment is task identity: it is fixed after backend construction and is
 not resampled by reset events.
 
 UniLab does not open, parse, or compile `source_model_file`, and does not hold
 `MjSpec`, `MjModel`, mjbatch, or Warp objects. UniSim adapters own source
-realization and must declare `supports_fixed_variants`. Until that
-contract lands, a task configured with fixed variants fails closed before env
-construction. Heterogeneous variants that cannot expose one public
-state/action/sensor layout also fail closed.
+realization and must advertise both `supports_fixed_variants` and the plan's
+`same_layout` layout. An unsupported backend or layout fails closed before the
+Manager-Based environment is constructed; `tests/base/test_fixed_model_variants.py`
+covers plan construction, layout negotiation, and cleanup on this failure path.
+Heterogeneous variants that cannot expose one public state/action/sensor layout
+also fail closed.
 
 Reset-time model-field DR stays inside the selected identity. Its canonical or
 per-env baselines come from the backend's declared

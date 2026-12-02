@@ -18,7 +18,7 @@ uv run train --algo flashsac --task g1_motion_tracking --sim newton
 The owner configurations are
 `src/unilab/conf/sac/task/g1_walk_flat/newton.yaml` and
 `src/unilab/conf/flashsac/task/g1_motion_tracking/newton.yaml`. Other Newton
-owners remain out of scope and do not constitute production support claims.
+owners remain out of scope.
 The public tensor lane exposes device-resident state views, frame/contact
 sensors, state widths, tensor stepping, and authoritative selected-reset
 publication. Newton is also the validated backend for Manager batched
@@ -36,8 +36,8 @@ collector process binding is injection-based; UniLab injects
 
 ## Installation
 
-The Newton runtime is an optional extra, pinning Newton 1.5.1 with the
-MuJoCo-Warp 3.11 / Warp 1.16 line:
+The Newton runtime is an optional extra, pinning Newton 1.5.1 with
+MuJoCo-Warp 3.11 and Warp >=1.16 (1.17.0 in the lockfile):
 
 ```bash
 # In a source checkout:
@@ -47,9 +47,10 @@ uv sync --extra newton
 pip install "unilab[newton]"
 ```
 
-The extra pins `newton==1.5.1`, `mujoco-warp==3.11.0`, `mujoco==3.11.0`, and
-`warp-lang==1.16.0` exactly and includes the native ViewerGL dependencies
-(`pyglet>=2.1.6,<3`, `imgui-bundle>=1.92.0`). The `mujoco` and `mjwarp` extras
+The extra pins `newton==1.5.1`, `mujoco-warp==3.11.0`, and `mujoco==3.11.0`
+exactly, requires `warp-lang>=1.16.0` (resolved to 1.17.0 in `uv.lock`), and
+includes the native ViewerGL dependencies (`pyglet>=2.1.6,<3`,
+`imgui-bundle>=1.92.0`). The `mujoco` and `mjwarp` extras
 now use the MuJoCo 4.0.1 line, so their dependency resolver declarations are
 explicitly mutually exclusive with `newton`. Install Newton in a separate
 environment; do not combine it with the `mujoco` or `mjwarp` extra.
@@ -63,7 +64,7 @@ Prerequisites:
 - Python `>=3.10` (the repository supports 3.10–3.13).
 
 After installation, the unisim repository provides
-`scripts/check_newton_runtime.py` as a metadata-only probe (pass `--import`
+`scripts/diagnostics/check_newton_runtime.py` as a metadata-only probe (pass `--import`
 to import the native runtime explicitly). On the UniLab side a missing Newton
 runtime is not silent: the top-level CLI checks the `newton` module before
 training and fails closed with an install hint

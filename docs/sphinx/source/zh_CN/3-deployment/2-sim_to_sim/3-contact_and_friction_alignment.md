@@ -1,35 +1,51 @@
 # 在后端之间对齐接触与摩擦
 
-接触处理是 MuJoCo 与 Motrix 之间产生漂移的常见来源。本页教你如何识别并消除
-这一差距。
+接触导入、solver 行为和传感器语义是跨后端漂移的常见来源。应先对齐这些内容，再解释
+reward 或策略回报曲线。
 
-## 诊断：尽早探测接触
+## 诊断协议
 
-在两个后端中运行同一份 owner YAML、相同的复位种子（reset seed）以及确定性的
-动作序列。从 `info["log"]` 记录依赖接触的 reward 项，以及 env 已经使用的任何
-后端拥有的接触信号。如果在策略学习介入之前，名义接触响应就已经不同，那么先修正
-摩擦 / 阻尼 / 恢复系数（restitution）的声明，再去调试 reward 一致性。
+分别组合各后端自己的 owner，不要把源后端 leaf 当作 Hydra override 复用。固定 owner
+seed；需要精确比较初始状态时，还要设置相同的显式 reset state。随后回放相同的确定性
+动作张量序列。
 
-## 常见陷阱
+逐步记录任务使用的接触传感器，以及可用时的 `state.info["reward_components"]`。后者是
+环境 `dt` 缩放前的全宽度加权 reward 张量。`env.publish_reward_log()` 返回对应的逐项均值，
+键名为 `reward/<term>`。不能假设每条训练路径的 `info["log"]` 都包含逐项 reward：原生
+RSL-RL PPO 日志不会输出这些 TensorBoard 键。
 
-| 陷阱 | 表现 | 修复 |
+应检查首个发生分歧的 transition，而不是只比较最终 episode return。轨迹一旦分叉，后续
+差异就无法再单独定位某个接触参数。
+
+## 对齐清单
+
+| 方面 | 核对内容 | 当前 owner 边界 |
 |---|---|---|
-| 在 MuJoCo 中摩擦声明在 geom 上，而在 Motrix 中声明在 material 上 | 某个后端出现 μ=0 | 两边都声明；在场景导出中核对 |
-| Solver 迭代次数过低 | MuJoCo 陷入地面 | 在 owner YAML 中调高后端拥有的 solver 设置 |
-| 接触对特定的 override | 打滑不一致 | 在两个后端 YAML 中都显式写出接触对级别的 override |
-| 恢复系数不匹配 | 落地一边弹跳、一边粘滞 | 显式设置；默认值不同 |
+| Geom 摩擦 | 三个摩擦系数、所选 geom、碰撞掩码和接触对行为 | 任务/机器人 XML 及后端导入值 |
+| Solver 与积分 | Timestep、积分器、迭代次数、接触容量和约束行为 | `env.sim_dt`、`env.ctrl_dt`，以及 `env.motrix_max_iterations`、`env.genesis_solver_iterations`、`env.mjwarp_nconmax`、`env.mjwarp_njmax` 等后端字段 |
+| 柔性与恢复 | Solver reference/impedance 和 restitution 行为，而不只是名义摩擦 | 资产声明和后端导入/物化证据 |
+| 接触观测与 reward | 传感器类型、力/接触阈值、坐标系和更新时序 | 公共具名传感器绑定及 `env.observations` / `reward` 中的 term |
+
+不存在适用于所有引擎接触参数的通用换算。任何近似都必须显式写入目标 owner；例如，
+SuperDex Go2 owner 设置 `env.superdex_allow_contact_approximation: true`，而不是声称与
+MuJoCo 接触等价。
 
 ## 对齐 DR 范围
 
-一旦**名义**参数的接触已经对齐，就审查 DR：
+当前 Manager-Based 摩擦 DR 使用 `env.events.<name>` term，并设置
+`func: unilab.envs.mdp.geom_friction`。其 `params` 包括 `ranges`、`operation`、可选的
+`axes` 和 `shared_random`；不使用 `friction_static_mu` 或 `friction_dynamic_mu` 字段。
 
-- `friction_static_mu` 和 `friction_dynamic_mu` 在两个后端中应当以相同方式
-  采样。
-- 如果某个 DR 字段在一个后端中是空操作（no-op），就在 episode 初始化时记录一条
-  警告。无声的忽略会导致无声的 reward 漂移。
+检查实际随机流、所选 geom ID、默认值和后端 capability。不支持的 term 会在 capability
+绑定时 fail closed，不会成为只发警告的 no-op。后端 leaf 可以显式禁用不支持的 event，但
+这会改变训练分布，必须据此审查。例如，当前 SAC/FlashSAC G1 motion owner 在 Genesis 上
+禁用 `foot_friction`，Motrix owner 则禁用 `push_robot`。
+
+名义接触和 DR 对齐后，执行 {doc}`4-reward_parity` 中的协议。配置守卫通过并不执行上述
+任何物理检查。
 
 ## 另请参阅
 
+- {doc}`2-owner_yaml_swap`
 - {doc}`4-reward_parity`
-- {doc}`../1-sim_to_real/6-domain_randomization`
 - {doc}`6-capability_gaps`

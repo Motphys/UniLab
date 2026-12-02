@@ -6,13 +6,13 @@ Languages: English | [简体中文](docs/sphinx/source/zh_CN/4-developer_guide/4
 
 1. Fork and clone the repository.
 2. Install dependencies for your platform:
-   - macOS (MPS, installs PyPI torch wheels): `make setup-motrix` (or `make setup-mujoco`)
+   - macOS (MPS, installs PyPI torch wheels): `uv sync --extra motrix` (or `uv sync --extra mujoco`)
    - Linux default (installs PyTorch cu130 wheels; requires an NVIDIA GPU/driver supported by current PyTorch cu130 wheels): `make setup`
    - Linux AMD / ROCm workstation: `make sync-rocm`, then run commands with `uv run --no-sync ...`
    - For direct uv setup, use `uv sync --extra mujoco --extra motrix`; replace it
      with `--extra mujoco` or `--extra motrix` for a single backend
-   - Physics adapters are supplied by the production PyPI package
-     `unisim-core>=0.1.14` (import namespace `unisim`).
+   - Physics adapters are supplied by the pinned production PyPI package
+     `unisim-core` (import namespace `unisim`).
 3. Create a branch such as `git checkout -b docs/improve-readme` or `git checkout -b fix/backend-bug`.
 
 ## Development Rules
@@ -34,7 +34,7 @@ Languages: English | [简体中文](docs/sphinx/source/zh_CN/4-developer_guide/4
 
 ```bash
 make format         # ruff format + ruff check --fix
-make sync-rocm      # Linux AMD / ROCm >= 7.1: sync deps and install torch==2.11.0+rocm7.2
+make sync-rocm      # Linux AMD / ROCm: sync the ROCm dependency track
 make type           # mypy src/unilab + pyright
 make check          # format + type (required before code-related commits)
 make test           # non-slow tests
@@ -64,7 +64,7 @@ under the bilingual subsections `### Added / 新增`, `### Changed / 变更`, or
 `### Fixed / 修复` (create the subsection when it is missing). Entries follow
 the released-version style below: English prose first, then the Chinese
 translation, with the driving GitHub issue or PR linked (for example
-`([#706](https://github.com/Motphys/UniLab/issues/706))`). Purely internal
+`([#706](https://github.com/unilabsim/UniLab/issues/706))`). Purely internal
 changes (refactors, test-only, or CI plumbing) may skip the changelog. Release
 maintainers rename `## Unreleased` to the version number and PyPI upload date
 at release time.

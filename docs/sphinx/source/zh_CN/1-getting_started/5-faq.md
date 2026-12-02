@@ -34,9 +34,9 @@ C++17 工具链或 Python 开发头文件。uv 管理的 Python（`uv python ins
 ### 支持哪些平台和 Python 版本？
 
 Python `>=3.10,<3.14`（`pyproject.toml`），依赖解析覆盖 Linux x86_64、Linux
-aarch64 与 Apple Silicon macOS；推荐解释器为 `3.13`。Windows 上 `mjbatch`
-引擎没有 wheel，因此 MuJoCo 物理后端仅限 Linux/macOS。ROCm 与 Intel XPU 使用
-专用的 `make sync-rocm` / `make sync-xpu` profile。详见 {doc}`2-installation`。
+aarch64 与 Apple Silicon macOS；推荐解释器为 `3.13`。`mjbatch-uni` 提供 Windows
+wheel，但 MuJoCo 物理后端尚未形成经过验证的 Windows 支持通道。ROCm 与 Intel XPU
+使用专用的 `make sync-rocm` / `make sync-xpu` profile。详见 {doc}`2-installation`。
 
 ### 资产或 checkpoint 下载失败 / Hugging Face 不可达
 
@@ -240,11 +240,13 @@ UniLab 的数据并行启动默认设置 `NCCL_P2P_DISABLE=1` 与 `NCCL_SHM_DISA
 Sharpa 灵巧手与 HORA 迁至 `sharpa_rl_unilab`；相关配置、资产与脚本已从本仓库
 移除。版本说明见 {doc}`/changelog`。
 
-### `import uni_rl` 失败 / `unirl` extra 没有了
+### `import uni_rl` 失败 / `uni_rl` extra 没有了
 
 unilab-rl 包已合并回本仓库的 `unilab.rl`
-（{doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`）；RL 栈随基础安装提供，
-旧 `uni_rl` extra 已移除——不要再传给 `uv sync` 或 `pip install`。导入映射见
+（{doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`）。RL 代码随 package 提供，
+但通过发布包训练仍需 `unirl` extra 中的依赖；源码 checkout 会通过 uv 默认的
+`rl` 依赖组安装这些依赖。旧 `uni_rl` extra 已移除——不要再传给 `uv sync` 或
+`pip install`。导入映射见
 {doc}`../3-deployment/3-framework_migration/7-from_unilab_rl`。
 
 ### v1.4 的 reset 代码在 `reset_mask` 上抛 `TypeError`
