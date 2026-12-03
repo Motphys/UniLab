@@ -19,6 +19,7 @@ import torch
 from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from unisim.backend.mjwarp.dependencies import load_mjwarp_dependencies
+from unisim.backend.mjwarp.solver_capacity import MjwarpCapacityError
 
 from unilab.base import registry
 from unilab.base.backend_factory import create_backend
@@ -243,6 +244,50 @@ def test_g1_walk_flat_owner_one_step(
     assert torch.isfinite(state.obs["obs"]).all()
     assert torch.isfinite(state.obs["critic"]).all()
     assert torch.isfinite(state.reward).all()
+
+
+@pytest.mark.parametrize("interval", [0, 1])
+def test_g1_manager_publishes_capacity_overflow_on_first_control_step(interval: int) -> None:
+    _require_cuda_mjwarp()
+    GlobalHydra.instance().clear()
+    with initialize_config_dir(
+        config_dir=str(REPO_ROOT / "src" / "unilab" / "conf" / "ppo"),
+        version_base="1.3",
+    ):
+        cfg = compose(
+            "config",
+            overrides=[
+                "task=g1_walk_flat/mjwarp",
+                "env.mjwarp_nconmax=1",
+                f"env.mjwarp_overflow_check_interval={interval}",
+            ],
+        )
+    env_cfg_override = EnvConfigAdapter(cfg, root_dir=REPO_ROOT).build_task_env_cfg_override()
+    registry.ensure_registries()
+    env = registry.make(
+        str(cfg.training.task_name),
+        sim_backend=str(cfg.training.sim_backend),
+        env_cfg_override=env_cfg_override,
+        num_envs=2,
+    )
+    try:
+        action = torch.zeros((2, env.action_space.shape[-1]), device=env.device)
+        if interval == 0:
+            state = env.step(action)
+            assert env.step_counter == 1
+            assert torch.isfinite(state.reward).all()
+            return
+
+        with pytest.raises(MjwarpCapacityError) as exc_info:
+            env.step(action)
+        message = str(exc_info.value)
+        assert "env=" in message
+        assert "overflow=" in message
+        assert "nacon=" in message
+        assert "nefc=" in message
+        assert env.step_counter == 0
+    finally:
+        env.close()
 
 
 def test_g1_walk_flat_owner_eager_capture_warmup_and_replay_share_semantics() -> None:
