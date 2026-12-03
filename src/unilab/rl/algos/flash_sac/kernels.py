@@ -10,6 +10,7 @@ after anything that re-allocates a parameter (#2689).
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -25,8 +26,14 @@ MAX_ROW = 4096  # elements per row the single-block-per-row kernel handles
 _WARPS = {256: 2, 512: 4, 1024: 4, 2048: 8, 4096: 16}
 
 
+# ``triton`` is an optional dependency: where it is not installed (or not resolvable by the type
+# checker) the decorated kernel is Unknown and its ``kernel[grid]`` launch does not type-check.
+# Binding the kernel through an ``Any`` alias keeps both paths clean.
+_renorm_rows: Any
+
+
 @triton.jit
-def _renorm_rows(base, joint, len_a, len_b, gain, eps, mode, group, row, BLOCK: tl.constexpr):
+def _renorm_rows_fn(base, joint, len_a, len_b, gain, eps, mode, group, row, BLOCK: tl.constexpr):
     pid = tl.program_id(0)
     g = tl.load(group + pid)
     r = tl.load(row + pid)
@@ -46,6 +53,9 @@ def _renorm_rows(base, joint, len_a, len_b, gain, eps, mode, group, row, BLOCK: 
     # F.normalize divides; div_rn is the IEEE division ATen uses (Triton's "/" is div.full.f32).
     tl.store(a_ptr + offs, tl.where(clamp, tl.math.div_rn(a, denom), a * factor), mask=in_a)
     tl.store(b_ptr + offs - la, tl.where(clamp, tl.math.div_rn(b, denom), b * factor), mask=in_b)
+
+
+_renorm_rows = _renorm_rows_fn
 
 
 def _groups(module: nn.Module) -> list[tuple[torch.Tensor, torch.Tensor | None, int, float]]:
@@ -171,5 +181,5 @@ class RowRenormalizer:
                 group,
                 row,
                 BLOCK=block,
-                num_warps=_WARPS.get(block, 16),  # pyright: ignore[reportCallIssue]
+                num_warps=_WARPS.get(block, 16),
             )

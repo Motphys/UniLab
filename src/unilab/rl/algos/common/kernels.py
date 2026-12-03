@@ -10,15 +10,21 @@ after anything that re-allocates a parameter (#2689).
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import torch
 import torch.nn as nn
 import triton
 import triton.language as tl
 
+# ``triton`` is an optional dependency: where it is not installed (or not resolvable by the type
+# checker) the decorated kernel is Unknown and its ``kernel[grid]`` launch does not type-check.
+# Binding the kernel through an ``Any`` alias keeps both paths clean.
+_lerp_rows: Any
+
 
 @triton.jit
-def _lerp_rows(target, source, piece, offset, size, weight, BLOCK: tl.constexpr):
+def _lerp_rows_fn(target, source, piece, offset, size, weight, BLOCK: tl.constexpr):
     pid = tl.program_id(0)
     i = tl.load(piece + pid)
     start = tl.load(offset + pid)
@@ -30,6 +36,9 @@ def _lerp_rows(target, source, piece, offset, size, weight, BLOCK: tl.constexpr)
     s = tl.load(s_ptr + offs, mask=valid)
     w = tl.load(weight)
     tl.store(t_ptr + offs, t + w * (s - t), mask=valid)
+
+
+_lerp_rows = _lerp_rows_fn
 
 
 class TableLerp:
@@ -91,7 +100,7 @@ class TableLerp:
             size,
             weight,
             BLOCK=self.BLOCK,
-            num_warps=4,  # pyright: ignore[reportCallIssue]
+            num_warps=4,
         )
 
 
