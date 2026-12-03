@@ -13,7 +13,7 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
-## Unreleased
+## 1.6.5 (2026-12-03)
 
 ### Fixed / 修复
 
@@ -44,12 +44,27 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
-- Updated the `unisim-core` pin from 2.9.0 to 2.9.1 in the default and ROCm
-  dependency tracks, including all applicable optional extras, and regenerated
-  both lockfiles ([#2676](https://github.com/Motphys/UniLab/issues/2676)).
-  默认与 ROCm 依赖轨道中的 `unisim-core` 从 2.9.0 更新至 2.9.1，涵盖所有适用的
-  optional extras，并重新生成两个锁文件
-  （[#2676](https://github.com/Motphys/UniLab/issues/2676)）。
+- Updated the `unisim-core` pin from 2.9.0 to 2.9.2 in the default and ROCm
+  dependency tracks, including all applicable optional extras, bumped the
+  `mujoco` extra's `mjbatch-uni` pin from 0.3.3 to 0.3.4 to match, and
+  regenerated both lockfiles
+  ([#2676](https://github.com/Motphys/UniLab/issues/2676),
+  [#2683](https://github.com/Motphys/UniLab/issues/2683)). unisim-core 2.9.2
+  moves the MuJoCo CPU declarative floating-root servo into the mjbatch
+  workers (`mjbatch-uni==0.3.4`) and adds opt-in MJWarp solver capacity
+  diagnostics and per-body contact wrench views; all additions are
+  backwards-compatible optional APIs, and UniLab integration of the capacity
+  diagnostics is tracked in
+  [#2682](https://github.com/Motphys/UniLab/issues/2682).
+  默认与 ROCm 依赖轨道中的 `unisim-core` 从 2.9.0 更新至 2.9.2，涵盖所有适用的
+  optional extras，同时将 `mujoco` extra 中的 `mjbatch-uni` 从 0.3.3 同步升级至
+  0.3.4，并重新生成两个锁文件
+  （[#2676](https://github.com/Motphys/UniLab/issues/2676)、
+  [#2683](https://github.com/Motphys/UniLab/issues/2683)）。unisim-core 2.9.2
+  将 MuJoCo CPU 声明式浮动根 servo 移入 mjbatch worker 执行
+  （`mjbatch-uni==0.3.4`），并新增可选的 MJWarp 求解器容量诊断与逐 body 接触
+  力 wrench 视图；所有新增均为向后兼容的可选 API，UniLab 对容量诊断的接入在
+  [#2682](https://github.com/Motphys/UniLab/issues/2682) 跟踪。
 
 ### Added / 新增
 
