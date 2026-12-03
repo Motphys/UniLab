@@ -698,7 +698,7 @@ def test_capture_guard_covers_rebound_body_sources_and_narrow_projections(
         plan.bind_graph_capture(None)
 
 
-def test_capture_probe_excludes_transient_body_projections() -> None:
+def test_capture_probe_rejects_transient_body_projections() -> None:
     backend = _SceneTensorBackend(device_resident=True)
     plan = _scene(backend).compile_tensor_reads("cpu", _specs())
     get_tracked_body_views = backend.get_tracked_body_views
@@ -707,31 +707,41 @@ def test_capture_probe_excludes_transient_body_projections() -> None:
         views = get_tracked_body_views(body_names, device)
         return TrackedBodyStateViews(
             body_names=views.body_names,
-            pos_w=views.pos_w.clone(),
-            quat_w=views.quat_w.clone(),
-            lin_vel_w=views.lin_vel_w.clone(),
-            ang_vel_w=views.ang_vel_w.clone(),
+            pos_w=torch.cat((views.pos_w,), dim=1),
+            quat_w=views.quat_w,
+            lin_vel_w=views.lin_vel_w,
+            ang_vel_w=views.ang_vel_w,
         )
 
     backend.get_tracked_body_views = transient_body_views  # type: ignore[method-assign]
-    plan.validate_capture_read_addresses()
-    assert plan._transient_body_packet_sources == {
-        "body_pos_w",
-        "body_quat_w",
-        "body_lin_vel_w",
-        "body_ang_vel_w",
-    }
+    with pytest.raises(GraphCaptureError, match=r"body source 'body_pos_w'.*stable tensor storage"):
+        plan.validate_capture_read_addresses()
+    assert not plan.ready
 
-    capture = ExternalGraphCapture(torch_stream=None)
-    plan.bind_graph_capture(capture)
-    try:
-        plan.refresh()
-        plan.body_tensor_view("robot")
-        plan.refresh()
-        capture.check_replay_guards()
-        assert not any(name.startswith("body-source:") for name in plan._capture_read_addresses)
-    finally:
-        plan.bind_graph_capture(None)
+
+def test_capture_probe_rejects_cloned_body_output_with_stable_source() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    get_tracked_body_views = backend.get_tracked_body_views
+    stable_source = backend.sensors["track_pos_w_hip"]
+
+    def cloned_body_views(body_names=None, device=None) -> TrackedBodyStateViews:
+        views = get_tracked_body_views(body_names, device)
+        return TrackedBodyStateViews(
+            body_names=views.body_names,
+            pos_w=views.pos_w.clone(),
+            quat_w=views.quat_w,
+            lin_vel_w=views.lin_vel_w,
+            ang_vel_w=views.ang_vel_w,
+        )
+
+    backend.get_tracked_body_views = cloned_body_views  # type: ignore[method-assign]
+    with pytest.raises(
+        GraphCaptureError, match=r"body source 'body_pos_w'.*captured inputs are stable"
+    ):
+        plan.validate_capture_read_addresses()
+    assert backend.sensors["track_pos_w_hip"] is stable_source
+    assert not plan.ready
 
 
 def test_capture_guard_rechecks_sensor_addresses_after_every_refresh() -> None:
