@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
+import numpy as np
 import pytest
 import torch
 from unisim.backend.base import (
@@ -26,6 +27,7 @@ from unisim.backend.base import (
     TensorProcessTopology,
 )
 from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError, closing_capture
+from unisim.ray_query import RaySiteFrameDescription
 
 from tests.envs.test_manager_based_rl_env import _ResetBackend
 from unilab.base.autoreset_graph import AutoresetGraph
@@ -87,6 +89,8 @@ class _TensorBackend(_ResetBackend):
             execution=TensorExecution.DEVICE_RESIDENT,
             state_views=True,
             state_fields=frozenset({"qpos", "qvel"}),
+            sensor_views=True,
+            tracked_body_views=True,
             stepping=True,
             selected_reset=True,
             mask_selected_reset=True,
@@ -136,6 +140,38 @@ class _TensorBackend(_ResetBackend):
         stream = torch_stream or torch.cuda.current_stream(self.device)
         with closing_capture(ExternalGraphCapture(torch_stream=stream)) as capture:
             yield capture
+
+
+class _ReadPlanTensorBackend(_TensorBackend):
+    def __init__(self, num_envs: int, device: str, *, unstable_sensor: bool = False) -> None:
+        super().__init__(num_envs, device)
+        self.imu = torch.zeros((num_envs, 3), dtype=torch.float32, device=self.device)
+        self.unstable_sensor = unstable_sensor
+
+    def get_sensor_names(self) -> tuple[str, ...]:
+        return ("imu",)
+
+    def get_sensor_view(self, name: str, device=None) -> torch.Tensor:
+        if name == "imu":
+            return self.imu.clone() if self.unstable_sensor else self.imu
+        return super().get_sensor_view(name, device)
+
+    def get_site_ids(self, names) -> np.ndarray:
+        if tuple(names) != ("tip",):
+            raise KeyError(names)
+        return np.asarray([0], dtype=np.int32)
+
+    def get_ray_site_frames(self, site_names) -> tuple[RaySiteFrameDescription, ...]:
+        if tuple(site_names) != ("tip",):
+            raise KeyError(site_names)
+        return (
+            RaySiteFrameDescription(
+                site_name="tip",
+                body_name="base",
+                pos=(0.0, 0.0, 0.0),
+                quat=(1.0, 0.0, 0.0, 0.0),
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +273,23 @@ def _policy_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
     )
 
 
+def _packet_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
+    plan = env.scene.read_plan
+    if plan is None:
+        return torch.zeros((env.num_envs, 10), dtype=torch.float32, device=env.device)
+    body = plan.body_tensor_view("robot")
+    sensor = plan.sensor_tensor_views("robot", ("imu",)).values["imu"]
+    site = plan.site_tensor_view("robot")
+    custom = plan._packet["qpos"][:, :1]
+    assert body.pos_w is not None
+    return torch.cat((body.pos_w.flatten(1), sensor, site.pos_w.flatten(1), custom), dim=1)
+
+
+_packet_obs.tensor_sensor_names = ("imu",)  # type: ignore[attr-defined]
+_packet_obs.tensor_body_names = ("base",)  # type: ignore[attr-defined]
+_packet_obs.entity_name = "robot"  # type: ignore[attr-defined]
+
+
 def _critic_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
     return env.episode_length_buf[:, None].to(torch.float32)
 
@@ -315,6 +368,25 @@ def _make_cfg(device: str, **overrides: Any) -> ManagerBasedRlEnvCfg:
 def _make_env(device: str, **overrides: Any) -> tuple[ManagerBasedRlEnv, _TensorBackend]:
     backend = _TensorBackend(NUM_ENVS, device)
     env = ManagerBasedRlEnv(_make_cfg(device, **overrides), cast(SimBackend, backend), NUM_ENVS)
+    return env, backend
+
+
+def _make_read_plan_env(
+    *, unstable_sensor: bool = False
+) -> tuple[ManagerBasedRlEnv, _ReadPlanTensorBackend]:
+    backend = _ReadPlanTensorBackend(NUM_ENVS, "cuda", unstable_sensor=unstable_sensor)
+    cfg = _make_cfg("cuda", autoreset_cuda_graph=True, autoreset_graph_warmup=1)
+    assert cfg.scene is not None
+    cfg.scene.entities["robot"] = EntityCfg(
+        joint_names=("joint",),
+        body_names=("base",),
+        site_names=("tip",),
+        actuator_names=("motor",),
+    )
+    cfg.observations["actor"] = ObservationGroupCfg(
+        terms={"packets": ObservationTermCfg(func=_packet_obs)}
+    )
+    env = ManagerBasedRlEnv(cfg, cast(SimBackend, backend), NUM_ENVS)
     return env, backend
 
 
@@ -702,6 +774,61 @@ def test_autoreset_graph_replay_matches_eager_masked_autoreset() -> None:
     assert "env.observation.invalidate_cache" in names
     assert "env.metrics.pending_episode_dirty" in names
     assert any(bool((snap["terminated"] | snap["truncated"]).any()) for snap in graphed[3:])
+
+
+@cuda_only
+def test_captured_read_plan_addresses_cover_body_sensor_site_and_custom_reads() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        env.reset()
+        for index, action in enumerate(_actions("cuda", 12)):
+            allocator_phase = [
+                torch.empty((257 * (index + 1), 3 + offset), device="cuda") for offset in range(3)
+            ]
+            state = env.step(action)
+            assert all(torch.isfinite(value).all() for value in state.obs.values())
+            del allocator_phase
+
+        graph = env.autoreset_graph
+        plan = env.scene.read_plan
+        assert graph is not None and graph.captured
+        assert plan is not None
+        assert backend.capture_scopes == 1
+        assert {
+            "packet:body_pos_w",
+            "packet:imu",
+            "packet:qpos",
+            "site:robot.pos_w",
+        } <= set(plan._capture_read_addresses)
+    finally:
+        env.close()
+
+
+@cuda_only
+def test_rebound_sensor_fails_before_captured_autoreset_replay() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        env.reset()
+        for action in _actions("cuda", 3):
+            env.step(action)
+        graph = env.autoreset_graph
+        assert graph is not None and graph.captured
+        replays = graph.replays
+
+        backend.unstable_sensor = True
+        allocator_phase = [torch.empty((4096, 7), device="cuda") for _ in range(4)]
+        with pytest.raises(GraphCaptureError, match=r"packet:imu.*changed tensor storage"):
+            env.step(_actions("cuda", 4)[-1])
+        assert graph.replays == replays
+        del allocator_phase
+    finally:
+        env.close()
+
+
+@cuda_only
+def test_unstable_sensor_fails_during_graph_enabled_env_construction() -> None:
+    with pytest.raises(GraphCaptureError, match=r"sensor 'imu'.*stable tensor storage"):
+        _make_read_plan_env(unstable_sensor=True)
 
 
 @cuda_only

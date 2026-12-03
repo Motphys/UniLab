@@ -29,6 +29,19 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   尝试非法的 host-to-device 拷贝
   （[#2681](https://github.com/Motphys/UniLab/issues/2681)）。
 
+- Autoreset CUDA graphs now fail closed when a tensor read by the captured
+  segment changes storage address. The scene read plan records actual body,
+  sensor, site and custom packet reads through the existing replay-guard
+  lifecycle, checks them during early replays and on the first replay after
+  every refresh, and probes device-resident sensor addresses twice at
+  graph-enabled environment construction
+  ([#2686](https://github.com/Motphys/UniLab/issues/2686)).
+  autoreset CUDA 图捕获段读取的张量存储地址发生变化时现在会 fail closed。场景
+  read plan 通过现有 replay guard 生命周期记录实际发生的 body、sensor、site
+  与自定义 packet 读取，在早期 replay 及每次 refresh 后的首次 replay 前检查地址，
+  并在启用图的环境构造期对 device-resident sensor 进行两次地址探测
+  （[#2686](https://github.com/Motphys/UniLab/issues/2686)）。
+
 ## 1.6.5 (2026-12-03)
 
 ### Fixed / 修复
