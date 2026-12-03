@@ -471,6 +471,108 @@ def test_packed_reset_commits_selected_rows_with_default_fill() -> None:
     np.testing.assert_allclose(qpos[:, 0], [0.1, 0.3], rtol=0, atol=1e-7)
 
 
+def test_packed_root_column_cache_reuses_three_layouts_during_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("root_cache")
+    layouts = tuple(
+        RootStateLayout(tuple(range(offset, offset + 7)), tuple(range(offset, offset + 6)))
+        for offset in range(3)
+    )
+    cached = [
+        transaction._tensor_root_columns_for_layout(layout, term_name="root_cache")
+        for layout in layouts
+    ]
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("cached root columns must not be materialized again")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+        patches.setattr(torch, "as_tensor", fail_as_tensor)
+        for index in (2, 0, 1, 2, 0):
+            columns = transaction._tensor_root_columns_for_layout(
+                layouts[index], term_name="root_cache"
+            )
+            assert columns[0] is cached[index][0]
+            assert columns[1] is cached[index][1]
+
+    assert len(transaction._tensor_root_columns) == 3
+
+
+def test_packed_joint_column_cache_reuses_three_layouts_during_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("joint_cache")
+    layouts = (
+        (np.array([7]), np.array([6])),
+        (np.array([8]), np.array([7])),
+        (np.array([7, 8]), np.array([6, 7])),
+    )
+    cached = [
+        transaction._tensor_joint_columns_for_indices(
+            qpos_indices, qvel_indices, term_name="joint_cache"
+        )
+        for qpos_indices, qvel_indices in layouts
+    ]
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("cached joint columns must not be materialized again")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+        patches.setattr(torch, "as_tensor", fail_as_tensor)
+        for index in (2, 0, 1, 2, 0):
+            qpos_indices, qvel_indices = layouts[index]
+            columns = transaction._tensor_joint_columns_for_indices(
+                qpos_indices, qvel_indices, term_name="joint_cache"
+            )
+            assert columns[0] is cached[index][0]
+            assert columns[1] is cached[index][1]
+
+    assert len(transaction._tensor_joint_columns) == 3
+
+
+@pytest.mark.parametrize("state_kind", ["root", "joint"])
+def test_packed_column_cache_capture_miss_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, state_kind: str
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("capture_miss")
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("capture miss must fail before materializing columns")
+
+    monkeypatch.setattr(torch, "as_tensor", fail_as_tensor)
+    with pytest.raises(RuntimeError) as exc_info:
+        if state_kind == "root":
+            transaction._tensor_root_columns_for_layout(
+                RootStateLayout(tuple(range(1, 8)), tuple(range(1, 7))),
+                term_name="capture_miss",
+            )
+        else:
+            transaction._tensor_joint_columns_for_indices(
+                np.array([7, 8]), np.array([6, 7]), term_name="capture_miss"
+            )
+
+    message = str(exc_info.value)
+    assert f"{state_kind}-state column tensors" in message
+    assert "during CUDA graph capture" in message
+    assert "was not cached before capture" in message
+    if state_kind == "root":
+        assert "qpos_indices=(1, 2, 3, 4, 5, 6, 7)" in message
+        assert "qvel_indices=(1, 2, 3, 4, 5, 6)" in message
+    else:
+        assert "qpos_indices=(7, 8)" in message
+        assert "qvel_indices=(6, 7)" in message
+
+
 def test_packed_reset_randomization_fails_closed_without_field_support() -> None:
     class _MissingFieldBackend(_TensorResetBackend):
         def get_tensor_capabilities(self):
