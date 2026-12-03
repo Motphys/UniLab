@@ -966,6 +966,10 @@ class TorchEnv(ABEnv):
             new_obs, reset_info = self.reset(selection)  # type: ignore[arg-type]
         finally:
             self._autoreset_reset_active = False
+            # The eager reset re-selects the working state (Manager-Based
+            # ``_reset``).  This step publishes the object ``update_state``
+            # returned; a replayed body never rebinds it.
+            self._state = state
         if not self._autoreset_scattered_reset_obs:
             self._validate_reset_observation_mask(new_obs)
             for name, values in new_obs.items():
