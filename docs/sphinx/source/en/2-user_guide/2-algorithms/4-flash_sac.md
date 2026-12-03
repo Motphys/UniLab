@@ -132,6 +132,8 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.compile_full_objectives` | bool | true | Compile complete actor/critic objectives instead of loss-tensor regions |
 | `algo.algo_params.use_whole_cycle_cuda_graph` | bool | true | Learner-owned whole-cycle CUDA Graph capture |
 | `algo.algo_params.dp_whole_cycle_cuda_graph` | bool | true | Whole-cycle capture on the data-parallel path; `false` disables DP capture only (field set in `config.yaml`) |
+| `algo.algo_params.fuse_learner_steps` | bool | false | Fuse the non-GEMM steps of each whole-cycle update (Adam, parameter normalization, Polyak update, gradient handover) into a few kernels; NVIDIA CUDA whole-cycle path only, rejected with data parallel |
+| `algo.algo_params.loss_rows_only` | bool | false | Run each network of the training objectives only on the rows its loss reads; halves the GEMM and BatchNorm work per update, but the training-mode BatchNorm statistics then come from half the rows |
 | `algo.seed` | int | 1 | Random seed |
 | `training.use_amp` | bool | true | Enable device-supported AMP; the dtype and device gates are controlled by `algo.algo_params.amp_dtype` |
 | `training.log_interval` | int | 1 | TensorBoard/W&B scalar reporting interval in iterations |

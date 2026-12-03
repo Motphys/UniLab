@@ -12,6 +12,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 from unilab.rl.algos.common.compile import get_torch_compile_for_device
+from unilab.rl.algos.common.flat_adam import FlatAdam
 from unilab.rl.algos.common.learner_base import (
     WholeCycleLearnerMixin,
     fused_adam_supported,
@@ -225,6 +226,8 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         dp_whole_cycle_cuda_graph: bool = False,
         actor_normalize_parameters: bool = True,
         critic_normalize_parameters: bool = True,
+        fuse_learner_steps: bool = False,
+        loss_rows_only: bool = False,
         actor_config: Mapping[str, Any] | None = None,
     ):
         self.actor_normalize_parameters = bool(actor_normalize_parameters)
@@ -316,6 +319,12 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                     "whole-cycle CUDA graph; set "
                     "algo.algo_params.use_whole_cycle_cuda_graph=false"
                 )
+            if loss_rows_only:
+                raise ValueError(
+                    "FlashSAC loss_rows_only only supports the built-in actor: the auxiliary "
+                    "losses of a custom actor may read every row of its forward"
+                )
+        self._loss_rows_only = bool(loss_rows_only)
         self._aux_loss_names: tuple[str, ...] | None = None
         if self._actor_spec is not None:
             self.actor = build_custom_actor(
@@ -395,18 +404,36 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             else None
         )
         lr_peak = learning_rate_peak if learning_rate_peak > 0 else actor_lr
-        # Fused Adam collapses the per-parameter host loop (and its per-param
-        # blocking `.item()` syncs on MPS) into one kernel; `capturable`
-        # stays CUDA-only.
-        _fused = fused_adam_supported(self.device.type)
-        optimizer_kwargs: dict[str, Any] = {"fused": _fused}
-        if _fused and self._performance_tier.supports_capturable_optimizer:
-            optimizer_kwargs["capturable"] = True
-        self.actor_optimizer = optim.Adam(self.actor.parameters(), lr=lr_peak, **optimizer_kwargs)
-        self.critic_optimizer = optim.Adam(self.critic.parameters(), lr=lr_peak, **optimizer_kwargs)
-        self.temperature_optimizer = optim.Adam(
-            self.temperature.parameters(), lr=lr_peak, **optimizer_kwargs
+        # Whole-cycle capture wraps compiled objectives, so disabling compile
+        # also disables this dependent layer.  The graph switch otherwise does
+        # not change which objective boundary Inductor compiles.
+        self._compile_full_update_cycle = bool(
+            graph_requested and self.use_compile and self._nvidia_cuda
         )
+        # Fused learner steps (#2689) fuse the non-GEMM steps of an update into
+        # a few kernels.  They only exist on the NVIDIA CUDA whole-cycle path.
+        self._fuse_learner_steps = bool(fuse_learner_steps and self._compile_full_update_cycle)
+        if self._fuse_learner_steps:
+            self.actor_optimizer: optim.Optimizer = FlatAdam(self.actor.parameters(), lr=lr_peak)
+            self.critic_optimizer = FlatAdam(self.critic.parameters(), lr=lr_peak)
+            self.temperature_optimizer = FlatAdam(self.temperature.parameters(), lr=lr_peak)
+        else:
+            # Fused Adam collapses the per-parameter host loop (and its per-param
+            # blocking `.item()` syncs on MPS) into one kernel; `capturable`
+            # stays CUDA-only.
+            _fused = fused_adam_supported(self.device.type)
+            optimizer_kwargs: dict[str, Any] = {"fused": _fused}
+            if _fused and self._performance_tier.supports_capturable_optimizer:
+                optimizer_kwargs["capturable"] = True
+            self.actor_optimizer = optim.Adam(
+                self.actor.parameters(), lr=lr_peak, **optimizer_kwargs
+            )
+            self.critic_optimizer = optim.Adam(
+                self.critic.parameters(), lr=lr_peak, **optimizer_kwargs
+            )
+            self.temperature_optimizer = optim.Adam(
+                self.temperature.parameters(), lr=lr_peak, **optimizer_kwargs
+            )
         self._pending_actor_metric_values: torch.Tensor | None = None
 
         scheduler_fn = build_lr_lambda(
@@ -438,12 +465,9 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         self._update_cycle_lr_cursors: dict[int, int] = {}
         self._capture_update_cycle = False
         self._update_cycle_capture_failed = False
-        # Whole-cycle capture wraps compiled objectives, so disabling compile
-        # also disables this dependent layer.  The graph switch otherwise does
-        # not change which objective boundary Inductor compiles.
-        self._compile_full_update_cycle = bool(
-            graph_requested and self.use_compile and self._nvidia_cuda
-        )
+        self._target_polyak: Callable[[torch.Tensor], None] | None = None
+        if self._fuse_learner_steps:
+            self._install_fused_learner_steps()
         if self._compile_full_update_cycle and self.scaler is not None:
             raise ValueError(
                 "FlashSAC CUDA compile mode requires bf16 (or fp32); "
@@ -485,8 +509,61 @@ class FlashSACLearner(WholeCycleLearnerMixin):
     def _whole_cycle_target_modules(self) -> tuple[nn.Module, nn.Module]:
         return self.target_critic, self.critic
 
+    def _install_fused_learner_steps(self) -> None:
+        """Bind the one-kernel parameter normalization and Polyak update (#2689).
+
+        Both bake parameter addresses into device tables, so they are built after the flat
+        optimizers re-laid the parameters out.  A module whose layers the normalization kernel
+        does not cover keeps the eager walk; so does a non-CUDA device.
+        """
+        # Triton is only guaranteed on the CUDA tiers that reach this method.
+        from unilab.rl.algos.common.kernels import build_polyak_update  # noqa: PLC0415
+        from unilab.rl.algos.flash_sac.kernels import RowRenormalizer  # noqa: PLC0415
+
+        for module, normalize in (
+            (self.actor, self.actor_normalize_parameters),
+            (self.critic, self.critic_normalize_parameters),
+        ):
+            if not normalize:
+                continue
+            renormalizer = RowRenormalizer.build(module)
+            if renormalizer is not None:
+                cast(Any, module).normalize_parameters = renormalizer
+        if self._device_type == "cuda":
+            target, source = self._whole_cycle_target_modules()
+            self._target_polyak = build_polyak_update(target, source)
+
+    def _zero_optimizer_gradients(self, optimizer: optim.Optimizer) -> None:
+        """Drop gradients on the fused path so autograd hands its fresh tensors to ``.grad``.
+
+        AccumulateGrad adopts the backward's output tensor when ``.grad`` is unset, and the
+        flat optimizer copies it into its buffer.  In-place zeroing would instead make the
+        engine add every parameter's gradient onto a zero buffer (12 instead of 8 bytes per
+        critic element, plus a kernel per parameter).
+        """
+        if not self._fuse_learner_steps:
+            super()._zero_optimizer_gradients(optimizer)
+            return
+        for group in optimizer.param_groups:
+            for parameter in group["params"]:
+                parameter.grad = None
+
+    def soft_update_target(self) -> None:
+        """Polyak-average the target critic, gated by critic-update finiteness."""
+        if self._target_polyak is None:
+            super().soft_update_target()
+            return
+        with self._whole_cycle_target_update_range():
+            weight = self._target_tau * self._whole_cycle_finite_gate().to(self._target_tau.dtype)
+            self._target_polyak(weight)
+
     def set_gradient_sync(self, sync: Callable[[Iterable[torch.Tensor]], None] | None) -> None:
         """Attach DP reduction; graph collectives require explicit opt-in hooks."""
+        if sync is not None and self._fuse_learner_steps:
+            raise ValueError(
+                "FlashSAC fuse_learner_steps is not validated on the data-parallel path; "
+                "set algo.algo_params.fuse_learner_steps=false"
+            )
         if sync != self._gradient_sync:
             self._reset_update_cycle_graph()
             self._gradient_graph_hooks = None
@@ -676,26 +753,45 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         critic_obs: torch.Tensor,
         critic_next_obs: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Full critic forward/target/projection/loss objective."""
+        """Full critic forward/target/projection/loss objective.
+
+        Both critics run on the rows of ``obs`` and ``next_obs`` joined along the batch
+        axis, and each output keeps one half.  With ``loss_rows_only`` (#2691) every network
+        only sees the rows its loss reads: the target critic the ``next_obs`` rows, the
+        online critic the ``obs`` rows.  With equal batch statistics the loss and the
+        parameter gradients are those of the joined objective; what changes is where the
+        training-mode BatchNorm statistics come from.
+        """
         gamma = self.gamma**self.n_step
-        obs_all = torch.cat([critic_obs, critic_next_obs], dim=0)
+        rows_only = self._loss_rows_only
 
         with torch.no_grad():
             with self._autocast():
                 next_actions, actor_info = self.actor(next_obs, training=False)
                 actor_entropy = self.temperature().detach() * actor_info["log_prob"]
-                act_all = torch.cat([actions, next_actions], dim=0)
-                qs_all, q_info_all = self.target_critic(obs_all, act_all, training=True)
-                next_q_values = qs_all.chunk(2, dim=1)[1]
-                next_q_log_probs_full = q_info_all["log_prob"].chunk(2, dim=1)[1]
+                if rows_only:
+                    joined_obs, joined_actions = critic_next_obs, next_actions
+                else:
+                    joined_obs = torch.cat([critic_obs, critic_next_obs], dim=0)
+                    joined_actions = torch.cat([actions, next_actions], dim=0)
+                qs, q_info = self.target_critic(joined_obs, joined_actions, training=True)
+                next_q_log_probs = q_info["log_prob"]
+                if not rows_only:
+                    qs = qs.chunk(2, dim=1)[1]
+                    next_q_log_probs = next_q_log_probs.chunk(2, dim=1)[1]
+                next_q_values = qs
                 support = cast(torch.Tensor, self.target_critic.predictor.support)
 
         with self._autocast():
-            _, pred_info_all = self.critic(obs_all, act_all, training=True)
-            pred_log_probs = pred_info_all["log_prob"].chunk(2, dim=1)[0]
+            if rows_only:
+                _, pred_info = self.critic(critic_obs, actions, training=True)
+                pred_log_probs = pred_info["log_prob"]
+            else:
+                _, pred_info = self.critic(joined_obs, joined_actions, training=True)
+                pred_log_probs = pred_info["log_prob"].chunk(2, dim=1)[0]
             critic_loss = self._critic_objective(
                 next_q_values,
-                next_q_log_probs_full,
+                next_q_log_probs,
                 support,
                 rewards,
                 dones,
@@ -724,11 +820,17 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         (empty for the built-in actor); they are already included in
         ``actor_loss`` and are returned separately only for diagnostics.
         """
-        obs_all = torch.cat([obs, next_obs], dim=0)
         with self._autocast():
-            actions_all, actor_info_all = self.actor(obs_all, training=True)
-            actions = actions_all.chunk(2, dim=0)[0]
-            log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
+            # With ``loss_rows_only`` (#2691) the training actor only sees the ``obs``
+            # rows; ``next_obs`` joined to them would only feed its batch statistics.
+            actor_rows = obs if self._loss_rows_only else torch.cat([obs, next_obs], dim=0)
+            actions_all, actor_info_all = self.actor(actor_rows, training=True)
+            if self._loss_rows_only:
+                actions = actions_all
+                log_probs = actor_info_all["log_prob"]
+            else:
+                actions = actions_all.chunk(2, dim=0)[0]
+                log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
             q_values, _ = self.critic(critic_obs, actions, training=False)
             actor_loss, entropy = self._actor_objective(
                 log_probs, q_values, actions, expert_actions, self.temperature()
@@ -802,6 +904,28 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         )
 
     def update_actor(
+        self,
+        batch: dict[str, torch.Tensor],
+        *,
+        read_metrics: bool = True,
+    ) -> dict[str, float]:
+        if self._fuse_learner_steps:
+            # No critic weight gradients while the actor updates (#2689).  The loss comes
+            # from a compiled joint graph whose backward computes every input gradient
+            # before the engine drops the critic's; freezing the critic parameters removes
+            # those GEMMs from the compiled backward.  The actor gradients are unchanged.
+            critic_parameters = list(self.critic.parameters())
+            requires_grad = [parameter.requires_grad for parameter in critic_parameters]
+            for parameter in critic_parameters:
+                parameter.requires_grad_(False)
+            try:
+                return self._update_actor(batch, read_metrics=read_metrics)
+            finally:
+                for parameter, flag in zip(critic_parameters, requires_grad, strict=True):
+                    parameter.requires_grad_(flag)
+        return self._update_actor(batch, read_metrics=read_metrics)
+
+    def _update_actor(
         self,
         batch: dict[str, torch.Tensor],
         *,

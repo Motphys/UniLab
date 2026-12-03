@@ -145,6 +145,13 @@ class FlashSACAlgoParams:
     compile_full_objectives: bool = True
     # Capture the whole training cycle in a CUDA graph.
     use_whole_cycle_cuda_graph: bool = True
+    # Fuse the non-GEMM steps of each whole-cycle update (Adam, parameter
+    # normalization, Polyak update) into a few kernels. NVIDIA CUDA whole-cycle
+    # path only; rejected on the data-parallel path.
+    fuse_learner_steps: bool = False
+    # Run each network of the training objectives only on the rows its loss
+    # reads, instead of the joined obs / next_obs rows.
+    loss_rows_only: bool = False
 
 
 @dataclass

@@ -990,6 +990,10 @@ class TorchEnv(ABEnv):
             finally:
                 self._autoreset_reset_active = False
                 self._reset_done_diagnostics_active = False
+                # The eager reset re-selects the working state (Manager-Based
+                # ``_reset``). This step publishes the object ``update_state``
+                # returned; a replayed body never rebinds it.
+                self._state = state
             if not self._autoreset_cuda_graph:
                 diagnostics.add_host_timings(self._collect_reset_backend_timing_ms())
             with diagnostics.measure("reset_done_obs_scatter_ms"):
