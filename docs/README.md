@@ -1,8 +1,8 @@
 # UniLab Documentation
 
-UniLab 的全部文档源码统一在 [`docs/sphinx/`](sphinx/) 下,通过 Sphinx 构建,部署到
-<https://unilabsim.github.io/UniLab-doc/>。站点按版本子路径发布(当前仅 `main/`,
-如 `/UniLab-doc/main/en/0-index.html`),根路径自动重定向到 `main/`。
+UniLab 的 Sphinx 站点文档源码统一在 [`docs/sphinx/`](sphinx/) 下,通过 Sphinx 构建,部署到
+<https://unilabsim.github.io/UniLab-doc/>。站点按版本子路径发布
+(如 `/UniLab-doc/main/en/0-index.html`),根路径自动重定向到 `main/`。
 
 发布入口:
 
@@ -32,9 +32,10 @@ UniLab 的全部文档源码统一在 [`docs/sphinx/`](sphinx/) 下,通过 Sphin
 
 ```bash
 cd docs/sphinx
-uv pip install -r requirements.txt
-make html        # 一次性构建
-make live        # sphinx-autobuild,自动 reload
+# 跳过 autodoc 的散文页构建
+UNILAB_DOCS_SKIP_AUTODOC=1 uv run --no-project --with-requirements requirements.txt sphinx-build -b html -n source build/html
+# sphinx-autobuild,自动 reload
+UNILAB_DOCS_SKIP_AUTODOC=1 uv run --no-project --with-requirements requirements.txt sphinx-autobuild --watch ../../src source build/html -n
 ```
 
 详细构建与部署流程见 [`docs/sphinx/README.md`](sphinx/README.md)。

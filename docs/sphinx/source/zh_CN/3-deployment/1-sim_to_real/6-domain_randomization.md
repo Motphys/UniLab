@@ -20,7 +20,7 @@
   - 影响平衡与跟踪裕度。
 * - 摩擦
   - 足 ↔ 地面 μ、手 ↔ 物体 μ
-  - 手内方块任务没有它就会失败。
+  - 改变接触、运动与抓握行为。
 * - 观测噪声
   - IMU 噪声、关节编码器偏置、部署侧观测历史
   - 让 actor 输入贴近部署侧传感器行为。
@@ -46,10 +46,10 @@ Manager-Based 任务在 owner YAML 的 `env.events` 中声明 reset 与 interval
 legacy 任务级 provider 协议已移除。能力边界见
 {doc}`../../4-developer_guide/2-contracts/4-dr_contract`。
 
-## 配方：起始范围
+## 保留 owner 中的示例
 
-以所选 owner YAML 为准。以下是一个 PD 增益片段；绝对增益范围应与机器人的
-控制参数一起评估。
+以所选 owner YAML 为准。以下是 `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml`
+中的绝对 PD 增益 reset 项，不是建议的硬件范围，也不是经过硬件验证的安全包络：
 
 ```yaml
 env:
@@ -58,10 +58,13 @@ env:
       func: unilab.envs.mdp.pd_gains
       mode: reset
       params:
-        kp_range: [17.5, 70.0]
-        kd_range: [0.25, 1.0]
+        kp_range: [31.5, 38.5]
+        kd_range: [0.45, 0.55]
         operation: abs
 ```
+
+这里 `operation: abs` 采样的是绝对增益，而非标称增益的倍率。其他 owner 可能使用
+`operation: scale`，或在不支持该能力的 backend 上禁用此项。
 
 ## 课程：随技能逐步加大 DR
 

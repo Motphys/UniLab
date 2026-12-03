@@ -50,15 +50,15 @@ flowchart LR
 1. A **converged training run** with stable reward AND a stable success
    criterion (motion tracking error, drop count, etc.).
 2. The same policy passes evaluation in **both** MuJoCo and Motrix when both
-   support the task — if not, you have a backend-dependent reward leak; see
-   {doc}`../2-sim_to_sim/4-reward_parity`.
+   support the task. If not, investigate backend-dependent contracts or dynamics
+   rather than assuming a reward leak; see {doc}`../2-sim_to_sim/4-reward_parity`.
 3. **Domain randomization** ranges large enough that reward varies smoothly
    when you sweep DR strength — a brittle policy in sim is a brittle policy
    on hardware.
 4. **No backend feature leakage** in the env — verify via the developer
    guide's {doc}`../../4-developer_guide/2-contracts/2-backend_contract`.
 5. An **observation spec** you can implement on hardware. If your policy
-   reads `body_lin_vel`, you need a deploy-side estimator or a task owner
+   reads `base_lin_vel`, you need a deploy-side estimator or a task owner
    variant that removes that signal from the actor input.
 
 ::::
@@ -69,15 +69,17 @@ flowchart LR
   runtime (units, frame, filter cutoffs). Log the first deploy-side
   observation window and compare it with a sim rollout built from the same
   owner YAML.
-- **Action latency.** Some task owners expose one-step delayed action execution
-  through a control config or Manager-Based action term. Measure the deploy loop
-  and make the training owner match that contract before a hardware run. See
+- **Action latency.** Manager-Based action terms can delay a processed target by
+  physics substeps; the G1 motion term can instead select the previous raw
+  action for one control tick. Measure the deploy loop and match the correct
+  mechanism and units in training before a hardware run. See
   {doc}`8-latency_budget`.
 - **Friction / damping mismatch.** Especially for in-hand manipulation.
   Sweep friction in DR; cross-check via {doc}`../2-sim_to_sim/3-contact_and_friction_alignment`.
 - **Reset transients.** Sim resets to a stable pose; deployment starts from a
-  controller state. The safety layer must reject malformed observations and
-  unsafe actions before they reach the motor driver.
+  controller state. The deploy-side safety design should reject malformed
+  observations and unsafe actions before they reach the motor driver; UniLab
+  does not supply that hardware safety loop.
 
 ## Per-robot quick links
 

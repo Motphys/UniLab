@@ -1,8 +1,7 @@
 # Drake 后端
 
 > **Scoped runtime 支持。** Drake 当前只有一个 Manager-runtime owner：PPO
-> `go2_joystick_flat`。本页不构成更广泛的生产支持声明；任务支持范围以生成的
-> 支持矩阵为准。
+> `go2_joystick_flat`。任务支持范围以生成的支持矩阵为准。
 
 
 Drake 是实验性的 CPU 批量物理后端；task、reward、observation 和训练循环仍由
@@ -48,8 +47,9 @@ make setup-drake
 make setup-drake DRAKE_HOME=/path/to/drake
 ```
 
-前缀必须包含 `include/drake/`、`include/pybind11/` 和 `lib/libdrake.so`。macOS
-下脚本会自动发现 Homebrew `fmt`，并把 gcc 库目录加入 `DYLD_LIBRARY_PATH`。
+前缀必须包含 `include/drake/`、`include/pybind11/`，以及 Linux 的
+`lib/libdrake.so` 或 macOS 的 `lib/libdrake.dylib`。macOS 下脚本会自动发现
+Homebrew `fmt`，并把 gcc 库目录加入 `DYLD_LIBRARY_PATH`。
 
 脚本结束时会打印后续 shell 需要的环境变量。Apple Silicon macOS 通常为：
 

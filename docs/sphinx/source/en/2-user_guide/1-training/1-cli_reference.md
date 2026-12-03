@@ -54,7 +54,7 @@ uv run uni-cumps doctor --gpus <gpu-index-or-uuid>
 uv run uni-cumps start --gpus <gpu-index-or-uuid> --name <name>
 uv run uni-cumps env --name <name>
 uv run uni-cumps stop --name <name>          # or: stop --gpus <gpu-index-or-uuid>
-uv run uni-cumps stop --all                  # stop every recorded daemon
+uv run uni-cumps stop --all                  # stop every current-user/current-host record
 ```
 
 See the tensor runtime production guide for ownership, concurrency, and topology
@@ -80,8 +80,8 @@ completion:
 make setup
 ```
 
-`make setup` syncs the default environment (`uv sync --extra mujoco --extra
-unirl`, with the built-in RL stack) followed by
+`make setup` syncs the default environment (`uv sync --extra mujoco`, including
+the RL dependency group enabled by default) followed by
 `uv run --no-sync unilab-complete install`.
 Choose one setup path for an environment. The install command picks Bash or Zsh
 from `$SHELL` / platform and only writes user-level rc files. The current shell
@@ -125,15 +125,17 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
 Supported render modes are `auto`, `interactive`, `record`, `viser`, and
 `none`.
 
-The MuJoCo interactive mode (`--sim mujoco --render-mode interactive`) routes
-directly to `play_interactive.py` and always rolls out one environment.
+For MuJoCo and MJWarp (`--sim mujoco` or `--sim mjwarp` with
+`--render-mode interactive`), eval routes directly to `play_interactive.py`
+and always rolls out one environment.
 
-For backends with physics-state playback (`mujoco`, `mjwarp`, `newton`,
-`drake`, `superdex`), `--render-mode viser` serves the rollout through the
-browser-based viser viewer: no local display is required, and macOS runs it
-without `mjpython`. Eval routes to the standalone `play_viser.py` viewer;
-train runs the same viewer as its post-training playback. viser is a required
-dependency; the `viser.*` config group (`viser.port`, `viser.max_envs`,
+For backends that declare physics-state playback, `--render-mode viser` serves
+the rollout through the browser-based viser viewer: no local display is
+required, and macOS runs it without `mjpython`. The CLI rejects Genesis for
+this mode; other backends are checked against the runtime playback capability.
+Eval routes to the standalone `play_viser.py` viewer; train runs the same
+viewer as its post-training playback. viser is a required dependency; the
+`viser.*` config group (`viser.port`, `viser.max_envs`,
 `viser.display_mode`, `viser.env_idx`) tunes the server and the scene.
 
 ## Demo
@@ -143,11 +145,11 @@ uv run demo dance
 uv run demo dance --refresh --device cpu
 ```
 
-Available demos: `teaser`, `dance`.
-Each demo fetches a pre-trained checkpoint from the
-`unilabsim/unilab-checkpoints` Hugging Face dataset on first run and caches it
-under `src/unilab/assets/checkpoints/<demo>/model_0.pt`. Pass `--refresh` to
-re-download.
+Available demos: `teaser`, `dance`. The `dance` demo fetches a pre-trained
+checkpoint from the `unilabsim/unilab-checkpoints` Hugging Face dataset on
+first run and caches it under
+`src/unilab/assets/checkpoints/dance/model_0.pt`; pass `--refresh` to
+re-download. `teaser` is renderer-only and does not use a trained checkpoint.
 
 Mainland China users: when `huggingface.co` is unreachable, switch to the
 community mirror before running the demo:

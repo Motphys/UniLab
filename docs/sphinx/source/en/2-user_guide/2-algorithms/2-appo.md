@@ -30,7 +30,10 @@ uv run eval --algo appo --task go2_joystick_flat --sim mujoco --load-run -1
 
 ## Runtime Model
 
-- The collector runs CPU simulation while the learner runs GPU training.
+- A collector subprocess steps the selected backend and runs actor/critic
+  inference on `training.collector_device`; `null` follows the learner device.
+  Backend and Manager tensor placement are resolved separately rather than
+  being fixed to CPU simulation.
 - Rollouts are published into a replay queue that the learner consumes.
 - APPO applies a V-trace importance-sampling correction, so its update
   semantics differ from synchronous PPO.
@@ -100,7 +103,7 @@ uv run train --algo appo --task go2_joystick_flat --sim mujoco \
 | `algo.algorithm.enable_compile` | bool | true | torch.compile on the learner update; the built-in `src/unilab/conf/appo/config.yaml` ships `false` |
 | `algo.seed` | int | 1 | Random seed |
 | `training.collector_device` | str / null | null | Collector device; null follows the learner |
-| `training.replay_queue_size` | int / null | null | Learner-side replay cache depth |
+| `training.replay_queue_size` | int / null | null | Learner-side staging depth; null uses the runner default of 3 (the shared rollout ring separately has 4 slots) |
 | `training.log_interval` | int | 1 | TensorBoard/W&B scalar reporting interval in iterations |
 
 ### Policy performance

@@ -21,7 +21,7 @@ Add a `SimBackend` implementation and declared capabilities.
 :::{grid-item-card} New algorithm
 :link: 3-new_algorithm
 :link-type: doc
-Add configs, runner code, and script-level assembly.
+Add owner configs, `unilab.rl` code, and thin entrypoint assembly.
 :::
 
 :::{grid-item-card} New terrain

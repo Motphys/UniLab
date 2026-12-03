@@ -14,9 +14,11 @@
    `ROUGH_TERRAINS_CFG`），也可以通过 `src/unilab/conf/` 下的 owner YAML。
 4. 通过 `src/unilab/base/scene.py` 中的 `SceneCfg.terrain` 与
    `TerrainSceneCfg` 把地形暴露给场景。
-5. 如果某个 env 需要高度 observation，在 init 时通过
-   `bind_height_scanner(...)` 创建后端 scanner；通过返回的
-   `HeightScanner` 读取采样。
+5. 如果 env 需要 ray/高度 observation，用 `RayPatternCfg` 声明
+   `mdp.RayScan` observation term。Manager 在 read-phase 初始化期间通过
+   UniSim 绑定配置的 caster；不要在 `step()` 或 `reset()` 中构造或绑定
+   scanner。直接消费底层 `SimBackend.bind_height_scanner(...)` 契约的代码也
+   必须在冷路径完成绑定。
 6. 让地形的 spawn、curriculum 与 observation 维度在归属的 env config 与
    `obs_groups_spec` 中得到体现。
 
@@ -24,8 +26,10 @@
 
 - 地形生成器形状与数值行为：
   `tests/terrains/test_terrain_generator.py`
+- 场景地形原点与 curriculum：`tests/base/test_terrain.py`
 - Backend terrain materialization contract：
   `tests/base/test_backend_conformance.py`
+- Ray observation 配置与绑定：`tests/envs/mdp/test_ray_observation.py`
 - 后端 materialization 边界：`tests/utils/test_xml_utils.py`
 
 ## 仓库内证据
@@ -33,3 +37,5 @@
 - 地形配置与 preset：`src/unilab/terrains/config.py`
 - 地形生成器：`unisim.terrain.generator`
 - Heightfield 地形类型：`src/unilab/terrains/heightfield_terrains.py`
+- Manager 地形状态：`src/unilab/base/terrain.py`
+- Ray observation owner：`src/unilab/envs/mdp/ray_observation.py`

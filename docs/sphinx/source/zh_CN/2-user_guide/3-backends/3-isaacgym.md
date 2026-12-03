@@ -102,25 +102,21 @@ uv run --no-project "$UNILAB_BENCHMARK_HSGYM_PYTHON" \
 
 安装好外部环境后即可训练。worker 运行时默认从 `~/.cache/unisim/isaacgym` 自动
 发现；自定义安装根时在训练前导出 `UNISIM_ISAACGYM_HOME` 即可。当前
-`g1_walk_flat` 提供 PPO 与 SAC 的 isaacgym owner 配置：
+`g1_walk_flat` 仅提供 SAC 的 isaacgym owner 配置：
 
 ```bash
-# SAC
-uv run train --algo sac --task g1_walk_flat --sim isaacgym
-
-# PPO
 uv run train --algo sac --task g1_walk_flat --sim isaacgym
 ```
 
 回放渲染由 IsaacGym 原生提供：交互模式在 worker 进程里打开 gym viewer，
 录制模式用 camera sensor 离屏渲染并写出 `play_video.mp4`（相机跟踪
 env 0 的 root，视角可用 `training.cam_distance` / `cam_elevation` /
-`cam_azimuth` 调整）。`play_render_mode=auto`（默认）在有显示器
-（`DISPLAY`/`WAYLAND_DISPLAY`）时进入交互模式，无显示器的机器自动降级为
-录制模式；录制需要有限的 `training.play_steps`（默认配置已给出）。
+`cam_azimuth` 调整）。owner 设置 `training.play_render_mode: record`；显式选择
+`auto` 时，有显示器（`DISPLAY`/`WAYLAND_DISPLAY`）则进入交互模式，无显示器则
+回退到录制模式。录制需要有限的 `training.play_steps`（默认配置已给出）。
 
 ```bash
-# 训练后自动进入回放（auto）；无显示器的服务器自动录视频
+# 训练后自动进入回放；owner 默认录制视频
 uv run train --algo sac --task g1_walk_flat --sim isaacgym
 
 # 对已训练的 checkpoint 做评估：交互 viewer

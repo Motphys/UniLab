@@ -13,5 +13,12 @@ uv run eval --algo sac --task g1_walk_flat --sim mujoco --load-run -1
 ```
 
 Use the same `--algo`, `--task`, and `--sim` values that produced the
-checkpoint. For deployment context, see
+checkpoint. The artifact is `policy.onnx` in the selected checkpoint run
+directory. SAC and FlashSAC export by default and accept
+`training.export_onnx=false` to skip it. APPO attempts export whenever playback
+resolves a checkpoint run directory and has no `training.export_onnx` switch.
+APPO, SAC, and FlashSAC compare ONNX Runtime output with PyTorch after export,
+while the PPO path delegates export to the RSL-RL runner.
+
+For deployment context, see
 {doc}`../../3-deployment/1-sim_to_real/5-onnx_runtime`.

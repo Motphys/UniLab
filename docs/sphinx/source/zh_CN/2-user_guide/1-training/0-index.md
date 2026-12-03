@@ -51,10 +51,10 @@ TensorBoard、W&B、运行元数据以及 trace 选项。
 
 ::::
 
-## 什么时候下沉到 `scripts/train_*.py`
+## 什么时候下沉到 `src/unilab/scripts/train_*.py`
 
 日常运行应使用统一 CLI。只有在下面几种场景才直接使用底层
-`scripts/train_*.py` 入口：
+`src/unilab/scripts/train_*.py` 入口：
 
 - 需要调试特定训练栈，
 - 需要直接观察 Hydra compose 行为，或

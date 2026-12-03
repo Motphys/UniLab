@@ -9,8 +9,9 @@ UniLab's `isaacsim` backend runs IsaacSim 5.1.0 and IsaacLab v2.3.0 in a
 dedicated Python 3.11 worker process. Pipe messages carry lifecycle metadata
 while canonical qpos/qvel/control/reset arenas cross same-GPU CUDA IPC. The
 current restored boundary is headless SAC `g1_walk_flat` training with a mapped
-entity scene. Native interactive/record playback remains a separate runtime
-follow-up and is not part of the training support claim.
+entity scene. Native interactive/record render protocols exist, but the documented
+real-host playback attempts are blocked before renderer initialization and are
+not part of the training support claim.
 
 ## Runtime boundary
 
@@ -57,10 +58,12 @@ half-width so adjacent clones cannot overlap. IsaacSim reports the effective
 spacing and environment origins back to the host, which rejects a mismatch.
 
 The current worker supports MJCF materialization, batched articulation state,
-position-target stepping, masked root/joint resets, a native Kit viewer, and
-headless IsaacLab RGB camera capture. Contact-force sensors, reset or interval
-domain randomization, and host pre-step callbacks remain unsupported and fail
-closed.
+position-target stepping, masked root/joint resets, mapped-scene contact sensors,
+a native Kit viewer, and headless IsaacLab RGB camera capture. Mapped scenes
+also declare subsets of reset domain randomization and interval body-force and
+body-torque randomization. The current G1 owner still disables PD-gain reset
+randomization, and host pre-step callbacks remain unsupported; unsupported
+terms fail closed.
 
 Use the top-level CLI to select the backend and owner:
 
@@ -73,10 +76,11 @@ uv run eval --algo sac --task g1_walk_flat --sim isaacsim \
   --load-run <run-id> --render-mode interactive training.play_env_num=1
 ```
 
-Record mode writes `play_video.mp4` in the selected run directory. These
-commands require the external runtime and an NVIDIA CUDA device. The repository
-has a headless SAC training completion record below, while native playback
-remains a separate validation and is not claimed as stable.
+The record protocol targets `play_video.mp4` in the selected run directory.
+These commands require the external runtime and an NVIDIA CUDA device. The
+repository has a headless SAC training completion record below; the documented
+real-host playback attempts fail before renderer initialization, so playback is
+not claimed as stable.
 
 ## Training Validation
 
@@ -137,7 +141,7 @@ runtime; it is not a training or playback validation.
 | Rendering startup | `AppLauncher` cold mode selection | Mock worker verifies none/record/interactive mode, dimensions, and graphics handshake | Mode cannot change after env materialization |
 | Offline RGB | IsaacLab `Camera` + `CameraCfg` | Protocol tests verify video writing and reject bad shape, dtype, or uniform frames; current real host crashes before camera creation | Require finite steps and keep renderer/playback claims unpromoted until real playback succeeds |
 | Interactive viewer | non-headless Kit + `SimulationContext.set_camera_view` | Protocol tests drive a frame and map window close to `RenderClosedError`; current host has no successful bounded GUI evidence | Explicit interactive requires a display; `auto` falls back to record without one |
-| Domain randomization | IsaacLab manager/event APIs | Not exercised | Non-empty unsupported plans must fail closed |
+| Domain randomization | Mapped-scene property and wrench writes | Host tests cover declared reset subsets and interval body force/torque; the G1 owner disables PD-gain reset DR | Shared friction materials disable geom-friction DR; host pre-step callbacks and unsupported terms fail closed |
 
 The importer returns a different joint/body ordering (for example, left/right
 branches are interleaved). The worker builds name-to-index maps and reorders

@@ -50,9 +50,10 @@ rank 子进程。启动时 rank 0 一次性广播 actor、critic、target critic
 执行阻塞式 flat-gradient `all_reduce(SUM) / world_size`。各 rank 不交换 replay 数据，
 在相同初值、平均梯度和更新顺序下各自维护一致的 optimizer 状态。
 
-每个 rank 当前只创建一个 collector。每个 rank 都是单卡可见，因此 probe env、
-collector 正式 env、replay、inference ring 与 learner 都落在同一张物理卡上。runtime manifest 的 `collector_backend_device` 记录本 rank 的
-实际绑定。
+每个 rank 当前只创建一个 collector。`algo.num_envs`、`algo.batch_size` 与
+`algo.updates_per_step` 都是每 rank 取值。每个 rank 都是单卡可见，因此 probe env、
+collector 正式 env、replay、inference ring 与 learner 都落在同一张物理卡上。
+runtime manifest 的 `collector_backend_device` 记录本 rank 的实际绑定。
 
 off-policy 不再有设备字段，GPU 由进程可见性决定。单 rank 只需导出单卡可见；
 多 rank 由父进程导出与 rank 数相同的 opaque 条目：
@@ -80,16 +81,9 @@ MuJoCo worker 线程逐核绑定外，collector 进程及其已启动的本地�
 
 当前限制：
 
-- 多卡 actor/critic optimizer CUDA Graph 支持捕获 NCCL gradient all-reduce。首次 capture
-  前，DP owner 会先执行一次 eager all-reduce 并同步设备，完成 NCCL collective lazy
-  initialization；flat-gradient buffer 在 graph 生命周期内保持固定地址。runtime manifest
-  记录 `dp_sync.cuda_graph_optimizer_capture=enabled_after_collective_warmup` 和
-  `cuda_graph_collective_warmup=true`。销毁 process group 前会先释放 graph 中的 NCCL 节点。
-  Issue #978 的验证环境为 PyTorch 2.7.0+cu128、CUDA 12.8、NCCL 2.26.2、2 × RTX
-  6000D；TCP loopback 下同步 all-reduce 和 `async_op=True` + `Work.wait()` 均可 capture/replay，
-  默认 stream 与 side stream 均通过；跳过 warmup 时首个 all-reduce 会在 capture 中报
-  `operation not permitted when stream is capturing`。有限超时的最小复现见
-  `scripts/benchmark/rl/reproduce_nccl_cuda_graph_capture.py`。
+- SAC 附加 DP 梯度同步时会离开 learner 自有的 whole-cycle CUDA Graph 路径；
+  DP 梯度平均仍在逐 update 路径执行。`algo.algo_params.use_compile=true` 不表示
+  SAC DP 支持 whole-cycle 捕获。
 - MuJoCo 有已提交的多卡 scaling benchmark；mjwarp 的 per-rank device placement 有
   `tests/base/backend/test_process_device.py` 与 off-policy runner/worker 单测覆盖，但仓库中
   尚无 mjwarp 多卡吞吐或收敛 benchmark。
@@ -119,17 +113,17 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 
 | Override key | 类型 | 默认值 | 实际影响 |
 | --- | --- | --- | --- |
-| `algo.num_envs` | int | 4096 | 并行采集环境数 |
-| `algo.batch_size` | int | 8192 | 每次 learner 更新的 batch |
+| `algo.num_envs` | int | 4096 | 每 rank 的并行采集环境数 |
+| `algo.batch_size` | int | 8192 | 每 rank 每次 learner 更新的 batch |
 | `algo.replay_buffer_n` | int | 512 | replay 容量（以整轮 env 向量为单位；行数 = n × num_envs） |
-| `algo.updates_per_step` | int | 4 | 每个 env step 的 learner 更新数 |
+| `algo.updates_per_step` | int | 4 | 每 rank 每个 env step 的 learner 更新数 |
 | `algo.learning_starts` | int | 1 | learner 开始更新前需采集的整轮 env 向量数 |
-| `algo.policy_frequency` | int | 4 | 每 N 次 learner 更新做一次 actor/target 更新 |
+| `algo.policy_frequency` | int | 4 | 每 N 次 learner 更新做一次 actor/温度更新；target critic 默认每次 learner 更新都更新 |
 | `algo.max_iterations` | int | 500 | 训练迭代数 |
 | `algo.save_interval` | int | 500 | checkpoint 保存间隔（迭代数） |
-| `algo.algo_params.use_compile` | bool | true | learner 更新的 torch.compile |
+| `algo.algo_params.use_compile` | bool | true | learner 更新的 torch.compile；NVIDIA CUDA 始终使用已验证的编译路径，`false` 仅在兼容层提供退出选项 |
 | `algo.seed` | int | 1 | 随机种子 |
-| `training.use_amp` | bool | true | learner 更新路径上的 bf16 autocast |
+| `training.use_amp` | bool | true | 启用设备支持的 AMP；dtype 与设备门控由 `algo.algo_params.amp_dtype` 决定 |
 | `training.log_interval` | int | 1 | TensorBoard/W&B 标量上报间隔（迭代数） |
 
 ### 策略性能
@@ -149,7 +143,7 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.alpha_init` | float | 0.01 | 初始熵温度 |
 | `algo.algo_params.target_entropy_ratio` | float | 0.0 | 目标熵 = −action_dim × 该比例（0.0 → 目标为 0） |
 | `algo.algo_params.max_grad_norm` | float | 0.0 | 梯度范数裁剪；0 表示不裁剪 |
-| `algo.algo_params.amp_dtype` | str | auto | `training.use_amp` 下的 AMP dtype |
+| `algo.algo_params.amp_dtype` | str | auto | AMP dtype：`auto` 在 CUDA 上选择 bf16；Apple MPS 必须显式选择 `bf16` 并通过运行时能力探测（auto 在 MPS 上关闭 AMP）。CUDA `fp16` 使用 GradScaler，与 whole-cycle graph 不兼容 |
 
 ### 训练运行（`training:` 段）
 
@@ -159,7 +153,8 @@ uv run train --algo sac --task g1_walk_flat --sim mujoco \
 | `training.play_only` | bool | false | 跳过训练，只回放已有 checkpoint |
 | `training.export_onnx` | bool | true | 回放时导出 `policy.onnx` |
 | `training.cuda_process_sharing` | str / null | null | null = 独立 CUDA context；`mps` 请求 CUDA MPS（守护进程由用户经 `uni-cumps` 管理） |
-| `training.dp_gradient_wire_dtype` | str | float32 | 多卡梯度平均的传输 dtype；`bfloat16` 会压缩 |
+| `training.dp_gradient_wire_dtype` | str | float32 | 多卡梯度传输 dtype；`bfloat16` 仅压缩至少含 1024 个元素的 FP32 组，平均前恢复 FP32，且独立于 AMP 改变数值精度 |
+| `training.replay_storage_dtype` | str | float16 | 设备 replay 存储：`float16` 量化 obs/action/critic 列，rewards/dones/truncated 保持 FP32，采样 batch 上转 FP32；`float32` 保留完整 FP32 ring |
 | `training.nan_guard.enabled` | bool | true | 检测非有限张量并转储诊断信息 |
 | `training.nan_guard.check_interval` | int | 32 | NaN 检查之间的 env step 数 |
 | `env.finite_validation_interval` | int | 32 | 每个批量有限性检查轮询周期的步数（env 持有的校验严格度） |

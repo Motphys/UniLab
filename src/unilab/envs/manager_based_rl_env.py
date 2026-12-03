@@ -50,7 +50,11 @@ from unilab.base.phase_timer import PhaseTimer
 from unilab.base.reset_selection import ResetSelection
 from unilab.base.reset_selectors import ResetMaskBuffer, resolve_reset_env_ids
 from unilab.base.reset_state import ResetStateTransaction
-from unilab.base.scene import SceneCfg, resolve_scene_default_qpos
+from unilab.base.scene import (
+    SceneCfg,
+    resolve_scene_default_qpos,
+    resolve_site_parent_body_names,
+)
 from unilab.base.torch_env import TorchEnv, TorchEnvState
 from unilab.base.variants import (
     build_fixed_variant_plan,
@@ -357,6 +361,14 @@ def _resolve_backend_entity_contract(
                 tracked_body_names = None
             elif tracked_body_names is not None:
                 tracked_body_names.extend(selector_names)
+        if entity_cfg.site_names:
+            body_state_requested = True
+            if tracked_body_names is not None and backend_type in SELECTIVE_TRACKED_BODY_BACKENDS:
+                site_parents = resolve_site_parent_body_names(cfg.scene, entity_cfg.site_names)
+                if site_parents is None:
+                    tracked_body_names = None
+                else:
+                    tracked_body_names.extend(site_parents)
 
     if not root_entities:
         raise ValueError(
@@ -548,6 +560,7 @@ class ManagerBasedRlEnv(TorchEnv):
         specs.extend(self._task_tensor_state_read_specs())
         specs.extend(self._manager_term_tensor_read_specs())
         specs.extend(self._command_tensor_read_specs())
+        specs.extend(self._site_tensor_read_specs())
         body_pair_specs.extend(self._manager_term_body_pair_contact_read_specs())
         body_pair_specs.extend(self._observation_body_pair_contact_read_specs())
         self.scene.read_plan = (
@@ -555,6 +568,23 @@ class ManagerBasedRlEnv(TorchEnv):
             if specs or body_pair_specs
             else None
         )
+
+    def _site_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
+        """Publish every declared entity site in the packed phase.
+
+        A backend without public site frames keeps the entity usable for name
+        resolution; reading ``EntityData.site_*_w`` then fails closed with the
+        recorded capability error instead of breaking scene construction.
+        """
+        specs: list[SceneTensorReadSpec] = []
+        for name, entity in self.scene.entities.items():
+            try:
+                frames = entity.data.site_frames(self.device)
+            except NotImplementedError:
+                continue
+            if frames.site_names:
+                specs.append(SceneTensorReadSpec(entity=name, site_names=frames.site_names))
+        return specs
 
     def _action_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
         specs: list[SceneTensorReadSpec] = []

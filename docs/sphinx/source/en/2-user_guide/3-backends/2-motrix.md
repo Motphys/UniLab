@@ -31,8 +31,9 @@ Motrix is an optional backend installed through the `motrix` extra, which
 delegates to `unisim-core[motrix]`: the runtime pin lives in UniSim's
 `pyproject.toml`, and the adapter lives under `unisim.backend.motrix`.
 
-Motrix is a CPU-authoritative packed HOST_BRIDGE backend. Issue #2054 restored
-it to the tensor-only Manager runtime with these canonical training workloads:
+Motrix is a CPU-authoritative packed HOST_BRIDGE backend. Configured owners cover
+`go2_joystick_flat` (PPO/APPO), `g1_walk_flat` (PPO/SAC/FlashSAC), and
+`g1_motion_tracking` (PPO/APPO/SAC/FlashSAC). Examples include:
 
 ```bash
 uv run --extra motrix train --algo appo --task go2_joystick_flat --sim motrix
@@ -40,9 +41,9 @@ uv run --extra motrix train --algo sac --task g1_walk_flat --sim motrix
 uv run --extra motrix train --algo flashsac --task g1_motion_tracking --sim motrix
 ```
 
-Other Motrix owners remain out of scope and do not constitute production
-support claims. The Go2 APPO owner is restored as a configured training path;
-its current evidence is bounded smoke training, not a performance benchmark.
+Use the generated support matrix for the evidence grade of each algorithm/task
+pair. The Go2 APPO owner's current evidence is bounded smoke training, not a
+performance benchmark.
 
 The public tensor lifecycle exposes:
 

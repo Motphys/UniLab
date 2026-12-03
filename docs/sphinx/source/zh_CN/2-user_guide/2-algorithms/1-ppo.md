@@ -80,8 +80,8 @@ RSL-RL 启动后不会同步 observation normalizer buffer 或环境 curriculum 
 
 集成 launcher 只覆盖单机。仓库已有 `go2_joystick_flat` 与
 `g1_motion_tracking` 的双卡 MuJoCo smoke；这不构成多机或 Motrix 多卡 support
-声明。当前验证的 RTX 6000D 主机沿用 production NCCL 兼容默认值
-`NCCL_P2P_DISABLE=1`、`NCCL_SHM_DISABLE=1`，用户显式环境变量优先。
+声明。launcher 设置 NCCL 兼容默认值 `NCCL_P2P_DISABLE=1`、
+`NCCL_SHM_DISABLE=1`，用户显式环境变量优先。
 
 ## 配置参考
 

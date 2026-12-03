@@ -84,10 +84,11 @@ UNILAB_DOCS_SKIP_AUTODOC=1 uv run --no-project --with-requirements requirements.
 
 The `Docs` GitHub Actions workflow runs the same prose-only build for matching
 PRs whose base is `main` and for pushes to `main`. It can also be started from
-the GitHub Actions web UI via `workflow_dispatch`. It does not install UniLab
-with `pip install -e .`, does
-not generate API reference pages, and does not publish the external docs
-repository.
+the GitHub Actions web UI via `workflow_dispatch`. The PR build does not install
+UniLab or generate API reference pages. After that build succeeds on `main`, the
+separate deploy job runs `sphinx-multiversion` and publishes the external
+`UniLab-doc` repository; a failed UniLab installation there falls back to a
+prose-only deployment.
 
 For a final local refresh of the full site, including API reference pages for
 the `UniLab-doc` publication flow, use a parallel Sphinx build from a synced
@@ -107,6 +108,10 @@ branches, PR evidence, local and remote gates, ADRs, and releases are in
 {doc}`5-contributing_workflow`. Run focused checks for the changed contract and
 `make test-all` on the final head before creating or updating a PR.
 
+Every PR with user-visible changes must add an entry to the `Unreleased`
+section of `docs/sphinx/source/changelog.md` as described in `CONTRIBUTING.md`.
+Purely internal refactors, test-only changes, and CI plumbing may skip it.
+
 ## Testing
 
 Tests are grouped by owner area under `tests/`:
@@ -116,13 +121,16 @@ tests/
 ├── base/         # registry, backend selection, env contract
 ├── config/       # Hydra / dataclass / reward injection
 ├── envs/         # environment configuration and instantiation
-├── dr/           # domain-randomization types and managers
+├── managers/     # Manager-Based terms and observation/reset behavior
+├── tasks/        # task-owned terms, registration, and package boundaries
 ├── terrains/     # terrain generators and scene materialization
-├── ipc/          # shared-memory and async-runner primitives
+├── rl/           # algorithms, adapters, distributed/IPC/off-policy runtime
+├── algos/        # training-runner integration
+├── assets/       # hosted asset resolvers
 ├── scripts/      # training-script configs and entrypoint tooling
-├── algos/        # runner integration, RSL-RL PPO
-├── integration/  # cross-module reward / config integration
 ├── training/     # training-run helpers
+├── architecture/ # cross-owner architecture boundaries
+├── benchmark/    # benchmark contracts and smoke coverage
 └── utils/        # helpers and experiment tracking
 ```
 
@@ -162,7 +170,8 @@ Notes for `make test-slow`:
 - Do not describe `training.sim_backend=<backend>` as a standalone backend
   switch. Use `--sim <backend>` in user-facing commands and select the owner
   YAML path internally.
-- Keep English pages free of manual navigation blocks.
+- Keep English and Chinese pages free of manual navigation blocks and per-page
+  language-picker lines.
 
 ## Configuration Changes
 

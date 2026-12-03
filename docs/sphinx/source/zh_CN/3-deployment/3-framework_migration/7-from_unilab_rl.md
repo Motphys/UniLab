@@ -7,18 +7,19 @@
 [unilabsim/unilab_rl](https://github.com/unilabsim/unilab_rl)）已并入本
 仓库的 `unilab.rl`（issue #2372，决策见
 {doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`）。发行面收敛为单一
-`unilab` distribution：APPO / SAC / FlashSAC runner、异步 IPC runtime
-与 RL logging 栈均随基础安装提供。
+`unilab` distribution，其中包含 APPO / SAC / FlashSAC runner、异步 IPC runtime
+与 RL logging 栈。其第三方训练依赖仍由当前 `unirl` extra 单独打包。
 
 ## 安装变化
 
 - 从 `uv sync` 命令中去掉 `--extra uni_rl`，pip 安装中去掉
-  `unilab[uni_rl]`；RL 栈不需要任何 extra。
-- 空的过渡期 `uni_rl` extra 已移除，旧命令会因 unknown extra 报错。请从
-  脚本和 CI 中删除该 extra。
+  `unilab[uni_rl]`。旧 extra 已移除，会因 unknown extra 报错。
+- 安装发布包时，使用 `unilab[unirl]` 拉取 `rsl-rl-lib`、`tensordict`、
+  `tensorboard` 和 `wandb`。在源码检出中，默认 `rl` dependency group 已安装
+  `unilab[unirl]`，因此通常只需按后端执行 `uv sync --extra <backend>`。
 - 从环境中卸载独立的 `unilab-rl`（`pip uninstall unilab-rl`），避免旧
   实现残留并与 `unilab.rl` 并存。
-- CLI 算法名、日志路径、checkpoint 字段与 metric schema 均不变。
+- CLI 算法名、日志路径、checkpoint 字段与 metric schema 不因 namespace 合并而改变。
 
 ## Import 路径映射
 

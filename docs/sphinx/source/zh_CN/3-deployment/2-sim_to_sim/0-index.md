@@ -1,6 +1,6 @@
 # Sim-to-Sim
 
-通过 owner YAML 和 backend contract，在 MuJoCo 与 Motrix 之间迁移同一个任务。
+通过 owner YAML 和 capability contract 在受支持的物理后端之间迁移任务，并分别检查策略 I/O、物理、reward 和回放。
 
 ::::{grid} 1 1 2 2
 :gutter: 3
@@ -29,10 +29,10 @@
 检查后端边界附近的 reward 项。
 :::
 
-:::{grid-item-card} 回放差异
+:::{grid-item-card} 回放与快照
 :link: 5-playback_and_snapshot_differences
 :link-type: doc
-理解渲染器与快照能力上的差异。
+区分渲染路径、物理状态快照和训练配置快照。
 :::
 
 :::{grid-item-card} 能力缺口

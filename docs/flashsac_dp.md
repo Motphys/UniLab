@@ -6,8 +6,9 @@ This change ports the measured FlashMimic multi-GPU optimization to UniLab
 1.5.0 (`03b75353`) with UniSim 2.1.0 (`6994cd1`). The intended PR base is `main`.
 The requested scope is default DP graph execution and optional BF16 gradient
 communication; the existing runner owns process lifecycle and synchronization.
-No new runner or backend protocol is introduced. Communication remains FP32;
-DP graphs default on, with explicit opt-out. The actor/temperature fusion experiment is excluded because
+No new runner or backend protocol is introduced. Communication defaults to FP32,
+with an explicit BF16 wire-precision option; DP graphs default on, with explicit
+opt-out. The actor/temperature fusion experiment is excluded because
 it did not provide a stable throughput improvement.
 
 The proposed contract is recorded in
@@ -70,5 +71,5 @@ normalizes index-form visibility entries to GPU UUIDs before CUDA initializes
 After training clients exit, stop each service with
 `uv run uni-cumps stop --name train-gpu0`. The default `null` uses independent
 CUDA contexts. Training does not start or stop services. README documents the
-complete examples and optional env, batch, iteration, and transport overrides.
-Full repository and current-head remote CI gates remain required before merge.
+complete launch and MPS examples. Full repository and current-head remote CI
+gates remain required before merge.

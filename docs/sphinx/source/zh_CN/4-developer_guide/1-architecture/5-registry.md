@@ -17,8 +17,8 @@ Registry bootstrap 是一个针对环境的显式导入契约。它由
 5. 被导入的模块通过 `@registry.envcfg(...)` 注册 config，并通过
    `@registry.env(..., sim_backend=...)` 或 `registry.register_env(...)` 注册
    env 实现。
-6. 运行时构造经由 `registry.make(...)`，它会应用 env config override、校验
-   env config、选择所请求的 backend，并实例化已注册的 env 类。
+6. 运行时构造经由 `registry.make(...)`，它会应用并校验 env config override、选择
+   所请求的 backend、调用已注册的 env factory，并要求返回 `TorchEnv`。
 
 ## 扩展规则
 

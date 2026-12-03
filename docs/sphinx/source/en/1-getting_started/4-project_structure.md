@@ -6,12 +6,13 @@ changing behavior.
 
 | Path | Owner Role |
 | --- | --- |
-| `scripts/` | Thin training and tooling entrypoints. Scripts compose Hydra config and call owner-layer code. |
+| `scripts/` | Repository-level developer, benchmark, and support-matrix tooling. |
+| `src/unilab/scripts/` | Packaged training and playback entrypoints routed by the top-level CLI. |
 | `src/unilab/conf/` | Hydra roots and task owner YAMLs. The top-level CLI exposes backend selection as `--task` plus `--sim`, then composes the matching owner YAML. |
 | `src/unilab/base/` | Registry, env state, scene, and backend contracts. |
 | `src/unilab/envs/` | Task env implementations and task-specific reset, reward, observation, and DR logic. |
 | `src/unilab/rl/algos/` | APPO and off-policy algorithm code. |
-| `src/unilab/rl/runtime/ipc/` | Shared-memory and async runner primitives. |
+| `src/unilab/rl/runtime/` | Async runner, distributed launch, IPC, and off-policy runtime primitives. |
 | `src/unilab/rl/adapters/` | The direct RSL-RL PPO integration (VecEnv adapter and distributed helpers). |
 | `src/unilab/training/` | Shared training helpers for logging, playback, seed handling, and config guards. |
 | `src/unilab/visualization/` | Playback, rendering, NaN inspection, and scene/export utilities. |
@@ -33,7 +34,7 @@ Task owner YAMLs are the backend identity. Examples:
 
 ```bash
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco
-uv run train --algo ppo --task go2_joystick_flat --sim mujoco
+uv run train --algo appo --task go2_joystick_flat --sim mujoco
 uv run train --algo sac --task g1_walk_flat --sim mujoco
 ```
 

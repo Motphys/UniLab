@@ -48,7 +48,7 @@ The resolver then only looks up local files and raises if a file is missing.
 To pre-download every asset in an environment that does have network access:
 
 ```bash
-huggingface-cli download unilabsim/unilab-motions \
+uv run hf download unilabsim/unilab-motions \
   --repo-type dataset \
   --local-dir src/unilab/assets
 ```
@@ -57,16 +57,16 @@ After this completes the assets are available for offline use.
 
 ## CI Caching
 
-In CI, point `HF_HOME` at a persistent cache directory to avoid repeated
-downloads:
+The resolvers download with `local_dir=ASSETS_ROOT_PATH`, so CI should persist
+`src/unilab/assets/motions/` and the registered robot asset directories for
+direct reuse at the paths checked by the resolver. These downloaded contents
+are excluded by `.gitignore`. `HF_HOME` can additionally point at a persistent
+Hugging Face cache:
 
 ```yaml
 env:
   HF_HOME: /cache/huggingface
 ```
-
-Alternatively, pre-download into the in-repo directory with `--local-dir`
-(already excluded by `.gitignore`).
 
 ## Adding New Motion Files
 
@@ -75,7 +75,7 @@ Alternatively, pre-download into the in-repo directory with `--local-dir`
 2. Upload to the HF repo, keeping the directory layout identical:
 
    ```bash
-   huggingface-cli upload unilabsim/unilab-motions \
+   uv run hf upload unilabsim/unilab-motions \
      src/unilab/assets/motions motions \
      --repo-type dataset
    ```
@@ -143,3 +143,9 @@ To add a new robot's binary assets:
 - Robot binary assets use the same directory resolver
   (`resolve_robot_asset_dir`). The resolver is also exposed through the
   `unilab-pull-assets` CLI.
+
+## Validation Near Risk
+
+- Motion, scene, and robot resolver behavior: `tests/assets/test_hub.py`
+- Robot prefetch CLI: `tests/test_pull_assets.py`
+- Motion CSV conversion: `tests/scripts/test_csv_to_npz.py`

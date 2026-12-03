@@ -6,21 +6,13 @@ native model during initialization.
 
 ## Contract
 
-`SceneCfg` and `TerrainSceneCfg` live in `src/unilab/base/scene.py`:
-
-```python
-@dataclass
-class TerrainSceneCfg:
-    generator: TerrainGeneratorCfg | None = None
-    hfield_name: str = "terrain_hfield"
-    geom_name: str | None = None
-
-@dataclass
-class SceneCfg:
-    model_file: str
-    fragment_files: list[str] = field(default_factory=list)
-    terrain: TerrainSceneCfg | None = None
-```
+`TerrainSceneCfg` is defined by `unisim.scene` and re-exported from
+`src/unilab/base/scene.py`. UniLab's `SceneCfg` subclasses the UniSim config,
+retaining `model_file`, `fragment_files`, and `terrain` while adding task fields
+including `entities`, `entity_assets`, `entity_variant`, `primary_entity`, and
+`tracked_body_names`. UniSim owns physics-scene fields and backend-facing
+behavior; UniLab only materializes Hydra/OmegaConf entity mappings into typed
+facade configs on the cold path.
 
 `EnvCfg.scene` is the single scene source. Static scenes use
 `SceneCfg(model_file=...)`. Procedural terrain scenes combine a robot model,
@@ -73,8 +65,9 @@ For procedural terrain, the MuJoCo backend calls
    with `terrain_origins` (and an optional surface sampler).
 
 The procedural path returns a precompiled `MjModel`; it does not expose a final
-`scene.xml` path as a contract. Scene context such as `terrain_origins` is
-handed back to the env through backend attributes.
+`scene.xml` path as a contract. Terrain context is returned on the cold path
+through the public `SimBackend.get_terrain_spawn_data()` interface; UniLab does
+not read backend-private scene attributes.
 
 ## Layer Ownership
 
@@ -109,6 +102,7 @@ but it does not own a production rough-terrain task:
 - Terrain generator: `unisim.terrain.generator`
 - MuJoCo materializer: `unisim.backend.mujoco.xml`
 - Motrix materializer: `unisim.backend.motrix.scene`
-- Contract coverage: `tests/utils/test_xml_utils.py`
+- Contract coverage: `tests/base/test_terrain.py`,
+  `tests/terrains/test_terrain_generator.py`, `tests/utils/test_xml_utils.py`
 
 User instructions are in {doc}`../../2-user_guide/6-terrain/1-procedural`.

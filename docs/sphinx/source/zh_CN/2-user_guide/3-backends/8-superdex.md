@@ -1,8 +1,7 @@
 # SuperDex 后端
 
 > SuperDex 已作为 packed CPU `HOST_BRIDGE` 后端加入 tensor-only Manager
-> runtime。Go2 owner 仍是 **Configured** 研究配置，不构成完整训练或
-> 跨平台生产支持声明。
+> runtime。Go2 owner 仍是 **Configured** 研究配置。
 
 
 SuperDex 是由 `unisim.backend.superdex` 拥有的可选 CPU 物理后端。当前签入的
@@ -11,7 +10,7 @@ owner 为 `go2_joystick_flat/superdex`。当前支持等级为 **Configured**；
 
 ## 安装
 
-SuperDex Physics/Robotics 1.0.0 已发布 Python wheel，是 UniLab 的 optional
+SuperDex Physics/Robotics 1.3.0 已发布 Python wheel，是 UniLab 的 optional
 extra，不再需要源码编译 native extension。wheel 携带 native batch executor，
 仅支持 CPython 3.12/3.13 的 Linux x86_64；其他平台上该 extra 为空，CLI 会给出
 针对性的运行时诊断。CPU 物理不需要 CUDA。
@@ -66,8 +65,8 @@ uv run eval --algo ppo --task go2_joystick_flat --sim superdex \
 ```
 
 如需 native SuperDex（Polyscope）viewer 而不是视频，加
-`--render-mode interactive`；CLI 会强制 `training.play_env_num=1`，owner 层同时
-把该次运行的 env 切到 serial executor。
+`--render-mode interactive`；CLI 默认设置 `training.play_env_num=1`（显式覆盖时
+保留用户值），owner 层同时把该次运行的 env 切到 serial executor。
 
 在 MuJoCo 上训练的 checkpoint 可以直接在 SuperDex 上评估（sim2sim）：把它的
 run 目录传给 `--load-run`。play 入口会在构造环境前按 sim2sim contract 验证来源
@@ -83,7 +82,7 @@ PPO/APPO collector、learner 或 policy contract。决策见
 {doc}`/adr/ADR-0009-superdex-persistent-cpu-workers` 和
 [unisim#41](https://github.com/unilabsim/unisim/issues/41)。
 
-两个 task owner 默认选择自动 worker：
+该 task owner 默认选择自动 worker：
 
 | Owner 选项 | 含义 |
 | --- | --- |
@@ -101,8 +100,8 @@ scene，完全不创建 native worker pool
 
 `eval --sim superdex --render-mode interactive` 走 native SuperDex（Polyscope）
 viewer 渲染，而不是 MuJoCo viewer 路径。owner 层会自动把 env 切到
-`superdex_execution_mode=serial`，CLI 同时强制 `training.play_env_num=1`（viewer
-只绘制一个 scene）；显式传入的 `training.play_env_num=...` 会被保留。
+`superdex_execution_mode=serial`，CLI 同时默认设置 `training.play_env_num=1`
+（viewer 只绘制一个 scene）；显式传入的 `training.play_env_num=...` 会被保留。
 
 1024 个环境、16 核 32 线程主机上，自动解析为 16 workers。多 rank 并发 collector
 按完整物理核心分配，并将同一核心的 logical sibling 放在同一 rank，避免拆分 SMT 核心。
@@ -119,10 +118,11 @@ backend/env 时间、startup、RSS、CPU 使用和实际 worker 数。吞吐按 
 不能把 physics 子步重复计入样本。已有接触近似的物理边界保持不变。
 
 固定根具有名称和可读的 body state，但 reset 只写 joint state，不要求 free-root
-layout。该任务不需要接触 sensor、相机、site Jacobian 或材料 DR。SuperDex 没有 native
-renderer；默认 record 回放使用离线 MuJoCo renderer，物理仍由 SuperDex 执行。
-`.superdex_bot` 场景需要提供 `visual_model_file`。`play_render_mode=none` 会完全跳过
-回放，不能作为 checkpoint rollout 已执行的证据。
+layout。该任务不需要接触 sensor、相机、site Jacobian 或材料 DR。SuperDex 不提供
+离线 record renderer；默认 record 回放使用 MuJoCo，物理仍由 SuperDex 执行，原生
+interactive 回放则使用上文所述的 Polyscope。`.superdex_bot` 场景的 record 路径需要
+提供 `visual_model_file`。`play_render_mode=none` 会完全跳过回放，不能作为
+checkpoint rollout 已执行的证据。
 
 `superdex_allow_contact_approximation` 默认 `false`，只供经过审核的 MJCF 转换配置
 显式启用。启用后会警告 contact/material 近似，包括 torsional/rolling friction
@@ -133,12 +133,13 @@ getter 则在 reset 后立即刷新。
 
 ## 验证与归属
 
-`go2_joystick_flat/superdex` PPO owner 是研究性质的 sim2sim 配置。它继承 MuJoCo
-owner，保留 49 维 actor 观测、52 维 critic 观测、12 维位置目标动作、归一化、网络
-维度和控制时序；关闭 runtime PD gain DR，并显式接受接触近似。adapter 的冷路径
+`go2_joystick_flat/superdex` PPO owner 是研究性质的 sim2sim 配置。它通过共享
+base owner 保留与 MuJoCo owner 相同的 policy I/O：49 维 actor 观测、52 维 critic
+观测、12 维位置目标动作、归一化、网络维度和控制时序；关闭 runtime PD gain DR，并显式接受接触近似。adapter 的冷路径
 MJCF 转换有明确限制，该 owner 不代表任意场景或行走效果等价。
 
-先用 MuJoCo owner 创建一个小型来源 checkpoint，再把路径传给可选 checkpoint 测试：
+先在独立环境中用 MuJoCo owner 创建一个小型来源 checkpoint（`mujoco` 与
+`superdex` extra 相互冲突），再在 SuperDex 环境中把路径传给可选 checkpoint 测试：
 
 ```bash
 uv run --no-sync train --algo ppo --task go2_joystick_flat --sim mujoco \

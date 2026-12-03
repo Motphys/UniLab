@@ -9,16 +9,19 @@ to the matching task owner YAML; do not switch a run by overriding
 ## Runtime Prerequisites
 
 - Any run using `--sim mujoco`, MuJoCo playback, or a MuJoCo-only debugging
-  tool requires the `mujoco` extra and its pinned `mjbatch` runtime.
-- MJWarp requires the `mjwarp` extra, NVIDIA CUDA, and on multi-GPU hosts an
-  explicit process-device topology.
-- Genesis requires the `genesis` extra and the validated Linux x86_64 GPU path.
+  tool requires Python 3.11–3.13, the `mujoco` extra, and its pinned `mjbatch`
+  runtime. The extra is empty on Python 3.10 and the backend fails closed.
+- MJWarp requires Python 3.11–3.13, the `mjwarp` extra, NVIDIA CUDA, and on
+  multi-GPU hosts an explicit process-device topology.
+- Genesis requires the `genesis` extra and a supported Linux GPU runtime:
+  NVIDIA CUDA with `gs.cuda`, or ROCm/HIP with `gs.amdgpu`.
 - Newton requires the `newton` extra and an NVIDIA CUDA device; the current
   tensor-native support scope is SAC `g1_walk_flat` and FlashSAC
   `g1_motion_tracking`.
 - Motrix requires the `motrix` extra and provides a CPU-authoritative packed
-  HOST_BRIDGE; the current canonical support scope is SAC `g1_walk_flat` and
-  FlashSAC `g1_motion_tracking`.
+  HOST_BRIDGE. Configured owners cover `go2_joystick_flat` (PPO/APPO),
+  `g1_walk_flat` (PPO/SAC/FlashSAC), and `g1_motion_tracking`
+  (PPO/APPO/SAC/FlashSAC).
 - Motrix Warp requires the `mtxwarp` extra and runs physics and Manager tensors
   on NVIDIA CUDA; the current canonical support scope is FlashSAC
   `g1_motion_tracking`.
@@ -37,9 +40,9 @@ to the matching task owner YAML; do not switch a run by overriding
 
 | Backend | Operating system | GPU |
 | --- | --- | --- |
-| MuJoCo | Linux / macOS / Windows | Not required: CPU physics; offline playback can render on CPU |
+| MuJoCo | Linux / macOS / Windows (Windows is not CI-validated) | Not required: CPU physics; offline playback can render on CPU |
 | MJWarp | Linux (validated path) | Required: NVIDIA CUDA; a single-GPU host uses the current CUDA device by default |
-| Genesis | Linux x86_64 | Required: NVIDIA GPU and driver; only the `gs.gpu` channel is validated |
+| Genesis | Linux | Required: NVIDIA CUDA with `gs.cuda`, or ROCm/HIP with `gs.amdgpu`; CPU, MPS, and Metal are unsupported |
 | Newton | Linux | Required: NVIDIA CUDA; the selected-reset lane is device-resident |
 | Motrix | Linux / macOS / Windows | CPU-authoritative physics; Torch CUDA buffers are optional |
 | Motrix Warp | Linux x86_64 | Required: NVIDIA CUDA; device-resident state and reset |
@@ -117,18 +120,20 @@ uv sync --extra mujoco
 uv run python -c "import unisim; print(unisim.ADAPTER_SPECS)"
 ```
 
-`unisim` has no dependency on UniLab, Hydra, or training components. The scoped
-MuJoCo, MJWarp, Genesis, Newton, Motrix, and SuperDex adapters and the temporarily
-shelved adapters use one public contract. Missing proprietary SDKs or GPU
-workers produce an explicit cold-path diagnostic; no backend silently falls
-back to another engine.
+`unisim` has no dependency on UniLab, Hydra, or training components. All UniSim
+adapters use one public contract. Missing proprietary SDKs or GPU workers
+produce an explicit cold-path diagnostic; no backend silently falls back to
+another engine.
 
 ```{toctree}
 :hidden:
 
 1-mujoco
-5-genesis
-7-newton
 2-motrix
+3-isaacgym
+4-isaacsim
+5-genesis
+6-drake
+7-newton
 8-superdex
 ```

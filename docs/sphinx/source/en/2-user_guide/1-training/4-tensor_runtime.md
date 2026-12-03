@@ -6,26 +6,28 @@ are collected into one bounded `RuntimeSettings` object and passed to the
 off-policy runner. Invalid values, unsupported bounds, and impossible memory
 combinations therefore fail before collector or learner processes are launched.
 
-This contract covers the scoped single-GPU off-policy runtime. It is not an
-autotuner and does not add multi-GPU scaling.
+These bounded settings are resolved per rank. The scoped memory-budget and
+production evidence is single-GPU; SAC/FlashSAC data-parallel placement is
+documented on the algorithm pages.
 
-## Owner defaults and bounds
+## Resolver defaults and bounds
 
-| Setting | Default | Valid range or constraint |
+| Setting | Default when omitted | Valid range or constraint |
 | --- | ---: | --- |
 | `training.inference_slot_capacity` | `1` | Positive integer, at most `16` |
 | `training.collector_metrics_interval` | `1` | Positive integer, at most `10000` |
 | `training.replay_ingress_depth` | `2` | Positive integer, at most `16` |
 | `training.replay_ingress_slot_rows` | `null` | `1` through `algo.num_envs`; `null` means `algo.num_envs` |
-| `training.cuda_process_sharing` | `null` | `null` or explicit `mps` for single-rank device-resident CUDA backends (`mjwarp`, `mtxwarp`) |
+| `training.cuda_process_sharing` | `null` | `null` or explicit per-rank `mps` for device-resident CUDA backends (`mjwarp`, `mtxwarp`) |
 | Learner rows per synchronization | `algo.batch_size * algo.updates_per_step` | Constrained by the CUDA memory budget |
 
 Values other than `training.cuda_process_sharing` must be exact positive
 integers. Booleans, strings, floating-point numbers, zero, and negative values
 fail closed. `training.cuda_process_sharing` accepts only `null` or the explicit
-string `mps`. The G1 Motion Tracking / MJWarp owner intentionally overrides only
-`collector_metrics_interval` to `100`; all other tensor-runtime defaults remain
-as listed above.
+string `mps`. The checked-in SAC and FlashSAC owner configs set
+`collector_metrics_interval: 32`, overriding the resolver fallback of `1`; the
+G1 Motion Tracking / MJWarp owner sets it to `100`. The other resolver defaults
+remain as listed above.
 
 ## Device semantics and resolution
 
@@ -143,7 +145,9 @@ The runtime manifest records the effective evidence needed to audit a run:
 - `tensor_memory_budget` records the combined CUDA inference, replay storage,
   replay ingress, learner batch, and workspace budget calculation.
 - `cuda_process_sharing` records validated execution-sharing evidence when the
-  owner explicitly requests `mps`; it is absent for the default `null` mode.
+  owner explicitly requests `mps`. The default `null` mode still records
+  best-effort ambient host state, including any transparent environment-level
+  daemon; see {doc}`7-tensor_runtime_production`.
 
 The manifest is written before spawn when a budget decision is made. If an
 unsafe combination is rejected, the error identifies the offending setting and

@@ -45,6 +45,10 @@ remain separate configuration choices:
   whole-cycle CUDA Graph capture. Set only this field to `false` to retain
   Inductor compilation without whole-cycle capture.
 
+Custom actors injected through `algo.algo_params.actor_config` do not support
+whole-cycle capture; set `use_whole_cycle_cuda_graph=false` for that actor
+configuration.
+
 For example, run the eager debugging path with:
 
 ```bash
@@ -74,6 +78,32 @@ recovery path is to retrain the policy with a current release. The supported
 baseline starts with the first release after 1.3.5 that carries this change;
 it is not backported to any 1.3.5 patch release.
 
+## Single-node multi-GPU data parallelism
+
+FlashSAC uses the same per-rank learner/collector topology and gradient averaging
+as SAC. See {doc}`/en/2-user_guide/2-algorithms/3-sac` for launch, logging,
+checkpoint, CPU-affinity, and backend-placement details.
+
+```bash
+export CUDA_VISIBLE_DEVICES=<gpu-a>,<gpu-b>
+uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
+  training.no_play=true
+```
+
+Unlike SAC, the FlashSAC owner YAML enables DP whole-cycle CUDA graphs by
+default. `algo.algo_params.dp_whole_cycle_cuda_graph=false` disables capture
+only on DP ranks; `algo.algo_params.use_whole_cycle_cuda_graph=false` disables
+it for every rank. With DP capture enabled, a capture failure raises instead of
+allowing a rank-local eager fallback that could desynchronize collectives. The
+runner releases captured graphs before closing the process group.
+
+Before the first capture, the DP synchronizer performs an eager all-reduce and
+device synchronization to initialize NCCL collectives. The historical issue
+#978 validation used PyTorch 2.7.0+cu128, CUDA 12.8, NCCL 2.26.2, and two RTX
+6000D GPUs; the bounded reproducer is
+`scripts/benchmark/rl/reproduce_nccl_cuda_graph_capture.py`. This is historical
+validation evidence, not a current-host throughput claim.
+
 ## Configuration reference
 
 Defaults come from the typed configs in `src/unilab/structured_configs.py`
@@ -90,10 +120,10 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 
 | Override key | Type | Default | Practical effect |
 | --- | --- | --- | --- |
-| `algo.num_envs` | int | 1024 | Parallel collector environments |
-| `algo.batch_size` | int | 2048 | Learner batch per update |
+| `algo.num_envs` | int | 1024 | Parallel collector environments per rank |
+| `algo.batch_size` | int | 2048 | Learner batch per update per rank |
 | `algo.replay_buffer_n` | int | 512 | Replay capacity in env-vector sweeps (rows = n × num_envs) |
-| `algo.updates_per_step` | int | 2 | Learner updates per env step |
+| `algo.updates_per_step` | int | 2 | Learner updates per env step per rank |
 | `algo.learning_starts` | int | 98 | Env-vector sweeps to collect before learner updates start |
 | `algo.policy_frequency` | int | 2 | One actor/temperature update every N learner updates |
 | `algo.max_iterations` | int | 5000 | Number of training iterations |
@@ -103,7 +133,7 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.use_whole_cycle_cuda_graph` | bool | true | Learner-owned whole-cycle CUDA Graph capture |
 | `algo.algo_params.dp_whole_cycle_cuda_graph` | bool | true | Whole-cycle capture on the data-parallel path; `false` disables DP capture only (field set in `config.yaml`) |
 | `algo.seed` | int | 1 | Random seed |
-| `training.use_amp` | bool | true | bf16 autocast on the learner update path |
+| `training.use_amp` | bool | true | Enable device-supported AMP; the dtype and device gates are controlled by `algo.algo_params.amp_dtype` |
 | `training.log_interval` | int | 1 | TensorBoard/W&B scalar reporting interval in iterations |
 
 ### Policy performance
@@ -138,7 +168,7 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.learning_rate_warmup_steps` | int | 0 | Warmup steps from init to peak |
 | `algo.algo_params.learning_rate_decay_steps` | int | 500000 | Decay steps from peak to end |
 | `algo.algo_params.n_step` | int | 1 | N-step return length; only 1 is supported |
-| `algo.algo_params.amp_dtype` | str | auto | AMP dtype under `training.use_amp` |
+| `algo.algo_params.amp_dtype` | str | auto | AMP dtype: `auto` selects bf16 on CUDA; Apple MPS requires explicit `bf16` plus a runtime capability probe (auto disables AMP there). CUDA `fp16` uses GradScaler and is incompatible with the whole-cycle graph |
 
 ### Training runtime (`training:` section)
 
@@ -148,7 +178,8 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `training.play_only` | bool | false | Skip training and only play a checkpoint |
 | `training.export_onnx` | bool | true | Export `policy.onnx` during playback |
 | `training.cuda_process_sharing` | str / null | null | null = independent CUDA contexts; `mps` requests CUDA MPS (user-managed daemon via `uni-cumps`) |
-| `training.dp_gradient_wire_dtype` | str | float32 | Gradient wire dtype for multi-GPU averaging; `bfloat16` compresses |
+| `training.dp_gradient_wire_dtype` | str | float32 | Multi-GPU gradient wire dtype; `bfloat16` compresses only FP32 groups with at least 1024 elements, restores FP32 before averaging, and changes precision independently of AMP |
+| `training.replay_storage_dtype` | str | float16 | Device replay storage: `float16` quantizes obs/action/critic columns while keeping rewards/dones/truncated in FP32 and up-casting sampled batches to FP32; `float32` keeps the full-FP32 ring |
 | `training.nan_guard.enabled` | bool | true | Detect non-finite tensors and dump diagnostics |
 | `training.nan_guard.check_interval` | int | 32 | Env steps between NaN checks |
 | `env.finite_validation_interval` | int | 32 | Steps per batched finite-check poll cycle (env-owned validation strictness) |

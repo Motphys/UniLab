@@ -34,6 +34,73 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   捕获期间挂起循环垃圾回收器
   （[#2668](https://github.com/Motphys/UniLab/issues/2668)）。
 
+### Changed / 变更
+
+- Updated the `unisim-core` pin from 2.9.0 to 2.9.1 in the default and ROCm
+  dependency tracks, including all applicable optional extras, and regenerated
+  both lockfiles ([#2676](https://github.com/Motphys/UniLab/issues/2676)).
+  默认与 ROCm 依赖轨道中的 `unisim-core` 从 2.9.0 更新至 2.9.1，涵盖所有适用的
+  optional extras，并重新生成两个锁文件
+  （[#2676](https://github.com/Motphys/UniLab/issues/2676)）。
+
+### Added / 新增
+
+- `EntityData` now publishes mjlab-aligned site state for entities that declare
+  `site_names`: `site_pos_w`, `site_quat_w` (wxyz), `site_lin_vel_w`, and
+  `site_ang_vel_w`, each `(num_envs, num_sites, 3|4)` in the declared site
+  order, with the linear velocity taken at the site origin. The scene tensor
+  read plan derives every site from its owning body's tracked link state and
+  the public `SimBackend.get_ray_site_frames` local frame on both the MuJoCo
+  CPU and MJWarp backends (within 1e-5 of CPU MuJoCo `mj_kinematics` +
+  `mj_objectVelocity`). `SceneTensorReadSpec.site_names` requests the publish,
+  `SceneTensorReadPlan.site_tensor_view` returns the phase view, and Manager
+  environments publish every declared site automatically. Entities without
+  sites return empty tensors, and sites owned by the static world body keep a
+  constant pose with zero velocity. Declaring `site_names` tracks the resolved
+  dynamic owning bodies on MuJoCo and MJWarp when the authored model is
+  available; an explicit `SceneCfg.tracked_body_names` that omits a site's
+  owning body fails closed
+  at read-plan compilation
+  ([#2673](https://github.com/Motphys/UniLab/issues/2673)).
+  `EntityData` 现在为声明了 `site_names` 的实体发布与 mjlab 对齐的 site 状态：
+  `site_pos_w`、`site_quat_w`（wxyz）、`site_lin_vel_w`、`site_ang_vel_w`，形状均为
+  `(num_envs, num_sites, 3|4)`，按声明的 site 顺序排列，线速度取 site 原点。
+  scene tensor read plan 在 MuJoCo CPU 与 MJWarp 两个后端上，用所属 body 已跟踪的
+  link 状态和公开的 `SimBackend.get_ray_site_frames` 本地帧合成每个 site（与 CPU
+  MuJoCo 的 `mj_kinematics` + `mj_objectVelocity` 相比误差在 1e-5 以内）。
+  `SceneTensorReadSpec.site_names` 发起该发布，`SceneTensorReadPlan.site_tensor_view`
+  返回 phase 视图，Manager 环境会自动发布所有已声明的 site。未声明 site 的实体
+  返回空张量；挂在静态 world body 上的 site 保持常量位姿和零速度。声明
+  `site_names` 时，MuJoCo 与 MJWarp 在 authored 模型可用的情况下只跟踪解析出的
+  动态所属 body；显式的 `SceneCfg.tracked_body_names` 若漏掉某个 site 的所属
+  body，则在 read plan
+  编译期 fail closed
+  （[#2673](https://github.com/Motphys/UniLab/issues/2673)）。
+
+### Fixed / 修复
+
+- Manager-based MuJoCo and MJWarp scenes now resolve declared sites from authored
+  models before backend construction, tracking only their dynamic parent bodies
+  instead of every named body when resolution is available. Scene and physical-entity
+  fixed variants whose site frames differ are rejected with the variant, site, and
+  changed fields identified instead of publishing one canonical pose to every
+  environment ([#2675](https://github.com/Motphys/UniLab/issues/2675)).
+  Manager-Based 的 MuJoCo 与 MJWarp 场景现在会在后端构造前从 authored 模型解析
+  声明的 site；解析可用时只跟踪其动态所属 body，不再跟踪全部命名 body。若 scene 或
+  physical entity 的 fixed variants 中任意 site 本地帧不同，则报错并指明 variant、
+  site 与变化字段，不再向所有环境发布同一个 canonical 位姿
+  （[#2675](https://github.com/Motphys/UniLab/issues/2675)）。
+
+- Refreshed the bilingual documentation against the current CLI, owner configs,
+  backend support evidence, training/runtime behavior, Sim2Sim and Sim2Real
+  contracts, and extension workflows. Corrected stale commands, dependency
+  constraints, and support claims; repaired Sphinx navigation and API
+  references; and added verified motion preprocessing and playback guidance.
+  按当前 CLI、owner 配置、后端支持证据、训练与运行时行为、Sim2Sim/Sim2Real
+  契约及扩展流程更新双语文档。修正过时命令、依赖约束与支持声明，修复 Sphinx
+  导航和 API 引用，并补充经过验证的运动数据预处理与回放指南
+  （[#2671](https://github.com/Motphys/UniLab/issues/2671)）。
+
 ## 1.6.4 (2026-11-28)
 
 ### Added / 新增

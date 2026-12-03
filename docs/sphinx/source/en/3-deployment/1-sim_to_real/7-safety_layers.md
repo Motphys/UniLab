@@ -1,10 +1,12 @@
 # Hardware Safety Layers
 
 The policy produces actions under the training contract. A deploy-side safety
-layer must live **between the policy output and the motor driver** and reject
-contract violations before they become actuator commands.
+layer should live **between the policy output and the motor driver** and reject
+contract violations before they become actuator commands. The following is a
+design checklist, not a set of safety guarantees implemented or hardware-tested
+by UniLab.
 
-## Required components
+## Recommended deploy-side components
 
 ```{list-table}
 :header-rows: 1
@@ -13,63 +15,70 @@ contract violations before they become actuator commands.
 * - Layer
   - Responsibility
 * - Schema check
-  - Action has correct dtype, shape, finite values. Reject NaN / Inf.
+  - Check action dtype, shape, and finite values; reject NaN / Inf.
 * - Range clamp
-  - Clamp each joint target to deploy-configured joint limits.
+  - Clamp each joint target to validated deploy-side joint limits.
 * - Δ clamp
   - Reject or clamp per-step action deltas using a threshold owned by the
     deploy controller.
 * - Rate limit
-  - Slew-rate limit applied AFTER clamp.
+  - Apply a validated slew-rate limit after clamping.
 * - Watchdog
-  - If no fresh action arrives within the controller-owned timeout, hold the
-    last known safe target or enter the controller's safe state.
+  - On stale actions, enter a controller-defined state that has been verified
+    safe for the robot; do not assume that holding the last target is safe.
 * - Pose monitor
-  - Roll / pitch outside operating envelope → triggered fault.
+  - Trigger a fault when roll / pitch leaves the validated operating envelope.
 * - Operator stop
-  - Big red button → instant torque-disable, regardless of state.
+  - Provide an independent stop path and verify its torque-removal behavior
+    according to the robot/controller safety design.
 ```
 
 ## Where the safety layer lives
 
 ```{mermaid}
 flowchart LR
-    P[Policy ONNX] --> S[Safety layer<br/>C++ on robot computer]
-    S -->|safe target| D[Motor driver]
+    P[Policy ONNX] --> S[Deploy-side safety layer]
+    S -->|checked target| D[Motor driver]
     D -->|encoder + IMU| Pre[Observation builder]
     Pre --> P
     S -.->|fault| OP[Operator UI]
-    OP -.->|E-stop| D
+    OP -.->|stop path| D
 ```
 
-Keep the hard real-time safety checks in the deploy controller, not in the
-training script. The repository does not implement a production motor-driver
-safety loop — that boundary is yours to build and test.
+Keep hard real-time safety checks in the deploy controller, not in the training
+script. The repository does not implement a production motor-driver safety
+loop, watchdog, pose monitor, or emergency stop. Software clamps and policy
+checks are not substitutes for an independently designed safety function.
 
-## What the policy assumes you've configured
+Training-side `BaseAction` does check action tensor shape, dtype, and device and
+records finite-value verdicts. Its affine output clamp runs only when `clip` is
+configured; the retained G1/Go2 owners do not configure that key. These checks
+do not provide a hardware safety guarantee.
 
-The policy expects the action mapping and limits its training owner declared:
+## Action mapping inputs
+
+Derive the deploy-side mapping from the selected owner and composed scene:
 
 | Quantity | Authority |
 | --- | --- |
-| action scale | `env.actions.joint_pos.scale` (scalar `2.0` for this owner; other owners declare a regex → value map resolved per actuator) |
-| default angles | `use_default_offset: true`, i.e. the `stand` keyframe joint block of the owner's scene XML |
-| joint limits | `jnt_range` in the scene XML |
-| `kp` / `kd` | position actuator `gainprm` / `biasprm` in the scene XML |
+| action scale | `env.actions.joint_pos.scale`, as a scalar or a regex → value map resolved per actuator |
+| default angles | `use_default_offset: true` and the scene's `default_keyframe_name` (`stand` for current G1 owners, `home` for Go2) |
+| joint limits | joint ranges in the composed scene; these are not automatically a deploy-side action clamp |
+| nominal `kp` / `kd` | position-actuator `kp` / `kv` in the composed robot XML, plus any enabled `env.events.pd_gains` reset randomization |
 
-Derive these from the owner YAML and its scene, and reproduce the owner's
-resolved per-actuator scale exactly — a scalar owner and a regex-map owner are
-not interchangeable. Do not hand-copy joint ranges or gains into a second place
-that can silently drift from the asset.
+Reproduce the owner's resolved per-actuator scale exactly — scalar and regex-map
+owners are not interchangeable. For G1 motion tracking, also account for motion
+and encoder bias terms. Avoid hand-copying values into a second place that can
+silently drift from the selected assets and run configuration.
 
 ## Hand-off testing
 
-Before integrating policy → safety → motor, test the safety layer in
-isolation:
+Before integrating policy → safety → motor, test the safety layer in isolation.
+These are recommended deploy-side tests, not tests UniLab has run on hardware:
 
 1. Inject a NaN action and verify the command is rejected.
-2. Inject an out-of-range joint target and verify clamping uses the joint range
-   from the owner's scene XML.
+2. Inject an out-of-range joint target and verify clamping uses the validated
+   joint limits.
 3. Cut the policy feed mid-run and verify the controller enters its configured
    safe state.
 

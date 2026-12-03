@@ -29,7 +29,9 @@ uv run eval --algo appo --task go2_joystick_flat --sim mujoco --load-run -1
 
 ## 运行模型
 
-- collector 负责 CPU 仿真，learner 负责 GPU 训练。
+- collector 子进程推进所选 backend，并在 `training.collector_device` 上执行
+  actor/critic 推理；`null` 跟随 learner device。backend 与 Manager tensor 的放置
+  单独解析，并不固定为 CPU 仿真。
 - rollout 会先进入 replay queue，再由 learner 消费。
 - APPO 内部带 V-trace importance-sampling 修正，更新语义不同于同步 PPO。
 - collector / learner 流水线由一个 4 槽 ring buffer 支撑。
@@ -98,7 +100,7 @@ uv run train --algo appo --task go2_joystick_flat --sim mujoco \
 | `algo.algorithm.enable_compile` | bool | true | learner 更新的 torch.compile；内置 `src/unilab/conf/appo/config.yaml` 出货为 `false` |
 | `algo.seed` | int | 1 | 随机种子 |
 | `training.collector_device` | str / null | null | collector 设备；null 跟随 learner |
-| `training.replay_queue_size` | int / null | null | learner 侧 replay 缓存深度 |
+| `training.replay_queue_size` | int / null | null | learner 侧 staging 深度；null 使用 runner 默认值 3（共享 rollout ring 另有 4 槽） |
 | `training.log_interval` | int | 1 | TensorBoard/W&B 标量上报间隔（迭代数） |
 
 ### 策略性能

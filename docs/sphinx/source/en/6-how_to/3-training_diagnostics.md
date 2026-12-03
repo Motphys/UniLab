@@ -32,9 +32,19 @@ on-device and writes one state dump at an explicit host boundary. The chain:
    `check_interval` is the poll period in deferred mode. The defer mode itself
    is not a guard field: it follows the env's single validation strictness
    (`env.finite_validation_mode`, issue #2618) when the guard is attached.
-2. The training entrypoint attaches the guard to the env
-   (`apply_env_nan_guard` in `src/unilab/training/run.py`), and
-   `TorchEnv.step` calls `NanGuard.check(...)` each step. On detection,
+
+   Verify the composed guard and validation settings:
+
+   ```bash
+   uv run train --algo ppo --task go2_joystick_flat --sim mujoco --cfg job \
+     | grep -E 'nan_guard|check_interval|capture_interval|finite_validation_interval'
+   # Expected: nan_guard plus both intervals, and finite_validation_interval: 32.
+   ```
+
+2. The PPO entrypoint attaches the guard with `apply_env_nan_guard`
+   (`src/unilab/training/run.py`); the off-policy collector attaches the same
+   guard from `training.nan_guard`. `TorchEnv.step` calls
+   `NanGuard.check(...)` each step. On detection,
    `NanGuard.dump(...)` writes `nan_dump_<timestamp>_step<N>.npz` (state ring
    buffer plus `meta_*` fields such as `detection_step` and `nan_env_ids`),
    copies the model file next to it, and updates the `nan_dump_latest.npz`
@@ -50,24 +60,43 @@ on-device and writes one state dump at an explicit host boundary. The chain:
    (`pyproject.toml`); it prints the detection step and NaN env ids, then
    replays the buffered states. Backends without physics-state playback ship
    no states in the dump — the viewer prints the metadata only.
+   `--env-index` selects a row within `meta_dumped_env_ids`, not necessarily
+   the original environment id.
+
+   Without a display, verify the dump metadata on the host:
+
+   ```bash
+   uv run python -c 'import numpy as np; d = np.load("/tmp/unilab/nan_dumps/nan_dump_latest.npz"); print(d["meta_detection_step"], d["meta_nan_env_ids"], d["states"].shape)'
+   # Expected: detection step, bad environment ids, and the saved state shape.
+   ```
 
 Details and the viewer walkthrough: {doc}`../2-user_guide/7-tooling/3-nan_visualizer`.
 Round-trip coverage: `tests/training/test_tensor_diagnostics.py`.
 
-## Reading `info["log"]`
+## Reading Training Metrics
 
-Manager-Based environments place structured metrics in `info["log"]`; the
-training logger forwards slash-prefixed entries to TensorBoard / W&B. The full
-semantics table is in {doc}`../2-user_guide/1-training/3-logging`; the key families and their producers:
+Manager-Based environments place structured episode metrics in `info["log"]`;
+training loggers forward slash-prefixed entries to TensorBoard / W&B. Per-term
+rewards use the separate `info["reward_components"]` tensor channel, and only
+the SAC/FlashSAC runtimes currently turn it into persisted `reward/<term>`
+metrics. The full semantics table is in
+{doc}`../2-user_guide/1-training/3-logging`; the key families and their producers are:
 
 | Key | Producer | Meaning |
 | --- | --- | --- |
-| `reward/<term>` | `RewardManager.step_reward_extras()` (`src/unilab/managers/reward_manager.py`) | Per-term mean of `raw_value * weight` across envs, before `dt` scaling |
+| `reward/<term>` | `CollectorMetrics` and `OffPolicyLogger` (`src/unilab/rl/runtime/offpolicy/metrics.py`, `src/unilab/rl/logging/offpolicy.py`) | SAC/FlashSAC per-term mean of `raw_value * weight` across envs, before `dt` scaling; not emitted by PPO or current Manager-Based APPO |
 | `Episode_Termination/<term>` | `TerminationManager.reset()` (`src/unilab/managers/termination_manager.py`) | Count of reset env rows for which that termination term fired |
 | `Episode_Metrics/<key>` | `MetricsManager` (`src/unilab/managers/metrics_manager.py`) | Completed-episode metric aggregates |
 
-Use `Train/mean_reward` and `Train/mean_episode_length` for overall progress
-and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logging` for the distinction.
+Use `Train/mean_reward` and `Train/mean_episode_length` for overall progress.
+On SAC/FlashSAC, use `reward/<term>` to attribute it; PPO and APPO require the
+aggregate and episode-level metrics instead. Verify the available keys in the
+run directory printed by training:
+
+```bash
+uv run tensorboard --logdir <run_log_dir>
+# Expected: Train/* and episode metrics; reward/<term> only on SAC/FlashSAC.
+```
 
 ## Common Failure Modes
 
@@ -76,17 +105,19 @@ and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logg
 - Symptom: training aborts with `RewardManager term '<name>' returned NaN/Inf
   for environments ...` (`src/unilab/managers/reward_manager.py`), or the NaN
   guard writes a dump.
-- Check: the per-term `reward/<term>` curves — the diverging term usually
-  separates first. Compare its raw magnitude against its `weight` in the owner
-  YAML's `reward:` block.
+- Check: on SAC/FlashSAC, inspect the per-term `reward/<term>` curves — the
+  diverging term usually separates first. On PPO/APPO those curves are absent;
+  use the exception's term name and compare the term's raw magnitude against
+  its `weight` in the owner YAML's `reward:` block.
 - Fix: retune the weight from the CLI, e.g.
   `uv run train --algo ppo --task <task> --sim mujoco
   reward.<term>.weight=-0.01` (override mechanics: the "Reward term weights"
-  section of {doc}`../2-user_guide/2-algorithms/1-ppo`). Keep the smoothness/regularization
-  terms (`action_rate`-style penalties) enabled; dropping them commonly
-  destabilizes the action stream.
+  section of {doc}`../2-user_guide/2-algorithms/1-ppo`). Verify the new value
+  before a longer run by appending `--cfg job | grep -A2 '<term>'` to that
+  command. Keep the smoothness/regularization terms (`action_rate`-style
+  penalties) enabled; dropping them commonly destabilizes the action stream.
 
-### Policy does not learn
+### PPO policy does not learn
 
 - Symptom: `Train/mean_reward` stays flat while iterations advance.
 - Check the hyperparameters against the per-algorithm reference tables
@@ -96,9 +127,19 @@ and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logg
   gradient estimate. Check observation conditioning:
   `algo.actor.obs_normalization` (the Go2 owner enables it) and whether any
   observation term emits values with unexpected scale.
-- Check the reward mix: if a tracking term (`reward/tracking_*`) stays near
-  zero while penalties dominate the `reward/<term>` curves, the weights are
-  misbalanced, not the optimizer.
+- Check the reward mix: on SAC/FlashSAC, compare `reward/tracking_*` with the
+  penalty curves; on PPO, compare the tracking and penalty weights in the owner
+  YAML against the aggregate return. A tracking term staying near zero while
+  penalties dominate indicates a reward-weight problem rather than an
+  optimizer problem.
+
+  Verify the PPO values actually composed:
+
+  ```bash
+  uv run train --algo ppo --task <task> --sim mujoco --cfg job \
+    | grep -E 'num_envs|learning_rate|entropy_coef|lam:|obs_normalization'
+  # Expected: the intended environment count, optimizer values, and normalization flags.
+  ```
 
 ### Two backends behave differently
 
@@ -112,6 +153,14 @@ and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logg
   `training.sim2sim_strict: true` a mismatch raises
   `CrossBackendIncompatibleError`; WARNING_LIST fields only print a warning.
   Audit the shipped pairs with `uv run scripts/audit_sim2sim_contracts.py`.
+  For your own checkpoint, run the real preflight with the source run directory
+  name (not a path):
+
+  ```bash
+  uv run eval --algo ppo --task <task> --sim <backend> --load-run <source_run>
+  # Expected: a DENYLIST mismatch raises before env construction; otherwise playback starts.
+  ```
+
 - Check capability differences per backend:
   {doc}`../3-deployment/2-sim_to_sim/6-capability_gaps`; exact support
   grades: {doc}`../5-reference/5-support_matrix`.
@@ -122,8 +171,9 @@ and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logg
   `meta_nan_env_ids` narrow the window, and the replayed states show whether
   the pose diverged (asset/keyframe problem) or the controls blew up
   (reward/action scaling problem).
-- Cross-check the `reward/<term>` curves just before the detection step to
-  find the first diverging term.
+- On SAC/FlashSAC, cross-check the `reward/<term>` curves just before the
+  detection step to find the first diverging term; on PPO/APPO, use the
+  exception's term name and the dump metadata instead.
 
 ### Performance and trace analysis
 
@@ -132,14 +182,20 @@ and `reward/<term>` to attribute it; see {doc}`../2-user_guide/1-training/3-logg
   `training.trace_cuda_events` (`src/unilab/conf/sac/config.yaml`), plus
   `training.nvtx_profile_ranges` for NVTX annotations on CUDA. Traces are
   Perfetto JSON; scalar timing keys are documented in {doc}`../2-user_guide/1-training/3-logging`.
-- Analyze a captured trace host-side (no GPU needed):
+- Capture a short SAC trace, then analyze it host-side (capture needs the
+  backend and RL stack; analysis needs no GPU):
 
   ```bash
-  uv run scripts/analyze_offpolicy_trace.py <trace.json> --training-e2e \
+  uv run train --algo sac --task <task> --sim mujoco \
+    algo.num_envs=64 algo.max_iterations=5 training.no_play=true \
+    training.trace_enabled=true training.trace_output_dir=<trace_dir>
+  uv run scripts/analyze_offpolicy_trace.py \
+    <trace_dir>/perfetto_offpolicy_timeline.json --training-e2e \
     --event collector/env_step --gap-event learner/training_e2e
   ```
 
   The script reports mean/median/p90/p95/p99 durations per event name;
-  `--steps-per-cycle` and `--drop-first` adjust the throughput summary.
+  `--steps-per-cycle` and `--drop-first` adjust the throughput summary. Check
+  that `training_e2e` and `collector/env_step` have non-zero sample counts.
 - For the production long-soak setup and its failure classification fields,
   see {doc}`../2-user_guide/1-training/7-tensor_runtime_production`.

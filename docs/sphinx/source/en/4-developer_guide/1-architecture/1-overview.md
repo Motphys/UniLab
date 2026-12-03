@@ -5,17 +5,19 @@ rule is to fix behavior at the owner layer that owns the contract.
 
 ## Runtime Model
 
-The async paths use a CPU simulation to accelerator learner pipeline:
+The async paths use a simulation-to-learner pipeline; transport follows the
+backend's declared data plane:
 
 ```text
-CPU physics backend -> collector / IPC -> learner
-MuJoCo or Motrix      shared memory       torch
+Physics backend                  -> collector / IPC          -> learner
+HOST_BRIDGE or DEVICE_RESIDENT      declared tensor transport    torch
 ```
 
-PPO is a synchronous single-process path. APPO and off-policy
-algorithms use the async runner, shared buffers, and weight synchronization
-primitives under `unilab.rl.runtime` (merged from the former `unilab-rl`
-package; see
+PPO is synchronous: it defaults to one process and can run RSL-RL data parallel
+with one process per GPU on a single host. Each rank owns its env and rollout;
+RSL-RL averages gradients after each mini-batch. APPO and off-policy algorithms
+use the async runner, shared buffers, and weight synchronization primitives
+under `unilab.rl.runtime` (merged from the former `unilab-rl` package; see
 {doc}`/adr/ADR-0016-rl-reintegration-into-unilab-rl`).
 
 ## Layer Boundaries
@@ -25,8 +27,9 @@ package; see
 | Backend | `unisim.backend` | `SimBackend`, physics state, optional capabilities |
 | Env | `src/unilab/envs/`, `src/unilab/base/torch_env.py` | MDP semantics, observation, reward, reset |
 | Config and registry | `src/unilab/conf/`, `src/unilab/base/registry.py`, `src/unilab/structured_configs.py` | Schema, owner YAMLs, env/backend registration |
-| Algorithms and IPC | `src/unilab/rl/algos/`, `src/unilab/rl/runtime/ipc/` | Learners, runners, buffers, weight sync |
-| Scripts | `scripts/`, `src/unilab/cli.py` | Thin assembly and CLI routing |
+| RL algorithms, adapters, and runtime | `src/unilab/rl/` | RSL-RL adaptation, learners, runners, buffers, IPC, and distributed primitives |
+| Training assembly | `src/unilab/training/` | Experiment metadata, `run_config.json` snapshots, and log/checkpoint/playback helpers |
+| Scripts and CLI | `src/unilab/scripts/`, `scripts/`, `src/unilab/cli.py` | Thin assembly and CLI routing |
 
 ## Design Rules
 

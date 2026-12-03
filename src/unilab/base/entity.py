@@ -49,7 +49,7 @@ from unisim.dr.types import (
 )
 
 from unilab.base.terrain import Terrain
-from unilab.utils.math import np_quat_apply, np_quat_apply_inverse
+from unilab.utils.math import np_quat_apply, np_quat_apply_inverse, quat_apply, quat_mul
 
 if TYPE_CHECKING:
     from unisim.scene import TerrainSceneCfg
@@ -219,6 +219,39 @@ class EntityTensorBodyStateView:
 
 
 @dataclass(frozen=True)
+class EntityTensorSiteStateView:
+    """Entity-ordered world-frame Torch site state for one read phase.
+
+    ``pos_w``/``quat_w`` are the site frame's world pose (wxyz) and
+    ``lin_vel_w``/``ang_vel_w`` the world-frame velocity of the site origin,
+    matching mjlab ``EntityData`` site semantics. Each tensor has shape
+    ``(num_envs, num_sites, 3|4)`` in the entity's declared site order.
+    """
+
+    site_names: tuple[str, ...]
+    pos_w: torch.Tensor
+    quat_w: torch.Tensor
+    lin_vel_w: torch.Tensor
+    ang_vel_w: torch.Tensor
+
+
+@dataclass(frozen=True)
+class EntitySiteFrames:
+    """Cold-path site-to-owning-body frames in the declared site order.
+
+    ``pos``/``quat`` (wxyz) locate each site in its owning body's frame. A site
+    owned by the static world body is flagged in ``static``; its frame is
+    already a world pose and its velocity is zero for every environment.
+    """
+
+    site_names: tuple[str, ...]
+    body_names: tuple[str, ...]
+    pos: torch.Tensor
+    quat: torch.Tensor
+    static: torch.Tensor
+
+
+@dataclass(frozen=True)
 class SceneTensorPoseView:
     """Ray-shaped full-batch Torch pose backed by packed scene tensor views.
 
@@ -259,6 +292,9 @@ _PACKET_FIELD_BODY_FIELDS = {
 }
 _TRACKED_BODY_SENSOR_PREFIXES = {field: prefix for field, prefix in _TENSOR_BODY_SENSOR_FIELDS}
 _TENSOR_SENSOR_WIDTHS = {"pos_w": 3, "quat_w": 4, "lin_vel_w": 3, "ang_vel_w": 3}
+_TENSOR_SITE_FIELD_WIDTHS = {"pos_w": 3, "quat_w": 4, "lin_vel_w": 3, "ang_vel_w": 3}
+# MuJoCo names its static world body "world"; sites it owns have no tracked state.
+_STATIC_SITE_BODY_NAME = "world"
 
 
 def _packet_body_name(entity_name: str, body_name: str) -> str:
@@ -273,6 +309,9 @@ class SceneTensorReadSpec:
     names; ``body_fields`` selects their public semantic blocks. The legacy
     default is the exact four-field body-state set; pose-only ray consumers
     select ``(pos_w, quat_w)`` so velocities never enter the packed transfer.
+    ``site_names`` are entity-local declared sites whose world pose and
+    site-origin velocity the phase publishes through
+    ``SceneTensorReadPlan.site_tensor_view`` and ``EntityData.site_*_w``.
     """
 
     entity: str
@@ -284,6 +323,7 @@ class SceneTensorReadSpec:
         "lin_vel_w",
         "ang_vel_w",
     )
+    site_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.entity, str) or not self.entity:
@@ -294,15 +334,18 @@ class SceneTensorReadSpec:
             raise TypeError("Scene tensor read body_names must be a sequence of strings")
         if isinstance(self.body_fields, (str, bytes)):
             raise TypeError("Scene tensor read body_fields must be a sequence of strings")
+        if isinstance(self.site_names, (str, bytes)):
+            raise TypeError("Scene tensor read site_names must be a sequence of strings")
         sensors = tuple(self.sensor_names)
         bodies = tuple(self.body_names)
         fields = tuple(self.body_fields)
+        sites = tuple(self.site_names)
         if not sensors and not bodies:
             # Generic joint observations request the entity's packed qpos/qvel
             # packet without named sensors or body-projected state. This is a
             # state-only request and remains valid for a runtime read phase.
             pass
-        for label, names in (("sensor", sensors), ("body", bodies)):
+        for label, names in (("sensor", sensors), ("body", bodies), ("site", sites)):
             if any(not isinstance(name, str) or not name for name in names):
                 raise TypeError(f"Scene tensor read {label} names must be non-empty strings")
             if len(set(names)) != len(names):
@@ -320,6 +363,7 @@ class SceneTensorReadSpec:
         object.__setattr__(self, "sensor_names", sensors)
         object.__setattr__(self, "body_names", bodies)
         object.__setattr__(self, "body_fields", fields)
+        object.__setattr__(self, "site_names", sites)
 
 
 @dataclass(frozen=True)
@@ -349,6 +393,52 @@ class SceneBodyPairContactReadSpec:
         object.__setattr__(self, "sensor_names", names)
 
 
+@dataclass(frozen=True)
+class _SitePhaseLayout:
+    """One entity's site rows resolved against the compiled phase packet."""
+
+    frames: EntitySiteFrames
+    parents: tuple[str, ...]
+    rows: torch.Tensor
+    axis_rows: torch.Tensor | None
+    static: torch.Tensor | None
+
+
+def _site_state_from_parent_bodies(
+    parent_fields: Mapping[str, torch.Tensor],
+    *,
+    rows: torch.Tensor,
+    pos: torch.Tensor,
+    quat: torch.Tensor,
+    static: torch.Tensor | None,
+) -> dict[str, torch.Tensor]:
+    """Rigidly transfer owning-body link state to each site origin.
+
+    Tracked body velocity is the world-frame velocity of the link origin, so
+    ``v_site = v_body + w x (p_site - p_body)`` is exact. Static sites keep
+    their constant world frame and zero velocity.
+    """
+    body_pos = parent_fields["pos_w"].index_select(1, rows)
+    body_quat = parent_fields["quat_w"].index_select(1, rows)
+    offset = quat_apply(body_quat, pos)
+    state = {
+        "pos_w": body_pos + offset,
+        "quat_w": quat_mul(body_quat, quat),
+        "lin_vel_w": parent_fields["lin_vel_w"].index_select(1, rows)
+        + torch.cross(parent_fields["ang_vel_w"].index_select(1, rows), offset, dim=-1),
+        "ang_vel_w": parent_fields["ang_vel_w"].index_select(1, rows),
+    }
+    if static is None:
+        return state
+    dynamic = ~static
+    return {
+        "pos_w": torch.where(dynamic, state["pos_w"], pos),
+        "quat_w": torch.where(dynamic, state["quat_w"], quat),
+        "lin_vel_w": torch.where(dynamic, state["lin_vel_w"], 0.0),
+        "ang_vel_w": torch.where(dynamic, state["ang_vel_w"], 0.0),
+    }
+
+
 class SceneTensorReadPlan:
     """Phase-scoped packed tensor reads for one ``EntityScene``.
 
@@ -375,6 +465,7 @@ class SceneTensorReadPlan:
         host_plan: HostBridgeTransferPlan | None,
         body_pair_contact_names: Mapping[str, tuple[str, ...]],
         body_pair_contact_batches: Mapping[str, BodyPairContactBatch] | None = None,
+        site_names: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         self._scene = scene
         self._device = torch.device(device)
@@ -384,6 +475,17 @@ class SceneTensorReadPlan:
         self._body_fields = MappingProxyType(dict(body_fields))
         self._host_plan_value = host_plan
         self._packet_names = packet_names
+        self._packet_body_axes = MappingProxyType(dict(packet_body_axes))
+        self._packet_body_blocks = packet_body_blocks
+        self._site_names = MappingProxyType(
+            {name: names for name, names in (site_names or {}).items() if names}
+        )
+        self._site_layouts = {
+            entity_name: self._compile_site_layout(
+                entity_name, names, packet_body_blocks=packet_body_blocks
+            )
+            for entity_name, names in self._site_names.items()
+        }
         owners = dict(packet_sensor_owners)
         if not packet_body_blocks:
             for entity_name, body_names_value in self._body_names.items():
@@ -393,9 +495,11 @@ class SceneTensorReadPlan:
                             continue
                         name = prefix + body_name
                         owners.setdefault(name, entity_name)
+            for entity_name, layout in self._site_layouts.items():
+                for body_name in layout.parents:
+                    for prefix in _TRACKED_BODY_SENSOR_PREFIXES.values():
+                        owners.setdefault(prefix + body_name, entity_name)
         self._packet_sensor_owners = MappingProxyType(owners)
-        self._packet_body_axes = MappingProxyType(dict(packet_body_axes))
-        self._packet_body_blocks = packet_body_blocks
         self._aggregate_body_views: dict[str, EntityTensorBodyStateView] = {}
         self._joint_column_indices: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
         self._packet_body_index_cache: dict[
@@ -459,6 +563,174 @@ class SceneTensorReadPlan:
     def body_pair_contact_names(self) -> Mapping[str, tuple[str, ...]]:
         """Return each entity's immutable ordered body-pair contact request."""
         return self._body_pair_contact_names
+
+    @property
+    def site_names(self) -> Mapping[str, tuple[str, ...]]:
+        """Return the immutable site order compiled for each entity."""
+        return self._site_names
+
+    def _compile_site_layout(
+        self, entity_name: str, names: tuple[str, ...], *, packet_body_blocks: bool
+    ) -> _SitePhaseLayout:
+        owner = self._entities[entity_name]
+        frames = owner.data.site_frames(self._device)
+        if frames.site_names != names:
+            raise ValueError(
+                f"Entity '{entity_name}' site frames {frames.site_names} do not match the "
+                f"compiled site request {names}"
+            )
+        # From here on a read phase, not the cold construction probe, owns the
+        # published values.
+        owner.data._arm_site_state()
+        static = [bool(value) for value in frames.static.tolist()]
+        parents = tuple(
+            dict.fromkeys(
+                body_name
+                for body_name, is_static in zip(frames.body_names, static, strict=True)
+                if not is_static
+            )
+        )
+        axis_rows = None
+        if parents and packet_body_blocks:
+            axis = self._packet_body_axes[_TENSOR_BODY_PACKET_FIELDS["pos_w"]]
+            positions = {name: index for index, name in enumerate(axis)}
+            qualified = [_packet_body_name(entity_name, name) for name in parents]
+            missing = [name for name in qualified if name not in positions]
+            if missing:
+                raise ValueError(
+                    f"Entity '{entity_name}' site owning bodies {missing} were not compiled "
+                    f"into the packed body read; compiled={list(axis)}"
+                )
+            axis_rows = torch.tensor(
+                [positions[name] for name in qualified], dtype=torch.int64, device=self._device
+            )
+        return _SitePhaseLayout(
+            frames=frames,
+            parents=parents,
+            rows=torch.tensor(
+                [
+                    0 if is_static else parents.index(body_name)
+                    for body_name, is_static in zip(frames.body_names, static, strict=True)
+                ],
+                dtype=torch.int64,
+                device=self._device,
+            ),
+            axis_rows=axis_rows,
+            static=frames.static.unsqueeze(1) if any(static) else None,
+        )
+
+    def site_tensor_view(
+        self, entity: "str | Entity", site_names: Sequence[str] | None = None
+    ) -> EntityTensorSiteStateView:
+        """Return entity-ordered world-frame site state from the phase packet.
+
+        ``site_names`` selects a subset of the compiled site order; ``None``
+        returns every compiled site. The tensors are stable phase carriers and
+        are valid until the next phase refresh, invalidation, or close. An
+        entity without compiled sites returns empty ``(num_envs, 0, ...)``.
+        """
+        self._require_open()
+        owner = self._require_entity(entity)
+        compiled = self._site_names.get(owner.name, ())
+        if site_names is None:
+            requested = compiled
+        else:
+            if isinstance(site_names, (str, bytes)):
+                raise TypeError(
+                    f"Entity '{owner.name}' tensor site names must be a sequence of strings"
+                )
+            requested = tuple(site_names)
+            if any(not isinstance(name, str) or not name for name in requested):
+                raise TypeError(
+                    f"Entity '{owner.name}' tensor site names must be non-empty strings"
+                )
+            if len(set(requested)) != len(requested):
+                raise ValueError(
+                    f"Entity '{owner.name}' tensor site names must be unique: {requested}"
+                )
+            missing = [name for name in requested if name not in set(compiled)]
+            if missing:
+                raise ValueError(
+                    f"Entity '{owner.name}' tensor sites {missing} were not compiled into "
+                    f"the packed read; compiled={list(compiled)}"
+                )
+        if owner.name not in self._site_layouts:
+            empty = {
+                field: torch.empty(
+                    (self._scene._backend.num_envs, 0, width),
+                    dtype=torch.float32,
+                    device=self._device,
+                )
+                for field, width in _TENSOR_SITE_FIELD_WIDTHS.items()
+            }
+            return EntityTensorSiteStateView(site_names=(), **empty)
+        published = owner.data._site_carrier_view()
+        if requested == published.site_names:
+            return published
+        columns = torch.tensor(
+            [published.site_names.index(name) for name in requested],
+            dtype=torch.int64,
+            device=self._device,
+        )
+        return EntityTensorSiteStateView(
+            site_names=requested,
+            pos_w=published.pos_w.index_select(1, columns),
+            quat_w=published.quat_w.index_select(1, columns),
+            lin_vel_w=published.lin_vel_w.index_select(1, columns),
+            ang_vel_w=published.ang_vel_w.index_select(1, columns),
+        )
+
+    def _site_parent_fields(self, layout: _SitePhaseLayout) -> dict[str, torch.Tensor]:
+        """Gather the owning bodies' four link-state blocks from the phase packet."""
+        if self._packet_body_blocks:
+            fields: dict[str, torch.Tensor] = {}
+            for field in _TENSOR_BODY_FIELD_ORDER:
+                packet_name = _TENSOR_BODY_PACKET_FIELDS[field]
+                axis = self._packet_body_axes[packet_name]
+                block = self._packet[packet_name].unflatten(
+                    1, (len(axis), _TENSOR_SENSOR_WIDTHS[field])
+                )
+                fields[field] = block.index_select(1, cast(torch.Tensor, layout.axis_rows))
+            return fields
+        return {
+            field: torch.stack([self._packet[prefix + name] for name in layout.parents], dim=1)
+            for field, prefix in _TENSOR_BODY_SENSOR_FIELDS
+        }
+
+    def _publish_site_states(self) -> None:
+        """Write each compiled entity's site state into its stable phase carrier.
+
+        The carrier is allocated once by the entity and written in place, so
+        graph capture records fixed addresses exactly like the device-resident
+        body blocks.
+        """
+        num_envs = self._scene._backend.num_envs
+        for entity_name, layout in self._site_layouts.items():
+            frames = layout.frames
+            if layout.parents:
+                state = _site_state_from_parent_bodies(
+                    self._site_parent_fields(layout),
+                    rows=layout.rows,
+                    pos=frames.pos,
+                    quat=frames.quat,
+                    static=layout.static,
+                )
+            else:
+                state = {
+                    "pos_w": frames.pos.unsqueeze(0).expand(num_envs, -1, -1),
+                    "quat_w": frames.quat.unsqueeze(0).expand(num_envs, -1, -1),
+                    "lin_vel_w": torch.zeros(
+                        (num_envs, len(frames.site_names), 3), device=self._device
+                    ),
+                    "ang_vel_w": torch.zeros(
+                        (num_envs, len(frames.site_names), 3), device=self._device
+                    ),
+                }
+            data = self._entities[entity_name].data
+            carrier = data._site_carrier_view()
+            for field in _TENSOR_SITE_FIELD_WIDTHS:
+                getattr(carrier, field).copy_(state[field])
+            data._publish_site_state()
 
     def ray_pose_view(
         self, entity: "str | Entity", body_names: Sequence[str] | None = None
@@ -574,6 +846,8 @@ class SceneTensorReadPlan:
         self._packet = MappingProxyType({})
         self._contact_reads_ready = False
         self._refreshed = False
+        for entity_name in self._site_layouts:
+            self._entities[entity_name].data._invalidate_site_state()
 
     def body_pair_contact_view(
         self, entity: "str | Entity", names: Sequence[str]
@@ -1071,6 +1345,8 @@ class SceneTensorReadPlan:
             self._contact_reads_ready = False
             self._packet_body_index_cache.clear()
             self._packet = MappingProxyType({})
+            for entity_name in self._site_layouts:
+                self._entities[entity_name].data._invalidate_site_state()
             self._refreshed = False
             self._closed = True
 
@@ -1078,6 +1354,7 @@ class SceneTensorReadPlan:
     def _aggregate_packet_body_axes(
         body_names: Mapping[str, tuple[str, ...]],
         body_fields: Mapping[str, set[str] | tuple[str, ...]],
+        site_parents: Mapping[str, tuple[str, ...]] | None = None,
     ) -> dict[str, tuple[str, ...]]:
         axes: dict[str, tuple[str, ...]] = {}
         for entity_name, names in body_names.items():
@@ -1091,6 +1368,18 @@ class SceneTensorReadPlan:
                     *(
                         _packet_body_name(entity_name, body_name)
                         for body_name in names
+                        if _packet_body_name(entity_name, body_name) not in axis
+                    ),
+                )
+        # Site state needs all four link-state blocks of every owning body.
+        for entity_name, parents in (site_parents or {}).items():
+            for packet_name in _TENSOR_BODY_PACKET_FIELDS.values():
+                axis = axes.setdefault(packet_name, ())
+                axes[packet_name] = (
+                    *axis,
+                    *(
+                        _packet_body_name(entity_name, body_name)
+                        for body_name in parents
                         if _packet_body_name(entity_name, body_name) not in axis
                     ),
                 )
@@ -1228,6 +1517,7 @@ class SceneTensorReadPlan:
         self._packet = MappingProxyType(packet)
         self._aggregate_body_views.clear()
         self._refreshed = True
+        self._publish_site_states()
 
     def _require_open(self) -> None:
         if self._closed:
@@ -1319,6 +1609,7 @@ class EntityData:
         body_ids: np.ndarray | None,
         root_body_name: str | None,
         body_names: tuple[str, ...] | None,
+        site_names: tuple[str, ...] | None,
         actuator_ids: np.ndarray | None,
         actuator_ctrl_range: np.ndarray | None,
         control_buffer: np.ndarray | torch.Tensor | None,
@@ -1357,6 +1648,14 @@ class EntityData:
         self._body_state_key = _state_selector_key(body_ids)
         self._root_body_name = root_body_name
         self._body_names = body_names
+        self._site_names = site_names
+        self._site_frames: dict[torch.device, EntitySiteFrames] = {}
+        self._site_frame_error: str | None = None
+        self._site_frame_device: torch.device | None = None
+        self._site_carrier: EntityTensorSiteStateView | None = None
+        self._site_state_armed = False
+        self._site_state_ready = False
+        self._empty_site_state: dict[int, torch.Tensor] = {}
         self._actuator_ids = actuator_ids
         self._actuator_ctrl_range = actuator_ctrl_range
         self._control_buffer = control_buffer
@@ -1686,6 +1985,158 @@ class EntityData:
         """Body world angular velocity host adapter (backend/test-only)."""
         names = self._require(self._body_names, "body state")
         return self._tracked_table("ang_vel_w", names)
+
+    def site_frames(self, device: str | torch.device) -> EntitySiteFrames:
+        """Return the immutable site-to-owning-body frames as cached tensors.
+
+        Frames come from the public ``SimBackend.get_ray_site_frames`` contract
+        on the cold path, in the declared ``site_names`` order. An entity that
+        declares no sites returns empty frames without a backend read.
+        """
+        resolved = torch.device(device)
+        if resolved.type == "cuda" and resolved.index is None:
+            resolved = torch.device("cuda", index=torch.cuda.current_device())
+        cached = self._site_frames.get(resolved)
+        if cached is not None:
+            return cached
+        names = self._site_names or ()
+        empty = EntitySiteFrames(
+            site_names=(),
+            body_names=(),
+            pos=torch.empty((0, 3), dtype=torch.float32, device=resolved),
+            quat=torch.empty((0, 4), dtype=torch.float32, device=resolved),
+            static=torch.empty((0,), dtype=torch.bool, device=resolved),
+        )
+        if not names:
+            self._site_frames[resolved] = empty
+            return empty
+        try:
+            frames = self._backend.get_ray_site_frames(names)
+        except (AttributeError, NotImplementedError) as exc:
+            self._site_frame_error = (
+                f"Entity '{self._entity_name}' data capability 'site frames' is unavailable "
+                f"on backend '{self._backend_type}': {exc}"
+            )
+            raise NotImplementedError(self._site_frame_error) from exc
+        by_name = {frame.site_name: frame for frame in frames}
+        missing = [name for name in names if name not in by_name]
+        if missing or len(by_name) != len(names):
+            raise ValueError(
+                f"Entity '{self._entity_name}' site frames on backend "
+                f"'{self._backend_type}' returned {tuple(by_name)}; expected {names}"
+            )
+        ordered = [by_name[name] for name in names]
+        static = [frame.body_name == _STATIC_SITE_BODY_NAME for frame in ordered]
+        value = EntitySiteFrames(
+            site_names=names,
+            body_names=tuple(frame.body_name for frame in ordered),
+            pos=torch.as_tensor(
+                np.asarray([frame.pos for frame in ordered], dtype=np.float32),
+                device=resolved,
+            ),
+            quat=torch.as_tensor(
+                np.asarray([frame.quat for frame in ordered], dtype=np.float32),
+                device=resolved,
+            ),
+            static=torch.as_tensor(static, dtype=torch.bool, device=resolved),
+        )
+        self._site_frames[resolved] = value
+        if self._site_carrier is None:
+            self._site_frame_device = resolved
+        return value
+
+    def _site_tensor_device(self) -> torch.device | None:
+        if self._site_carrier is not None:
+            return self._site_carrier.pos_w.device
+        return self._site_frame_device or self._tensor_control_device()
+
+    def _site_carrier_view(self) -> EntityTensorSiteStateView:
+        """Return the zero-valued cold carrier that the read phase writes in place.
+
+        Manager construction probes term shapes before the scene read plan is
+        compiled; the same carrier later carries every published phase, so
+        tensor identity never changes across that transition.
+        """
+        carrier = self._site_carrier
+        if carrier is None:
+            count = len(self._site_names or ())
+            device = self._site_tensor_device()
+            carrier = EntityTensorSiteStateView(
+                site_names=self._site_names or (),
+                pos_w=torch.zeros(
+                    (self._backend.num_envs, count, 3), dtype=torch.float32, device=device
+                ),
+                quat_w=torch.zeros(
+                    (self._backend.num_envs, count, 4), dtype=torch.float32, device=device
+                ),
+                lin_vel_w=torch.zeros(
+                    (self._backend.num_envs, count, 3), dtype=torch.float32, device=device
+                ),
+                ang_vel_w=torch.zeros(
+                    (self._backend.num_envs, count, 3), dtype=torch.float32, device=device
+                ),
+            )
+            self._site_carrier = carrier
+        return carrier
+
+    def _arm_site_state(self) -> None:
+        """Let the compiled read plan own site values from now on (cold path)."""
+        self._site_state_armed = True
+        self._site_state_ready = False
+
+    def _publish_site_state(self) -> None:
+        self._site_state_ready = True
+
+    def _invalidate_site_state(self) -> None:
+        self._site_state_ready = False
+
+    def _site_state(self, field: str) -> torch.Tensor:
+        width = _TENSOR_SITE_FIELD_WIDTHS[field]
+        if not self._site_names:
+            empty = self._empty_site_state.get(width)
+            if empty is None:
+                empty = torch.empty(
+                    (self._backend.num_envs, 0, width),
+                    dtype=torch.float32,
+                    device=self._site_tensor_device(),
+                )
+                self._empty_site_state[width] = empty
+            return empty
+        if self._site_frame_error is not None:
+            raise NotImplementedError(self._site_frame_error)
+        if self._site_state_armed and not self._site_state_ready:
+            raise RuntimeError(
+                f"Entity '{self._entity_name}' site state must be published by a refreshed scene "
+                "tensor read phase; refresh the plan before reading"
+            )
+        return getattr(self._site_carrier_view(), field)
+
+    @property
+    def site_pos_w(self) -> torch.Tensor:
+        """World-frame site positions in ``site_names`` order, shape ``(B, S, 3)``.
+
+        Values are the scene read phase's published carrier. Before a scene
+        tensor read plan is compiled the carrier is zero-valued, which serves
+        Manager construction-time shape probes; afterwards an unrefreshed phase
+        fails closed. Entities that declare no sites return an empty
+        ``(B, 0, 3)`` tensor.
+        """
+        return self._site_state("pos_w")
+
+    @property
+    def site_quat_w(self) -> torch.Tensor:
+        """World-frame site orientations (wxyz) in ``site_names`` order, ``(B, S, 4)``."""
+        return self._site_state("quat_w")
+
+    @property
+    def site_lin_vel_w(self) -> torch.Tensor:
+        """World-frame velocity of each site origin in ``site_names`` order, ``(B, S, 3)``."""
+        return self._site_state("lin_vel_w")
+
+    @property
+    def site_ang_vel_w(self) -> torch.Tensor:
+        """World-frame site angular velocity in ``site_names`` order, ``(B, S, 3)``."""
+        return self._site_state("ang_vel_w")
 
     def write_ctrl(
         self,
@@ -2138,6 +2589,7 @@ class Entity:
             body_ids=body_ids,
             root_body_name=cfg.root_body_name,
             body_names=self._body_names,
+            site_names=self._site_names,
             actuator_ids=actuator_ids,
             actuator_ctrl_range=actuator_ctrl_range,
             control_buffer=control_buffer,
@@ -4940,6 +5392,7 @@ class EntityScene(Mapping[str, Entity]):
         per_entity_sensors: dict[str, tuple[str, ...]] = {}
         per_entity_bodies: dict[str, tuple[str, ...]] = {}
         per_entity_body_fields: dict[str, set[str]] = {}
+        per_entity_sites: dict[str, tuple[str, ...]] = {}
         request_owners: dict[str, str] = {}
         for spec in normalized:
             try:
@@ -4965,6 +5418,18 @@ class EntityScene(Mapping[str, Entity]):
             per_entity_bodies[spec.entity] = (*bodies, *spec.body_names)
             if spec.body_names:
                 fields.update(spec.body_fields)
+            if spec.site_names:
+                sites = per_entity_sites.setdefault(spec.entity, ())
+                per_entity_sites[spec.entity] = (*sites, *spec.site_names)
+        for entity_name, sites in per_entity_sites.items():
+            declared = entities[entity_name]._site_names or ()
+            missing = [name for name in sites if name not in set(declared)]
+            if missing:
+                raise ValueError(
+                    f"Entity '{entity_name}' tensor sites {missing} are not declared; "
+                    f"available={list(declared)}"
+                )
+            per_entity_sites[entity_name] = tuple(dict.fromkeys(sites))
 
         body_pair_entities: dict[str, Entity] = {}
         body_pair_contact_names: dict[str, tuple[str, ...]] = {}
@@ -5014,36 +5479,72 @@ class EntityScene(Mapping[str, Entity]):
 
         capabilities = self._backend.get_tensor_capabilities()
         self._validate_tensor_read_capabilities(capabilities, resolved_device)
+        # Site owning bodies resolve on the materialized backend, so they join
+        # the packed read after the declared body selectors.
+        site_parents: dict[str, tuple[str, ...]] = {}
+        for entity_name, sites in per_entity_sites.items():
+            if not sites:
+                continue
+            frames = entities[entity_name].data.site_frames(resolved_device)
+            site_parents[entity_name] = tuple(
+                dict.fromkeys(
+                    body_name
+                    for body_name, is_static in zip(
+                        frames.body_names, frames.static.tolist(), strict=True
+                    )
+                    if not is_static
+                )
+            )
+        sites_request_body_state = any(site_parents.values())
         host_plan: HostBridgeTransferPlan | None = None
         host_body_blocks = False
         host_sensor_packet_names: tuple[str, ...] | None = None
         sensor_packet_names = self._aggregate_tensor_read_names(tuple(entities), per_entity_sensors)
-        requested_body_fields = any(expanded_bodies.values())
+        requested_body_fields = any(expanded_bodies.values()) or sites_request_body_state
         packet_body_blocks = False
         if capabilities.execution is TensorExecution.DEVICE_RESIDENT and requested_body_fields:
             packet_body_blocks = bool(getattr(capabilities, "tracked_body_views", False))
         packet_names = self._aggregate_tensor_read_names(
             tuple(entities), per_entity_sensors, expanded_bodies, per_entity_body_fields
         )
+        if sites_request_body_state:
+            packet_names = (
+                *packet_names,
+                *self._site_parent_sensor_names(site_parents, set(packet_names)),
+            )
         packet_body_axes: dict[str, tuple[str, ...]] = {}
         packet_body_names = tuple(
             _TENSOR_BODY_PACKET_FIELDS[field]
             for field in _TENSOR_BODY_FIELD_ORDER
-            if any(field in fields for fields in per_entity_body_fields.values())
+            if sites_request_body_state
+            or any(field in fields for fields in per_entity_body_fields.values())
         )
         if packet_body_blocks:
             packet_body_axes = SceneTensorReadPlan._aggregate_packet_body_axes(
-                expanded_bodies, per_entity_body_fields
+                expanded_bodies, per_entity_body_fields, site_parents
             )
             packet_names = (*sensor_packet_names, *packet_body_names)
+        if sites_request_body_state:
+            self._validate_site_parent_tracking(
+                entities,
+                site_parents,
+                packet_body_blocks=packet_body_blocks,
+                device=resolved_device,
+            )
         if capabilities.execution is TensorExecution.HOST_BRIDGE:
             host_body_blocks = {"body_names", "body_fields"}.issubset(
                 inspect.signature(TensorIOSpec).parameters
             )
             native_body_names: tuple[str, ...] = ()
-            host_pose_only_blocks = host_body_blocks and all(
-                not (set(fields) - set(_TENSOR_POSE_BODY_FIELDS))
-                for fields in per_entity_body_fields.values()
+            # Site velocities need the owning bodies' velocity sensors, so a
+            # site request can never use the pose-only host body blocks.
+            host_pose_only_blocks = (
+                host_body_blocks
+                and not sites_request_body_state
+                and all(
+                    not (set(fields) - set(_TENSOR_POSE_BODY_FIELDS))
+                    for fields in per_entity_body_fields.values()
+                )
             )
             if host_pose_only_blocks and any(expanded_bodies.values()):
                 packet_body_blocks = True
@@ -5141,7 +5642,74 @@ class EntityScene(Mapping[str, Entity]):
             host_plan=host_plan,
             body_pair_contact_names=body_pair_contact_names,
             body_pair_contact_batches=body_pair_batches,
+            site_names=per_entity_sites,
         )
+
+    @staticmethod
+    def _site_parent_sensor_names(
+        site_parents: Mapping[str, tuple[str, ...]], compiled: set[str]
+    ) -> tuple[str, ...]:
+        """Canonical link-state sensors of every dynamic site owning body."""
+        names: list[str] = []
+        for parents in site_parents.values():
+            for body_name in parents:
+                for prefix in _TRACKED_BODY_SENSOR_PREFIXES.values():
+                    name = prefix + body_name
+                    if name not in compiled:
+                        compiled.add(name)
+                        names.append(name)
+        return tuple(names)
+
+    def _validate_site_parent_tracking(
+        self,
+        entities: Mapping[str, Entity],
+        site_parents: Mapping[str, tuple[str, ...]],
+        *,
+        packet_body_blocks: bool,
+        device: torch.device,
+    ) -> None:
+        """Fail closed at compile time when a site's owning body is not tracked."""
+        for entity_name, parents in site_parents.items():
+            if not parents:
+                continue
+            owner = entities[entity_name]
+            detail = ""
+            if packet_body_blocks:
+                untracked: tuple[str, ...] = ()
+                for body_name in parents:
+                    try:
+                        self._backend.get_tracked_body_views((body_name,), device=device)
+                    except (
+                        AttributeError,
+                        KeyError,
+                        TypeError,
+                        ValueError,
+                        NotImplementedError,
+                    ) as exc:
+                        untracked = (*untracked, body_name)
+                        detail = f": {exc}"
+                if not untracked:
+                    continue
+            else:
+                try:
+                    sensor_names = set(self._backend.get_sensor_names())
+                except (AttributeError, NotImplementedError) as exc:
+                    raise owner._capability_error("site tensor read", str(exc)) from exc
+                untracked = tuple(
+                    body_name
+                    for body_name in parents
+                    if any(
+                        prefix + body_name not in sensor_names
+                        for prefix in _TRACKED_BODY_SENSOR_PREFIXES.values()
+                    )
+                )
+                if not untracked:
+                    continue
+            raise NotImplementedError(
+                f"Entity '{entity_name}' site owning bodies {list(untracked)} are not tracked "
+                f"on backend '{self._backend.backend_type}'{detail}; site state needs the link "
+                "state of every owning body, so widen SceneCfg.tracked_body_names or leave it unset"
+            )
 
     @staticmethod
     def _normalize_tensor_body_request(
@@ -5327,8 +5895,10 @@ __all__ = [
     "EntityCfg",
     "EntityData",
     "EntityScene",
+    "EntitySiteFrames",
     "EntityTensorBodyStateView",
     "EntityTensorSensorViews",
+    "EntityTensorSiteStateView",
     "EntityTensorStateView",
     "SceneTensorReadPlan",
     "SceneTensorPoseView",

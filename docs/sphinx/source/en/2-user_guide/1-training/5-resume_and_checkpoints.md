@@ -5,16 +5,24 @@ Checkpoint selection is controlled by algorithm-level fields. Use
 
 ## Resume Training
 
-PPO/APPO resume from `algo.load_run` directly. Use a run id or `-1` for the
-latest run in the relevant log directory:
+PPO and APPO resume only when `algo.load_run` makes an explicit selection other
+than `-1` (normally a run id). Their default `algo.load_run=-1` means no
+training resume; it does not mean "resume the latest run." For example:
 
 ```bash
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
-  algo.load_run=-1 \
+  algo.load_run=2026-10-05_14-28-04_mujoco \
   training.no_play=true
 ```
 
-Off-policy algorithms (SAC/FlashSAC/WarpSAC) keep resume opt-in so that the
+PPO restores its RSL-RL runner state, including logger progress and any
+supported environment training state described below. APPO restores the actor,
+critic, and optimizer from its own checkpoint format, then synchronizes the
+target actor from the restored actor instead of restoring the previous target
+actor state. It starts a new run at iteration 1 with new logging progress and
+does not restore the rollout ring, environment state, or RNG state.
+
+Off-policy algorithms (SAC/FlashSAC) keep resume opt-in so that the
 `algo.load_run=-1` default can never turn a fresh launch into an accidental
 resume. Set `algo.resume=true` and select the checkpoint with `algo.load_run`
 (run id or `-1` for the latest run) plus optional `algo.checkpoint`
@@ -22,7 +30,6 @@ resume. Set `algo.resume=true` and select the checkpoint with `algo.load_run`
 
 ```bash
 uv run train --algo flashsac --task g1_motion_tracking --sim mjwarp \
-  --profile <owner-profile> \
   algo.resume=true \
   algo.load_run=2026-10-05_14-28-04_mjwarp \
   training.no_play=true
@@ -38,12 +45,14 @@ is not restored.
 
 ## Checkpoint Format Support Boundary
 
-PPO/APPO resume loads UniLab-patched rsl-rl checkpoints. A supported
-checkpoint carries `unilab_logger_state` (the logger `tot_time` /
-`tot_timesteps` counters, required) and, when the task environment publishes
-versioned training state, a matching `unilab_env_training_state`. UniLab has
-written both keys since the resume-state patch (issue #441, shipped since
-v1.0.0), and new checkpoints keep writing them unchanged.
+PPO resume loads UniLab-patched RSL-RL checkpoints. A supported PPO checkpoint
+carries `unilab_logger_state` (the logger `tot_time` / `tot_timesteps`
+counters, required) and, when the task environment publishes versioned
+training state, a matching `unilab_env_training_state`. UniLab has written
+both keys since the resume-state patch (issue #441, shipped since v1.0.0),
+and new checkpoints keep writing them unchanged. These keys and the
+fail-closed rules below are specific to PPO, not APPO's native checkpoint
+format.
 
 Starting with the first UniLab release after 1.3.5 that includes issue #2416,
 loading fails closed:

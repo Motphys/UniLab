@@ -26,7 +26,8 @@ deploy-side contract checks.
 :link-type: doc
 :class-card: sd-shadow-md
 
-Switch the same task between MuJoCo and Motrix without retraining from scratch.
+Move between supported backends through owner YAMLs, then validate policy I/O,
+physics, rewards, and playback separately.
 :::
 
 :::{grid-item-card} 🔁 Framework Migration
@@ -34,7 +35,7 @@ Switch the same task between MuJoCo and Motrix without retraining from scratch.
 :link-type: doc
 :class-card: sd-shadow-md
 
-Bring tasks over from Isaac Lab / Legged Gym / rsl_rl / skrl.
+Bring tasks over from Isaac Lab / Legged Gym / rsl_rl / skrl / unilab-rl.
 :::
 
 ::::
@@ -98,7 +99,7 @@ Symptom → cause → fix cookbook.
 
 ---
 
-## 🔀 Sim → Sim (MuJoCo ↔ Motrix)
+## 🔀 Sim → Sim
 
 ::::{grid} 1 1 2 3
 :gutter: 3
@@ -106,11 +107,13 @@ Symptom → cause → fix cookbook.
 :::{grid-item-card} 🤔 Backend swap
 :link: 2-sim_to_sim/1-backend_swap
 :link-type: doc
+Select an owner with `--algo`, `--task`, and `--sim`.
 :::
 
 :::{grid-item-card} 📝 Owner YAML swap
 :link: 2-sim_to_sim/2-owner_yaml_swap
 :link-type: doc
+Add a backend leaf without cross-backend inheritance.
 :::
 
 :::{grid-item-card} 🔬 Contact & friction alignment
@@ -123,7 +126,7 @@ Symptom → cause → fix cookbook.
 :link-type: doc
 :::
 
-:::{grid-item-card} 🎞 Playback differences
+:::{grid-item-card} 🎞 Playback & snapshots
 :link: 2-sim_to_sim/5-playback_and_snapshot_differences
 :link-type: doc
 :::
@@ -131,6 +134,12 @@ Symptom → cause → fix cookbook.
 :::{grid-item-card} 🚫 Known capability gaps
 :link: 2-sim_to_sim/6-capability_gaps
 :link-type: doc
+:::
+
+:::{grid-item-card} 🛡 Cross-backend config guard
+:link: 2-sim_to_sim/7-config_guard
+:link-type: doc
+Validate the training-time policy contract before checkpoint playback.
 :::
 
 ::::
@@ -145,7 +154,7 @@ Symptom → cause → fix cookbook.
 :::{grid-item-card} From **Isaac Lab**
 :link: 3-framework_migration/1-from_isaac_lab
 :link-type: doc
-GPU-resident → CPU + shared-mem.
+Manager-Based terms → Torch runtime and Hydra owners.
 :::
 
 :::{grid-item-card} From **Legged Gym**
@@ -157,7 +166,7 @@ Class-based env → Manager-Based TorchEnv.
 :::{grid-item-card} From **rsl_rl**
 :link: 3-framework_migration/3-from_rsl_rl
 :link-type: doc
-Trainer split: collector + learner.
+Direct upstream `OnPolicyRunner` integration; APPO is a separate algorithm.
 :::
 
 :::{grid-item-card} From **skrl**
@@ -176,6 +185,12 @@ Side-by-side field map.
 :link: 3-framework_migration/6-reward_porting
 :link-type: doc
 Common reward terms in UniLab style.
+:::
+
+:::{grid-item-card} From **unilab-rl**
+:link: 3-framework_migration/7-from_unilab_rl
+:link-type: doc
+Move `uni_rl` imports and installations to `unilab.rl` and the `unirl` extra.
 :::
 
 ::::

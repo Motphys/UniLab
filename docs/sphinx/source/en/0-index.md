@@ -182,7 +182,7 @@ flowchart LR
   env --> backend["SimBackend<br/>unisim-core adapters"]
   env --> factory["EnvFactory contract"]
   factory --> runtime["Runner / IPC<br/>unilab.rl async runtime"]
-  runtime --> learner["Learner<br/>PPO / APPO / SAC"]
+  runtime --> learner["Learner<br/>PPO / APPO / SAC / FlashSAC"]
 ```
 
 The load-bearing contracts are documented in
@@ -197,8 +197,8 @@ committed benchmark manifest or separate recommendation metadata.
 
 | Robot / task family | Algorithm paths with repo evidence | Backend evidence |
 | --- | --- | --- |
-| Go2 joystick | PPO, FlashSAC | PPO has tested MuJoCo and Motrix rows. FlashSAC has MuJoCo owner YAMLs for `go2_joystick_flat`. |
-| G1 reference locomotion / tracking | PPO, APPO, SAC | PPO, APPO, and SAC include committed MuJoCo and Motrix owner YAMLs for retained G1 tasks. |
+| Go2 joystick | PPO, APPO, FlashSAC | PPO and APPO have tested MuJoCo and Motrix rows. FlashSAC has a tested MuJoCo row for `go2_joystick_flat`. |
+| G1 reference locomotion / tracking | PPO, APPO, SAC, FlashSAC | All four algorithm paths include committed MuJoCo and Motrix owner YAMLs for retained G1 tasks. |
 
 Unitree production task families are maintained in `unitree_rl_unilab` and are
 not counted as core repository evidence.

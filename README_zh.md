@@ -100,18 +100,28 @@ uv run --extra genesis eval --algo flashsac --task g1_motion_tracking --sim gene
 ```
 
 使用 MPS 时，先为每张选中的 GPU 手动启动服务，在训练命令后追加
-`training.cuda_process_sharing=mps`，训练结束后再手动关闭。例如 GPU 0、1：
+`training.cuda_process_sharing=mps`，训练结束后再手动关闭。
+`uv run uni-cumps status` 可随时列出可见 GPU 和所有已登记服务。例如 GPU 0、1：
 
 ```bash
+uv run uni-cumps status                    # 可见 GPU + 已登记服务
 uv run uni-cumps start --gpus 0 --name train-gpu0 --daemon
 uv run uni-cumps start --gpus 1 --name train-gpu1 --daemon
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp \
   training.cuda_process_sharing=mps
 # 执行训练，等训练进程退出后，仅关闭上述服务。
-uv run uni-cumps stop --name train-gpu0
-uv run uni-cumps stop --name train-gpu1
+uv run uni-cumps stop --name train-gpu0    # 或：stop --gpus 0
+uv run uni-cumps stop --name train-gpu1    # 或：stop --gpus 1
 ```
+
+`stop` 可按 `--name`、`--gpus` 选择，或在恰好有一个存活服务时隐式选择；
+`stop --all` 会停止当前用户在这台主机上的所有已登记服务。启动时若不指定
+`--name`，服务名为 `gpu-<full-uuid>`；`status` 会打印每个已登记名称及其 GPU。
+UniLab 只停止自己登记的服务（记录位于 `~/.cache/unilab/cuda-mps/`）。如果控制
+daemon 比其记录存活更久，请手动退出，例如
+`echo quit | CUDA_MPS_PIPE_DIRECTORY=/tmp/uni-cumps/<name>/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/uni-cumps/<name>/log nvidia-cuda-mps-control`，
+然后删除对应的 `/tmp/uni-cumps/<name>` 目录。
 
 请求 `mps` 后，每个 rank 会自动绑定本 GPU 已登记的服务（索引形式的
 `CUDA_VISIBLE_DEVICES` 会在 CUDA 初始化前被规范为 per-GPU MPS 服务要求的 GPU
@@ -134,6 +144,7 @@ recipe，同时消费同一套 task、backend 和 RL contract。目前的下游�
 - [Sharpa](https://github.com/unilabsim/sharpa_rl_unilab)
 - [MicroDuck RL](https://github.com/unilabsim/microduck_rl_unilab)
 - [EngineAI RL](https://github.com/unilabsim/engineai_rl_unilab)
+- [Unitree RL](https://github.com/unilabsim/unitree_rl_unilab)
 - [Wuji](https://github.com/unilabsim/wuji_unilab)
 - [Legged Manipulation](https://github.com/unilabsim/legged-manipulation_unilab)
 - [Cricket-Gym](https://github.com/kishanpb/Cricket-Gym-Unilab)

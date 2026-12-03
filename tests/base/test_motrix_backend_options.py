@@ -121,6 +121,8 @@ class _FakeMotrixModel:
         )
         self.links = [_FakeMotrixLink()]
         self.num_links = 1
+        self.bodies = [_FakeMotrixBody()]
+        self.num_dof_vel = 0
         self.geoms = [_FakeMotrixGeom(hfield=object(), link=self.links[0])]
         self.num_geoms = len(self.geoms)
         self.actuators = []

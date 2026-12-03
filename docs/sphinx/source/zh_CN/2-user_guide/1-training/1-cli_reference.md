@@ -49,7 +49,7 @@ uv run uni-cumps doctor --gpus <gpu-index-or-uuid>
 uv run uni-cumps start --gpus <gpu-index-or-uuid> --name <name>
 uv run uni-cumps env --name <name>
 uv run uni-cumps stop --name <name>          # 或：stop --gpus <gpu-index-or-uuid>
-uv run uni-cumps stop --all                  # 停止当前用户所有已记录 daemon
+uv run uni-cumps stop --all                  # 停止当前用户、当前主机的所有已记录 daemon
 ```
 
 ownership、并发和拓扑限制见 tensor runtime 生产指南。训练仍必须显式设置
@@ -114,15 +114,17 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
   --render-mode record
 ```
 
-支持的渲染模式为 `auto`、`interactive`、`record`、`viser` 和 `none`。其中 MuJoCo 交互模式
-（`--sim mujoco --render-mode interactive`）直接路由到 `play_interactive.py`，并始终只
-rollout 一个环境。
+支持的渲染模式为 `auto`、`interactive`、`record`、`viser` 和 `none`。MuJoCo 与
+MJWarp 的交互模式（`--sim mujoco` 或 `--sim mjwarp` 搭配
+`--render-mode interactive`）会直接路由到 `play_interactive.py`，并始终只 rollout
+一个环境。
 
-具备 physics-state playback 的后端（`mujoco`、`mjwarp`、`newton`、`drake`、`superdex`）
-还支持 `--render-mode viser`：通过基于浏览器的 viser viewer 展示回放，不需要本地显示，
-在 macOS 上也不需要 `mjpython`。eval 会路由到独立的 `play_viser.py` viewer；train 则在
-训练后回放阶段运行同一 viewer。viser 是必选依赖；`viser.*` 配置组
-（`viser.port`、`viser.max_envs`、`viser.display_mode`、`viser.env_idx`）用于调整服务器与场景。
+对于声明 physics-state playback 能力的后端，`--render-mode viser` 通过基于浏览器的
+viser viewer 展示回放，不需要本地显示，在 macOS 上也不需要 `mjpython`。CLI 会拒绝
+Genesis 的该模式请求；其他后端仍须在运行时通过 playback 能力检查。eval 会路由到独立的
+`play_viser.py` viewer；train 则在训练后回放阶段运行同一 viewer。viser 是必选依赖；
+`viser.*` 配置组（`viser.port`、`viser.max_envs`、`viser.display_mode`、
+`viser.env_idx`）用于调整服务器与场景。
 
 ## 演示
 
@@ -131,10 +133,10 @@ uv run demo dance
 uv run demo dance --refresh --device cpu
 ```
 
-可用的 demo：`teaser`、`dance`。
-每个 demo 在首次运行时会从 `unilabsim/unilab-checkpoints` 这个 Hugging Face
-数据集拉取预训练检查点，并缓存到 `src/unilab/assets/checkpoints/<demo>/model_0.pt`。
-传入 `--refresh` 可重新下载。
+可用的 demo：`teaser`、`dance`。`dance` 在首次运行时会从
+`unilabsim/unilab-checkpoints` 这个 Hugging Face 数据集拉取预训练检查点，并缓存到
+`src/unilab/assets/checkpoints/dance/model_0.pt`；传入 `--refresh` 可重新下载。
+`teaser` 仅执行渲染，不使用预训练检查点。
 
 中国大陆用户：当 `huggingface.co` 无法访问时，请在运行 demo 前切到社区镜像：
 

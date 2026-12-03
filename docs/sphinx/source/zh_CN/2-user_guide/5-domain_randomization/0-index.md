@@ -7,7 +7,11 @@ Manager-Based event term 是唯一 DR 声明路径：
 
 - **Manager-Based（Compatible）任务**：reset / interval 随机化通过 owner YAML 中的 Hydra `events:` manager term 声明；reset 生命周期的 event 在 reset 时采样，interval 生命周期的 event 在 step 之间施加扰动。例如 `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` 的 `events:` 段。
 
+Manager-Based 生命周期如下：
 
+- construction 路径：固定 model/tool identity 在 backend 构造前附加到 `SceneCfg`。
+- reset 路径：event term 在 `ResetStateTransaction` 中组合写入，经 backend 持有的 packed reset transaction（`SimBackend.bind_packed_reset()`）一次提交。
+- interval 路径：event term 通过公开契约提交 backend 持有的 interval plan。
 
 这三条路径对应三个生命周期类别：
 
@@ -18,26 +22,21 @@ Manager-Based event term 是唯一 DR 声明路径：
 ## 状态结论
 
 1. reset/interval 随机化由 owner YAML 中的 `events:` manager term 声明，并由 manager 生命周期统一执行。
-2. Manager-Based owner 通过 Hydra command/event term 声明 reset 行为。G1 motion reset 扰动归 device-resident `MotionCommandCfg` 所有，WBT 另加 `EventTermCfg` reset 与 interval term。
-3. `TensorResetRandomizationPayload`（torch-first 的 reset payload）表达 curated reset terms；backend 必须在对应的 host/device 平面上声明每个请求 term，并拥有其派生量重算义务。
-4. `MotrixBackend` 目前支持 `base_mass_delta`、`base_com_offset`、`kp`、`kd` 和 interval push；并且它要求在初始化期间所有模型 actuator 都是 position actuator。
+2. Manager-Based owner 通过 Hydra command/event term 声明 reset 行为。G1 motion reset 扰动归 device-resident `MotionCommandCfg` 所有，task owner 另加 `EventTermCfg` reset 与 interval term。
+3. `TensorResetRandomizationPayload`（torch-first 的 reset payload）表达 curated reset terms；backend 必须在统一能力集中声明每个请求 term，并拥有派生量与设备执行义务。
+4. backend 能力取决于实际模型和运行时 API。当前 Motrix 测试覆盖 `base_mass_delta`、`base_com_offset`、`gravity`、`kp`、`kd` 和 interval push；kp/kd 增益覆盖还要求模型全部使用 position actuator。这不是所有 Motrix 能力的共同前提。
 5. 固定 mesh/tool identity 由 `env.fixed_model_variants` 声明；reset-time geometry 字段仍位于 backend capability 声明之后，且不会改变该 identity。
 
-## 统一性评估表
+## Owner 清单
 
-| Task | 声明路径 | 结构化形式？ | reset 形式 | interval 形式 | Code |
-| --- | --- | --- | --- | --- | --- |
-| `Go2JoystickFlat` | Hydra `events:` term | 是：owner YAML 声明 reset event | root-state reset + `pd_gains` kp/kd | 无 | `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` |
-| `G1WalkFlat` | Hydra `events:` term | 是：Hydra `EventTermCfg` + Manager-Based reset term | root-state reset + 经 `pd_gains` 的 kp/kd | 无 | `g1/manager_terms.py` |
-| `G1MotionTracking` | Hydra command term | 是：Hydra device-resident `MotionCommandCfg` + Manager-Based command reset | motion frame、root pose/velocity 与 joint-position 采样 | 无 | `motion_tracking/common/manager_terms.py` |
+任务名本身不能唯一确定 DR：共享 base owner 与 algo/backend 叶子配置可能不同。下表只描述指定 owner，不把它当作所有算法通用的矩阵。
 
-## 各任务域随机化清单
-
-| Task | 当前已实现的 reset 域随机化 | 当前已实现的 interval 域随机化 | 默认状态 |
+| Owner | Reset/startup 随机化 | Interval 随机化 | 证据 |
 | --- | --- | --- | --- |
-| `Go2JoystickFlat` | 经 `reset_root_state_uniform` 的 base xy/yaw 与 base qvel；command 采样；经 `pd_gains` 的 kp/kd | 无 | event term 在 `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` 中默认声明并启用 |
-| `G1WalkFlat` | 经 `reset_root_state_uniform` 的 base xy/yaw 与 base qvel；带平面死区的 command 采样；`gait_phase` 采样；经 `pd_gains` 的 kp/kd 随机化 | 无 | mujoco、genesis 与 motrix owner 默认启用 kp/kd；mjwarp owner 默认禁用 |
-| `G1MotionTracking` | Motion-command frame 采样；root 位姿扰动 `x/y/z/roll/pitch/yaw`；root 速度扰动 `x/y/z/roll/pitch/yaw`；通过 public entity soft limit clip 的关节位置噪声；action-manager 状态 reset | 无 | base owner 中 `pose_range`、`velocity_range` 与 `joint_position_range` 默认有非零扰动 |
+| Go2 共享 base | root-state reset、command 采样，以及经 `pd_gains` 的 kp/kd | 无 | `src/unilab/conf/ppo/task/go2_joystick_flat/base.yaml` |
+| Go2 FlashSAC MuJoCo 叶子 | 继承 base 项，并增加 base 质量、质心和零宽度 gravity 项 | 每 15 s 一次线速度 push | `src/unilab/conf/flashsac/task/go2_joystick_flat/mujoco.yaml` |
+| G1 walk 共享 base | root-state reset、command 与 gait-phase 采样，以及经 `pd_gains` 的 kp/kd；PPO MJWarp 叶子禁用 `pd_gains` | 无 | `src/unilab/conf/ppo/task/g1_walk_flat/base.yaml`、`src/unilab/conf/ppo/task/g1_walk_flat/mjwarp.yaml` |
+| G1 motion SAC/FlashSAC 共享 base | motion-command 位姿/速度采样，以及质心、encoder bias、足部摩擦 event term | 六轴速度 push；Motrix 叶子禁用 | `src/unilab/conf/sac/task/g1_motion_tracking/base.yaml`、`src/unilab/conf/flashsac/task/g1_motion_tracking/base.yaml` |
 
 ## 当前 DR 的能力与边界
 
@@ -52,15 +51,17 @@ command/event term 拥有：
 
 ## Reset gravity 用法
 
-`gravity` 是 reset 生命周期 DR：每次 reset 按选中环境采样完整的 MuJoCo gravity
+`gravity` 是 reset 生命周期 DR：每次 reset 按选中环境采样完整的三维 gravity
 向量 `(gx, gy, gz)`，并通过 `TensorResetRandomizationPayload.gravity` 提交。请通过调用
 `randomize_physics_scene_gravity` 的 reset `EventTermCfg` 配置；不支持的后端
 fail closed。建议从较小倾斜范围开始，避免早期训练任务不可学习。
 
 ## Interval push 用法
 
-Manager-Based 任务通过 `env.events.push_robot` term 配置周期推扰，使用
-`push_by_setting_velocity`，并按轴声明速度范围。
+Manager-Based 任务通过调用 `push_by_setting_velocity` 的 interval event term
+配置周期推扰，并按轴声明速度范围。G1 motion owner 将其命名为
+`env.events.push_robot`；Go2 FlashSAC MuJoCo owner 对同一操作使用
+`env.events.push_by_setting_velocity`。
 
 ## 固定 Model/Tool Variant 边界
 
@@ -76,18 +77,21 @@ env:
       - name: tool_b
         source_model_file: tools/tool_b.xml
     # 省略 explicit_variant_names 时使用确定性 round-robin assignment。
+    # 否则必须恰好提供 num_envs 项（本例假设有两个环境）。
     explicit_variant_names: [tool_a, tool_b]
 ```
 
 Manager factory 会把它物化为形状 `(num_envs,)`、只读的 `int32` assignment；
-空 explicit list 选择 round-robin。Assignment 是
+空 explicit list 选择 round-robin。非空列表长度与 `num_envs` 不一致时会被拒绝。Assignment 是
 task identity：backend construction 后固定，reset event 不会重新采样。
 
 UniLab 不打开、解析或编译 `source_model_file`，也不持有 `MjSpec`、`MjModel`、
-mjbatch 或 Warp object。UniSim adapter 负责 source realization，并必须声明
-`supports_fixed_variants`。在该 contract 落地前，配置 fixed variants 的
-task 会在 env 构造前 fail closed。无法投影到统一 public
-state/action/sensor layout 的 heterogeneous variants 同样 fail closed。
+mjbatch 或 Warp object。UniSim adapter 负责 source realization，并必须同时声明
+`supports_fixed_variants` 和该 plan 的 `same_layout` layout。不支持的 backend 或
+layout 会在 Manager-Based 环境构造前 fail closed；
+`tests/base/test_fixed_model_variants.py` 覆盖 plan 构造、layout 协商以及失败路径的
+资源清理。无法投影到统一 public state/action/sensor layout 的 heterogeneous
+variants 同样 fail closed。
 
 Reset-time model-field DR 保持在已选 identity 内。其 canonical 或 per-env
 基线来自 backend 声明的 `get_reset_term_default(term)` contract；Manager term

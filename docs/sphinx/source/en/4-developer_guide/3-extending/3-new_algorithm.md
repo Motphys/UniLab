@@ -27,42 +27,49 @@ Change no code — only adjust the Hydra config under `src/unilab/conf/<algo>/`:
 ### 2. `runtime_resolver`: Algorithm Code In Your Own Repository
 
 A researcher imports `unilab.rl` as a library in their own repository and
-implements the runner / learner / play logic there — **no fork of UniLab
-needed**. The owner YAML declares a dotted path
-(`module:attr`) via `algo.runtime_resolver`:
+implements family-specific runtime customizations there — **no fork of UniLab
+needed**. The owner YAML declares a dotted path (`module:attr`) via
+`algo.runtime_resolver`:
 
 ```yaml
 algo:
   runtime_resolver: my_pkg.my_module:resolve_my_runtime
 ```
 
-Contract:
+The resolver receives the resolved algorithm dictionary as
+`(rl_cfg: dict)`. Its return contract depends on the algorithm family:
 
-- Signature is `(rl_cfg: dict) -> Runtime | None`; returning `None` falls back
-  to the algorithm's default runtime;
-- The returned object must carry `runner_cls`; depending on the algorithm
-  family it may optionally carry `play_fn` (APPO style);
-- Resolution happens on the RL runtime side (`unilab.rl.algos.appo.resolution`);
-  the dotted path may point at any importable module. The PPO path no longer
-  uses `runtime_resolver` — it drives upstream RSL-RL directly through
-  `unilab.rl`, so PPO customization goes through the `class_name`
-  config keys (tier 1).
+- APPO uses `unilab.rl.algos.appo.resolution`. The returned object must carry
+  `runner_cls`; `play_fn` is optional and falls back to the generic APPO play
+  entrypoint.
+- SAC-family off-policy customization uses
+  `unilab.rl.runtime.offpolicy.resolution` and must return an
+  `OffPolicyRuntime`. Its optional fields override the learner class, algorithm
+  type, actor kwargs/adapter modules, and learner preparation hook while the
+  shared off-policy runner and IPC lifecycle remain in place.
+- Omitting `runtime_resolver` selects the default runtime. If a configured
+  resolver returns `None`, both APPO and off-policy resolution fail closed;
+  `None` is not a fallback signal.
+- PPO does not use `runtime_resolver`: it drives upstream RSL-RL through
+  `unilab.rl.adapters.rsl_rl`, so PPO customization goes through the
+  `class_name` config keys (tier 1).
 
-### 3. Modify `unilab/rl/algos/` In UniLab
+### 3. Modify `unilab.rl` Owner Layers In UniLab
 
-Only when you need to change the shared runner / learner / collector
-implementation (for example a new IPC lifecycle) should you modify
-`src/unilab/rl/algos/` in this repository. Async algorithms should reuse
-`AsyncRunner`, `ReplayBuffer` /
-`TensorRolloutRingBuffer`, and `SharedWeightSync` instead of creating a new IPC
-lifecycle.
+Add algorithm-specific learners and runners under `src/unilab/rl/algos/`.
+Change shared collector, IPC, off-policy, or distributed behavior only in
+`src/unilab/rl/runtime/`, and keep upstream RSL-RL integration in
+`src/unilab/rl/adapters/rsl_rl/`. Async algorithms should reuse `AsyncRunner`,
+`ReplayBuffer` / `TensorRolloutRingBuffer`, and `SharedWeightSync` instead of
+creating a new IPC lifecycle. Algorithms receive a pickleable `EnvFactory`;
+they must not construct concrete envs themselves.
 
 ## Footprint Of A CLI-Routable Algorithm
 
 `uv run train --algo <algo>` / `uv run eval --algo <algo>` use
 convention-based routing (`available_algos` and `build_route` in
-`src/unilab/cli.py`): an algo name `<algo>` is routable if and only if both of
-the following exist — **no cli.py change required**:
+`src/unilab/cli.py`). A non-built-in algo name `<algo>` is routable if and only
+if both of the following exist — **no cli.py change required**:
 
 1. `src/unilab/conf/<algo>/config.yaml` — the Hydra config root with the
    algorithm hyperparameters inlined;
@@ -101,12 +108,18 @@ Notes:
 - CLI routing and convention discovery: `tests/test_cli.py`
 - Script/config tests: `tests/scripts/test_train_script_configs.py`,
   `tests/scripts/test_train_scripts.py`
+- Runtime resolution and lifecycle: `tests/rl/runtime/offpolicy/test_resolution.py`,
+  `tests/rl/runtime/test_async_runner.py`
+- RL import ownership boundaries: `tests/test_library_import_boundary.py`
 
 ## Evidence In Repo
 
 - Structured config dataclasses: `src/unilab/structured_configs.py`
 - Training helpers: `src/unilab/training/common.py`,
   `src/unilab/training/run.py`
+- Runtime resolvers: `src/unilab/rl/algos/appo/resolution.py`,
+  `src/unilab/rl/runtime/offpolicy/resolution.py`
+- Pickleable env injection: `src/unilab/base/env_factory.py`
 - Existing algorithm packages: `unilab.rl.algos` in this repository (merged
   from the former
   [unilabsim/unilab_rl](https://github.com/unilabsim/unilab_rl); see
