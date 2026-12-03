@@ -29,6 +29,7 @@ from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from tests.envs.test_manager_based_rl_env import _ResetBackend
 from unilab.base.autoreset_graph import AutoresetGraph
+from unilab.base.backend_timing import RESET_DONE_DETAIL_TIMING_KEYS
 from unilab.base.entity import EntityCfg
 from unilab.base.registry import apply_cfg_overrides
 from unilab.base.reset_selection import (
@@ -598,6 +599,49 @@ def test_masked_step_has_no_reset_gate_and_reports_reset_call_timing() -> None:
     assert state.info["timing"]["reset_done_reset_call_ms"] >= 0.0
 
 
+@pytest.mark.parametrize("device", DEVICES)
+def test_masked_reset_diagnostics_publish_complete_intervals(device: str) -> None:
+    env, _ = _make_env(
+        device,
+        masked_autoreset=True,
+        persistent_step_buffers=True,
+        finite_validation_interval=3,
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device=device))
+    action = torch.zeros((NUM_ENVS, 1), device=device)
+    action[0] = 0.9
+
+    for step in range(1, 4):
+        state = env.step(action)
+        timing = state.info["timing"]
+        if step < 3:
+            assert all(timing[key] == 0.0 for key in RESET_DONE_DETAIL_TIMING_KEYS)
+            continue
+        assert timing["reset_done_count"] == 3.0
+        assert timing["reset_done_event_term_count"] == 3.0
+        assert timing["reset_done_command_term_count"] == 3.0
+        assert timing["reset_done_manager_reset_count"] == 21.0
+        assert timing["reset_done_observation_term_count"] == 6.0
+        for key in (
+            "reset_done_terminal_obs_ms",
+            "reset_done_reset_call_ms",
+            "reset_done_command_event_ms",
+            "reset_done_manager_state_ms",
+            "reset_done_state_publish_ms",
+            "reset_done_command_metrics_ms",
+            "reset_done_command_resample_ms",
+            "reset_done_observation_ms",
+            "reset_done_observation_scatter_ms",
+            "reset_done_internal_gap_ms",
+        ):
+            assert timing[key] > 0.0, key
+        assert state.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+
+    non_poll = env.step(action)
+    assert all(non_poll.info["timing"][key] == 0.0 for key in RESET_DONE_DETAIL_TIMING_KEYS)
+
+
 def test_deferred_named_checks_fail_closed_at_the_poll_boundary() -> None:
     env, _ = _make_env("cpu", masked_autoreset=True, persistent_step_buffers=True)
     env.reset()
@@ -702,6 +746,38 @@ def test_autoreset_graph_replay_matches_eager_masked_autoreset() -> None:
     assert "env.observation.invalidate_cache" in names
     assert "env.metrics.pending_episode_dirty" in names
     assert any(bool((snap["terminated"] | snap["truncated"]).any()) for snap in graphed[3:])
+
+
+@cuda_only
+def test_autoreset_graph_publishes_reset_diagnostics_across_replays() -> None:
+    env, _ = _make_env(
+        "cuda",
+        autoreset_cuda_graph=True,
+        autoreset_graph_warmup=1,
+        finite_validation_interval=3,
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device="cuda"))
+    action = torch.zeros((NUM_ENVS, 1), device="cuda")
+    action[0] = 0.9
+
+    for step in range(1, 7):
+        state = env.step(action)
+        timing = state.info["timing"]
+        if step % 3:
+            assert timing["reset_done_count"] == 0.0
+            continue
+        assert timing["reset_done_count"] == (3.0 if step == 3 else 10.0)
+        assert timing["reset_done_event_term_count"] == 3.0
+        assert timing["reset_done_terminal_obs_ms"] > 0.0
+        assert timing["reset_done_reset_call_ms"] > 0.0
+        assert timing["reset_done_command_event_ms"] > 0.0
+        assert timing["reset_done_observation_ms"] > 0.0
+        assert timing["dr_reset_set_state_ms"] > 0.0
+
+    graph = env.autoreset_graph
+    assert graph is not None and graph.captured
+    assert graph.replays == 5
 
 
 @cuda_only

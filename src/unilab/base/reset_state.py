@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -300,9 +300,12 @@ class ResetStateTransaction:
 
     @contextmanager
     def scoped_device_event_tensor(
-        self, reset_mask: torch.Tensor
+        self,
+        reset_mask: torch.Tensor,
+        *,
+        measure: Callable[[str], AbstractContextManager[None]] | None = None,
     ) -> Iterator[ResetStateTransaction]:
-        """Begin a fixed-width owner reset and commit it."""
+        """Begin a fixed-width owner reset and optionally time its commit."""
         self.begin_tensor(reset_mask)
         try:
             yield self
@@ -310,7 +313,9 @@ class ResetStateTransaction:
             self.abort()
             raise
         else:
-            self.commit_tensor()
+            timer = nullcontext() if measure is None else measure("dr_reset_set_state_ms")
+            with timer:
+                self.commit_tensor()
 
     @contextmanager
     def scoped_device_owner_tensor(

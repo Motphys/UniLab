@@ -3,6 +3,13 @@
 These keys are consumed by environment runtimes and benchmark tooling. They are
 owned here rather than by a particular NumPy or Torch environment base so the
 runtime migration cannot change the metric schema accidentally.
+
+Selected-row resets publish one invocation. Fixed-shape masked resets drain
+interval sums at the finite-validation poll: ``reset_done_count`` sums reset
+rows, other ``*_count`` keys sum their per-invocation counts, and ``*_ms`` keys
+sum phase elapsed time. Non-poll steps carry zero placeholders. At a poll, zero
+means no accumulated work or no producer on that path; it is not a fabricated
+measurement for an unsupported phase.
 """
 
 from __future__ import annotations
