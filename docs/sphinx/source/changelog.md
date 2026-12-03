@@ -13,6 +13,22 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- Reset-state tensor writes now cache root and joint column indices per layout
+  instead of retaining only the most recent layout. Alternating any number of
+  layouts no longer repeatedly uploads index tensors, and an uncached layout
+  encountered during CUDA graph capture raises a `RuntimeError` identifying its
+  qpos/qvel indices instead of attempting an invalid host-to-device copy
+  ([#2681](https://github.com/Motphys/UniLab/issues/2681)).
+  reset-state tensor 写入现在按 layout 分别缓存 root 与 joint 列索引，不再只保留
+  最近使用的 layout。任意多个 layout 交替写入时无需重复上传索引 tensor；CUDA graph
+  捕获期间遇到未缓存 layout 时，会抛出包含其 qpos/qvel 索引的 `RuntimeError`，不再
+  尝试非法的 host-to-device 拷贝
+  （[#2681](https://github.com/Motphys/UniLab/issues/2681)）。
+
 ## 1.6.5 (2026-12-03)
 
 ### Fixed / 修复
