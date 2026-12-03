@@ -25,6 +25,7 @@ from unisim.backend.base import (
     TensorExecution,
     TensorLifecycleCapabilities,
     TensorProcessTopology,
+    TrackedBodyStateViews,
 )
 from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError, closing_capture
 from unisim.ray_query import RaySiteFrameDescription
@@ -32,7 +33,7 @@ from unisim.ray_query import RaySiteFrameDescription
 from tests.envs.test_manager_based_rl_env import _ResetBackend
 from unilab.base.autoreset_graph import AutoresetGraph
 from unilab.base.backend_timing import RESET_DONE_DETAIL_TIMING_KEYS
-from unilab.base.entity import EntityCfg
+from unilab.base.entity import EntityCfg, EntityScene, SceneTensorReadSpec
 from unilab.base.registry import apply_cfg_overrides
 from unilab.base.reset_selection import (
     ResetSelection,
@@ -144,10 +145,49 @@ class _TensorBackend(_ResetBackend):
 
 
 class _ReadPlanTensorBackend(_TensorBackend):
-    def __init__(self, num_envs: int, device: str, *, unstable_sensor: bool = False) -> None:
+    def __init__(
+        self,
+        num_envs: int,
+        device: str,
+        *,
+        unstable_sensor: bool = False,
+        tracked_body_names: tuple[str, ...] = ("base",),
+    ) -> None:
         super().__init__(num_envs, device)
         self.imu = torch.zeros((num_envs, 3), dtype=torch.float32, device=self.device)
         self.unstable_sensor = unstable_sensor
+        self.tracked_body_names = tracked_body_names
+        self.body_sources = {
+            field: torch.zeros(
+                (num_envs, len(tracked_body_names), width),
+                dtype=torch.float32,
+                device=self.device,
+            )
+            for field, width in (
+                ("pos_w", 3),
+                ("quat_w", 4),
+                ("lin_vel_w", 3),
+                ("ang_vel_w", 3),
+            )
+        }
+        self.body_sources["quat_w"][..., 0] = 1.0
+
+    def get_body_ids(self, names) -> np.ndarray:
+        available = ("base", "platform")
+        return np.asarray([available.index(name) for name in names], dtype=np.int32)
+
+    def get_tracked_body_views(self, body_names, device=None) -> TrackedBodyStateViews:
+        del device
+        names = tuple(body_names)
+        if names != self.tracked_body_names:
+            raise KeyError(names)
+        return TrackedBodyStateViews(
+            body_names=names,
+            pos_w=self.body_sources["pos_w"],
+            quat_w=self.body_sources["quat_w"],
+            lin_vel_w=self.body_sources["lin_vel_w"],
+            ang_vel_w=self.body_sources["ang_vel_w"],
+        )
 
     def get_sensor_names(self) -> tuple[str, ...]:
         return ("imu",)
@@ -867,6 +907,65 @@ def test_rebound_sensor_fails_before_captured_autoreset_replay() -> None:
         del allocator_phase
     finally:
         env.close()
+
+
+@cuda_only
+@pytest.mark.parametrize(
+    ("source_field", "packet_name", "narrow_axis"),
+    (
+        ("pos_w", "body_pos_w", False),
+        ("quat_w", "body_quat_w", False),
+        ("lin_vel_w", "body_lin_vel_w", False),
+        ("ang_vel_w", "body_ang_vel_w", False),
+        ("pos_w", "body_pos_w", True),
+    ),
+)
+def test_rebound_tracked_body_source_fails_before_captured_replay(
+    source_field: str, packet_name: str, narrow_axis: bool
+) -> None:
+    tracked_body_names = ("base", "platform") if narrow_axis else ("base",)
+    backend = _ReadPlanTensorBackend(NUM_ENVS, "cuda", tracked_body_names=tracked_body_names)
+    entities = {
+        "robot": EntityCfg(joint_names=("joint",), body_names=("base",), actuator_names=("motor",))
+    }
+    specs = [SceneTensorReadSpec(entity="robot", body_names=("base",))]
+    if narrow_axis:
+        entities["floor"] = EntityCfg(body_names=("platform",))
+        specs.append(
+            SceneTensorReadSpec(
+                entity="floor", body_names=("platform",), body_fields=("pos_w", "quat_w")
+            )
+        )
+    plan = EntityScene(entities, cast(SimBackend, backend)).compile_tensor_reads("cuda", specs)
+    plan.validate_capture_read_addresses()
+    graph = AutoresetGraph(
+        backend=backend,
+        device=torch.device("cuda"),
+        body=plan.refresh,
+        bind_capture=plan.bind_graph_capture,
+        warmup=1,
+    )
+    try:
+        graph.run()
+        graph.run()
+        assert graph.captured
+        assert graph.replays == 1
+        carrier = plan._packet[packet_name]
+        if narrow_axis:
+            assert plan._packet_body_axes["body_pos_w"] == ("robot/base", "floor/platform")
+            assert plan._packet_body_axes["body_lin_vel_w"] == ("robot/base",)
+
+        replays = graph.replays
+        backend.body_sources[source_field] = backend.body_sources[source_field].clone()
+        plan.refresh()
+        assert plan._packet[packet_name].data_ptr() == carrier.data_ptr()
+        with pytest.raises(
+            GraphCaptureError, match=rf"body-source:{packet_name}.*changed tensor storage"
+        ):
+            graph.run()
+        assert graph.replays == replays
+    finally:
+        plan.close()
 
 
 @cuda_only
