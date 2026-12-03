@@ -31,6 +31,7 @@ from unisim.backend.base import (
     TensorProcessTopology,
     torch_device_matches,
 )
+from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 from unisim.dr.interval import (
     INTERVAL_TERM_BODY_ANGULAR_VELOCITY_DELTA,
     INTERVAL_TERM_BODY_FORCE,
@@ -439,6 +440,30 @@ def _site_state_from_parent_bodies(
     }
 
 
+class _ObservedPacket(Mapping[str, torch.Tensor]):
+    def __init__(
+        self,
+        values: Mapping[str, torch.Tensor],
+        on_read: Callable[[str, torch.Tensor], None],
+    ) -> None:
+        self._values = values
+        self._on_read = on_read
+
+    def __getitem__(self, name: str) -> torch.Tensor:
+        value = self._values[name]
+        self._on_read(name, value)
+        return value
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+_CAPTURE_ADDRESS_REPLAY_CHECKS = 8
+
+
 class SceneTensorReadPlan:
     """Phase-scoped packed tensor reads for one ``EntityScene``.
 
@@ -514,6 +539,45 @@ class SceneTensorReadPlan:
         self._contact_reads_ready = False
         self._refreshed = False
         self._closed = False
+        self._active_graph_capture: ExternalGraphCapture | None = None
+        self._capture_read_addresses: dict[str, tuple[int, Callable[[], torch.Tensor | None]]] = {}
+        self._capture_address_checks = 0
+        self._capture_address_check_pending = False
+
+    def bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
+        """Bind an autoreset capture and record its packet and site-carrier reads."""
+        if capture is None:
+            self._active_graph_capture = None
+            self._packet = MappingProxyType(dict(self._packet))
+            return
+        self._require_not_closed()
+        self._active_graph_capture = capture
+        self._aggregate_body_views.clear()
+        self._capture_read_addresses.clear()
+        self._capture_address_checks = 0
+        self._capture_address_check_pending = False
+        self._packet = _ObservedPacket(self._packet, self._record_capture_packet_read)
+
+    def validate_capture_sensor_addresses(self) -> None:
+        """Fail during construction if a device-resident sensor changes storage on refresh."""
+        self._require_not_closed()
+        if self._host_plan_value is not None or not self._packet_sensor_owners:
+            return
+        try:
+            self.refresh()
+            addresses = {name: self._packet[name].data_ptr() for name in self._packet_sensor_owners}
+            self.refresh()
+            for name, captured in addresses.items():
+                current = self._packet[name].data_ptr()
+                if current != captured:
+                    raise GraphCaptureError(
+                        f"backend '{self._scene._backend.backend_type}' sensor '{name}' "
+                        "does not have stable tensor storage across read-plan refreshes "
+                        f"(0x{captured:x} != 0x{current:x}); it cannot participate in "
+                        "autoreset graph capture"
+                    )
+        finally:
+            self.invalidate()
 
     @property
     def scene(self) -> "EntityScene":
@@ -619,6 +683,61 @@ class SceneTensorReadPlan:
             static=frames.static.unsqueeze(1) if any(static) else None,
         )
 
+    def _current_packet_value(self, name: str) -> torch.Tensor | None:
+        return self._packet.get(name)
+
+    def _current_site_value(self, owner: "Entity", field: str) -> torch.Tensor:
+        return getattr(owner.data._site_carrier_view(), field)
+
+    def _record_capture_packet_read(self, name: str, value: torch.Tensor) -> None:
+        self._record_capture_read(
+            f"packet:{name}", value, partial(self._current_packet_value, name)
+        )
+
+    def _record_capture_read(
+        self,
+        name: str,
+        value: torch.Tensor,
+        current: Callable[[], torch.Tensor | None],
+    ) -> None:
+        capture = self._active_graph_capture
+        if capture is None:
+            return
+        address = value.data_ptr()
+        previous = self._capture_read_addresses.get(name)
+        if previous is not None:
+            if previous[0] != address:
+                raise GraphCaptureError(
+                    f"autoreset graph capture read '{name}' changed tensor storage "
+                    f"from 0x{previous[0]:x} to 0x{address:x} during capture"
+                )
+            return
+        self._capture_read_addresses[name] = (address, current)
+        if len(self._capture_read_addresses) == 1:
+            capture.record_replay_guard("scene.tensor_read_addresses", self._capture_address_guard)
+
+    def _capture_address_guard(self) -> str | None:
+        check = (
+            self._capture_address_check_pending
+            or self._capture_address_checks < _CAPTURE_ADDRESS_REPLAY_CHECKS
+        )
+        self._capture_address_check_pending = False
+        if not check:
+            return None
+        self._capture_address_checks += 1
+        for name, (captured, current) in self._capture_read_addresses.items():
+            value = current()
+            if value is None:
+                return f"captured read '{name}' has no published tensor"
+            address = value.data_ptr()
+            if address != captured:
+                return (
+                    f"captured read '{name}' changed tensor storage from 0x{captured:x} "
+                    f"to 0x{address:x}; backend '{self._scene._backend.backend_type}' "
+                    "must keep captured read addresses stable"
+                )
+        return None
+
     def site_tensor_view(
         self, entity: "str | Entity", site_names: Sequence[str] | None = None
     ) -> EntityTensorSiteStateView:
@@ -665,6 +784,12 @@ class SceneTensorReadPlan:
             }
             return EntityTensorSiteStateView(site_names=(), **empty)
         published = owner.data._site_carrier_view()
+        for field in _TENSOR_SITE_FIELD_WIDTHS:
+            self._record_capture_read(
+                f"site:{owner.name}.{field}",
+                getattr(published, field),
+                partial(self._current_site_value, owner, field),
+            )
         if requested == published.site_names:
             return published
         columns = torch.tensor(
@@ -1514,10 +1639,16 @@ class SceneTensorReadPlan:
                     self._body_packet_buffers[name] = carrier
                 carrier.copy_(value)
                 packet[name] = carrier
-        self._packet = MappingProxyType(packet)
+        self._packet = (
+            MappingProxyType(packet)
+            if self._active_graph_capture is None
+            else _ObservedPacket(packet, self._record_capture_packet_read)
+        )
         self._aggregate_body_views.clear()
         self._refreshed = True
         self._publish_site_states()
+        if self._capture_read_addresses:
+            self._capture_address_check_pending = True
 
     def _require_open(self) -> None:
         if self._closed:

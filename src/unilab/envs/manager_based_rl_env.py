@@ -25,7 +25,7 @@ from unisim.backend.base import (
     TensorLifecycleCapabilities,
     TensorProcessTopology,
 )
-from unisim.backend.graph_capture import GraphCaptureError
+from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from unilab.base.backend_factory import (
     SELECTIVE_TRACKED_BODY_BACKENDS,
@@ -568,6 +568,13 @@ class ManagerBasedRlEnv(TorchEnv):
             if specs or body_pair_specs
             else None
         )
+        if self._autoreset_cuda_graph and self.scene.read_plan is not None:
+            self.scene.read_plan.validate_capture_sensor_addresses()
+
+    def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
+        super()._bind_graph_capture(capture)
+        if self.scene.read_plan is not None:
+            self.scene.read_plan.bind_graph_capture(capture)
 
     def _site_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
         """Publish every declared entity site in the packed phase.

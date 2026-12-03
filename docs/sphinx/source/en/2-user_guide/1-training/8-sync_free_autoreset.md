@@ -119,6 +119,22 @@ lower bound, must be declared with
 re-applies these transitions after every replay. Undeclared host state keeps the
 value it had at capture time.
 
+**Tensor addresses under graph replay.** A CUDA graph records the storage
+address of every tensor read by the captured segment. Read-plan packet tensors,
+including named sensors, body blocks, site carriers, joint state and custom term
+packet reads, must keep the same address across refreshes and replays; refresh
+their values in place rather than rebinding the packet to a new tensor. A tensor
+created afresh on every step is capture-safe only when it is both created and
+consumed inside the captured segment.
+
+When `autoreset_cuda_graph` is enabled, the read plan probes each device-resident
+sensor across two construction-time refreshes and rejects unstable storage.
+During capture it records the packet and site-carrier addresses actually read.
+The existing replay-guard lifecycle compares them during early replays and on
+the first replay after every refresh, and raises `GraphCaptureError` before
+replay if an address changes. The guard checks addresses only; it does not synchronize or read tensor
+values from the device.
+
 ## Step-output ownership
 
 On both the eager and fixed-shape paths, `state.obs`, `state.reward`,

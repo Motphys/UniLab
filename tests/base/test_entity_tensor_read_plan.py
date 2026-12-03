@@ -20,6 +20,7 @@ from unisim.backend.base import (
     TensorProcessTopology,
     TrackedBodyStateViews,
 )
+from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from unilab.base.entity import (
     EntityCfg,
@@ -573,6 +574,81 @@ def test_device_resident_body_packets_keep_fixed_addresses_across_refreshes() ->
         captured = latest
 
     plan.close()
+
+
+def test_capture_sensor_probe_rejects_storage_that_changes_on_refresh() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    get_sensor_view = backend.get_sensor_view
+
+    def unstable_sensor_view(name: str, device="cpu") -> torch.Tensor:
+        return get_sensor_view(name, device).clone()
+
+    backend.get_sensor_view = unstable_sensor_view  # type: ignore[method-assign]
+    with pytest.raises(GraphCaptureError, match=r"sensor 'imu_gyro'.*stable tensor storage"):
+        plan.validate_capture_sensor_addresses()
+    assert not plan.ready
+
+
+def test_capture_guard_covers_body_sensor_and_direct_packet_reads() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.body_tensor_view("robot")
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        custom = plan._packet["qpos"]
+        assert custom.data_ptr() == backend.qpos.data_ptr()
+        assert {
+            "packet:body_pos_w",
+            "packet:imu_gyro",
+            "packet:qpos",
+        } <= set(plan._capture_read_addresses)
+        capture.check_replay_guards()
+
+        backend.qpos = backend.qpos.clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:qpos.*changed tensor storage"):
+            capture.check_replay_guards()
+    finally:
+        plan.bind_graph_capture(None)
+
+
+def test_capture_guard_rechecks_sensor_addresses_after_every_refresh() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        for _ in range(16):
+            capture.check_replay_guards()
+
+        backend.sensors["imu_gyro"] = backend.sensors["imu_gyro"].clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:imu_gyro.*changed tensor storage"):
+            capture.check_replay_guards()
+    finally:
+        plan.bind_graph_capture(None)
+
+
+def test_capture_rejects_a_sensor_rebound_between_captured_reads() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        backend.sensors["imu_gyro"] = backend.sensors["imu_gyro"].clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:imu_gyro.*during capture"):
+            plan.sensor_tensor_views("robot", ("imu_gyro",))
+    finally:
+        plan.bind_graph_capture(None)
 
 
 def test_device_resident_scene_plan_reuses_aggregate_body_views() -> None:
