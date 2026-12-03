@@ -17,6 +17,7 @@ import torch
 from unisim.backend.base import SimBackend
 from unisim.backend.mujoco.backend import MuJoCoBackend
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
+from unisim.entities import EntityVariantBinding, SceneEntitySpec
 
 import unilab.envs.manager_based_rl_env as manager_env_module
 from unilab.base.backend_factory import create_backend
@@ -341,29 +342,84 @@ def test_declared_sites_fall_back_when_authored_model_is_unavailable(tmp_path: P
     assert manager_env_module._resolve_backend_entity_contract(cfg)[2] is None
 
 
-def test_fixed_variant_static_site_mismatch_fails_closed(tmp_path: Path) -> None:
-    source = MODEL_FILE.read_text()
-    canonical = tmp_path / "v0.xml"
-    changed = tmp_path / "v1.xml"
-    canonical.write_text(source)
-    changed.write_text(
-        source.replace(
+@pytest.mark.parametrize(
+    ("site_name", "authored", "changed"),
+    [
+        (
+            "marker",
             '<site name="marker" pos="0.3 -0.2 0.5"',
             '<site name="marker" pos="0.9 0.4 0.1"',
-        ).replace('mass="2"', 'mass="3"')
-    )
+        ),
+        (
+            "tip",
+            '<site name="tip" pos="0.02 -0.03 0.2"',
+            '<site name="tip" pos="-0.04 0.05 0.1"',
+        ),
+    ],
+    ids=("static", "dynamic"),
+)
+def test_fixed_variant_site_frame_mismatch_fails_closed(
+    tmp_path: Path, site_name: str, authored: str, changed: str
+) -> None:
+    source = MODEL_FILE.read_text()
+    canonical = tmp_path / "v0.xml"
+    variant = tmp_path / "v1.xml"
+    canonical.write_text(source)
+    variant.write_text(source.replace(authored, changed).replace('mass="2"', 'mass="3"'))
     scene_cfg = _scene_cfg(SITES)
     scene_cfg.model_file = str(canonical)
     scene_cfg.fixed_variant_plan = FixedVariantPlan(
         assignment=np.array([0, 0, 1, 1], dtype=np.int32),
         variants=(
             ModelSourceDescriptor(str(canonical)),
-            ModelSourceDescriptor(str(changed)),
+            ModelSourceDescriptor(str(variant)),
         ),
         layout=FixedVariantLayout.SAME_LAYOUT,
     )
 
-    with pytest.raises(ValueError, match=r"variant 1 .*static site 'marker'.*site_pos"):
+    with pytest.raises(ValueError, match=rf"variant 1 .*site '{site_name}'.*site_pos"):
+        create_backend(
+            "mujoco",
+            scene_cfg,
+            NUM_ENVS,
+            0.01,
+            body_state_required=True,
+            tracked_body_names=None,
+        )
+
+
+def test_entity_variant_dynamic_site_mismatch_fails_closed(tmp_path: Path) -> None:
+    source = MODEL_FILE.read_text()
+    canonical = tmp_path / "v0.xml"
+    variant = tmp_path / "v1.xml"
+    canonical.write_text(source)
+    variant.write_text(
+        source.replace(
+            '<site name="tip" pos="0.02 -0.03 0.2"',
+            '<site name="tip" pos="-0.04 0.05 0.1"',
+        )
+    )
+    plan = FixedVariantPlan(
+        assignment=np.array([0, 0, 1, 1], dtype=np.int32),
+        variants=(
+            ModelSourceDescriptor(str(canonical)),
+            ModelSourceDescriptor(str(variant)),
+        ),
+        layout=FixedVariantLayout.SAME_LAYOUT,
+    )
+    scene_cfg = SceneCfg(
+        entity_assets=(SceneEntitySpec("robot", ModelSourceDescriptor(str(canonical))),),
+        entity_variant=EntityVariantBinding("robot", plan),
+        entities={
+            "robot": EntityCfg(
+                root_body_name="robot/base",
+                physical_entity="robot",
+                site_names=("robot/tip",),
+            )
+        },
+    )
+
+    with pytest.raises(ValueError, match=r"variant 1 .*site 'tip'.*site_pos"):
         create_backend(
             "mujoco",
             scene_cfg,

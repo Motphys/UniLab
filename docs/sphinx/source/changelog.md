@@ -53,13 +53,13 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 - Manager-based MuJoCo and MJWarp scenes now resolve declared sites from authored
   models before backend construction, tracking only their dynamic parent bodies
-  instead of every named body when resolution is available. Fixed variants whose
-  world-owned static site frames differ are rejected with the variant, site, and
+  instead of every named body when resolution is available. Scene and physical-entity
+  fixed variants whose site frames differ are rejected with the variant, site, and
   changed fields identified instead of publishing one canonical pose to every
   environment ([#2675](https://github.com/Motphys/UniLab/issues/2675)).
   Manager-Based 的 MuJoCo 与 MJWarp 场景现在会在后端构造前从 authored 模型解析
-  声明的 site；解析可用时只跟踪其动态所属 body，不再跟踪全部命名 body。若 fixed
-  variants 中挂在 world body 上的静态 site 本地帧不同，则报错并指明 variant、
+  声明的 site；解析可用时只跟踪其动态所属 body，不再跟踪全部命名 body。若 scene 或
+  physical entity 的 fixed variants 中任意 site 本地帧不同，则报错并指明 variant、
   site 与变化字段，不再向所有环境发布同一个 canonical 位姿
   （[#2675](https://github.com/Motphys/UniLab/issues/2675)）。
 

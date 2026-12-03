@@ -342,7 +342,9 @@ def create_backend(
     if fixed_variant_plan is not None:
         paths.extend(source.model_file for source in fixed_variant_plan.variants)
     ensure_robot_assets_for_paths(list(dict.fromkeys(paths)))
-    if backend_type in SELECTIVE_TRACKED_BODY_BACKENDS and fixed_variant_plan is not None:
+    if backend_type in SELECTIVE_TRACKED_BODY_BACKENDS and (
+        fixed_variant_plan is not None or scene.entity_variant is not None
+    ):
         from unilab.base.scene import validate_fixed_variant_site_frames
 
         validate_fixed_variant_site_frames(scene)

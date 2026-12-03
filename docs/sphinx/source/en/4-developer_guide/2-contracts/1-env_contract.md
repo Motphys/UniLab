@@ -69,8 +69,8 @@ carrier; they do not replace the `obs` plus optional `critic` semantics.
   authored model sources to track only dynamic site-owning bodies in addition to
   the root and explicitly declared bodies; sources that cannot be resolved before
   materialization retain full named-body tracking. Because the public local-frame
-  contract is canonical, fixed variants with different world-owned static site
-  poses are rejected with the variant, site, and changed fields identified.
+  contract is canonical, scene and physical-entity fixed variants with different
+  site frames are rejected with the variant, site, and changed fields identified.
 
 ## Evidence In Repo
 

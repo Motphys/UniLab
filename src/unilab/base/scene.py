@@ -134,30 +134,9 @@ def _load_authored_site_frames(
     return frames
 
 
-def resolve_authored_site_frames(
-    scene: SceneCfg, site_names: NamesCfg
+def _resolve_authored_site_frames(
+    sources: tuple[str, ...], names: tuple[str, ...]
 ) -> tuple["RaySiteFrameDescription", ...] | None:
-    """Resolve declared sites from authored models before backend construction.
-
-    The first fixed variant is the parent-layout reference. World-owned static
-    frames must be identical across every variant because the public backend
-    frame contract exposes only one canonical local frame. ``None`` means that
-    the source cannot be compiled or does not contain the declared sites, so a
-    caller must retain its materialized-backend resolution path.
-    """
-    if not site_names:
-        return ()
-    if isinstance(site_names, str):
-        return None
-    names = tuple(site_names)
-    plan = scene.fixed_variant_plan
-    sources = (
-        tuple(variant.model_file for variant in plan.variants)
-        if plan is not None
-        else (scene.model_file,)
-    )
-    if any(not source for source in sources):
-        return None
     resolved: list[tuple[RaySiteFrameDescription, ...]] = []
     for source in sources:
         try:
@@ -169,8 +148,6 @@ def resolve_authored_site_frames(
     canonical = resolved[0]
     for variant_index, frames in enumerate(resolved[1:], start=1):
         for reference, candidate in zip(canonical, frames, strict=True):
-            if reference.body_name != "world" and candidate.body_name != "world":
-                continue
             fields = []
             if reference.body_name != candidate.body_name:
                 fields.append("site_bodyid")
@@ -183,16 +160,42 @@ def resolve_authored_site_frames(
                 fields.append("site_quat")
             if fields:
                 mismatches.append(
-                    f"variant {variant_index} ({sources[variant_index]!r}) changes static "
-                    f"site {reference.site_name!r} ({', '.join(fields)})"
+                    f"variant {variant_index} ({sources[variant_index]!r}) changes site "
+                    f"{reference.site_name!r} ({', '.join(fields)})"
                 )
     if mismatches:
         raise ValueError(
-            "Fixed variants must keep world-owned static site frames identical because "
+            "Fixed variants must keep site frames identical because "
             "SimBackend.get_ray_site_frames exposes one canonical local frame: "
             + "; ".join(mismatches)
         )
     return canonical
+
+
+def resolve_authored_site_frames(
+    scene: SceneCfg, site_names: NamesCfg
+) -> tuple["RaySiteFrameDescription", ...] | None:
+    """Resolve declared sites from authored models before backend construction.
+
+    The first fixed variant is the parent-layout reference. Site frames must be
+    identical across every variant because the public backend frame contract
+    exposes only one canonical local frame. ``None`` means that the source
+    cannot be compiled or does not contain the declared sites, so a caller must
+    retain its materialized-backend resolution path.
+    """
+    if not site_names:
+        return ()
+    if isinstance(site_names, str):
+        return None
+    plan = scene.fixed_variant_plan
+    sources = (
+        tuple(variant.model_file for variant in plan.variants)
+        if plan is not None
+        else (scene.model_file,)
+    )
+    if any(not source for source in sources):
+        return None
+    return _resolve_authored_site_frames(sources, tuple(site_names))
 
 
 def resolve_site_parent_body_names(scene: SceneCfg, site_names: NamesCfg) -> tuple[str, ...] | None:
@@ -204,17 +207,46 @@ def resolve_site_parent_body_names(scene: SceneCfg, site_names: NamesCfg) -> tup
 
 
 def validate_fixed_variant_site_frames(scene: SceneCfg) -> None:
-    """Fail closed when declared static sites differ between fixed model variants."""
-    if scene.fixed_variant_plan is None:
+    """Fail closed when declared site frames differ between fixed model variants."""
+    if scene.fixed_variant_plan is not None:
+        for entity_name, entity in scene.entities.items():
+            if not isinstance(entity, EntityCfg) or not entity.site_names:
+                continue
+            if resolve_authored_site_frames(scene, entity.site_names) is None:
+                raise NotImplementedError(
+                    f"Entity '{entity_name}' fixed-variant site frames cannot be validated from "
+                    "the authored model sources; declare sites in complete MJCF/MJB variant "
+                    "sources so per-world poses cannot be published incorrectly"
+                )
         return
+
+    binding = scene.entity_variant
+    if binding is None:
+        return
+    prefix = binding.target_entity + "/"
+    sources = tuple(variant.model_file for variant in binding.plan.variants)
     for entity_name, entity in scene.entities.items():
         if not isinstance(entity, EntityCfg) or not entity.site_names:
             continue
-        if resolve_authored_site_frames(scene, entity.site_names) is None:
+        physical_entity = entity.physical_entity
+        if physical_entity is None and entity.root_body_name and "/" in entity.root_body_name:
+            physical_entity = entity.root_body_name.split("/", 1)[0]
+        if physical_entity != binding.target_entity:
+            continue
+        if isinstance(entity.site_names, str):
+            resolved = None
+        else:
+            names = tuple(entity.site_names)
+            if any(not name.startswith(prefix) for name in names):
+                raise ValueError("mapped logical selectors must belong to their physical entity")
+            resolved = _resolve_authored_site_frames(
+                sources, tuple(name[len(prefix) :] for name in names)
+            )
+        if resolved is None:
             raise NotImplementedError(
                 f"Entity '{entity_name}' fixed-variant site frames cannot be validated from "
                 "the authored model sources; declare sites in complete MJCF/MJB variant "
-                "sources so static per-world poses cannot be published incorrectly"
+                "sources so per-world poses cannot be published incorrectly"
             )
 
 

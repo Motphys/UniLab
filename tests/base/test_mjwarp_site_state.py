@@ -170,7 +170,7 @@ def test_mjwarp_fixed_variant_static_site_mismatch_fails_closed(tmp_path: Path) 
         layout=FixedVariantLayout.SAME_LAYOUT,
     )
 
-    with pytest.raises(ValueError, match=r"variant 1 .*static site 'marker'.*site_pos"):
+    with pytest.raises(ValueError, match=r"variant 1 .*site 'marker'.*site_pos"):
         create_backend(
             "mjwarp",
             scene_cfg,
