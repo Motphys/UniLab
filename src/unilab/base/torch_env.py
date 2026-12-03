@@ -486,6 +486,10 @@ class TorchEnv(ABEnv):
 
         try:
             self._gate_backend_step_completion(pending_completion)
+            if self._cfg.mjwarp_overflow_check_interval > 0:
+                # This host read belongs after the complete control interval,
+                # before Manager reads and outside the autoreset capture segment.
+                self._backend.flush_tensor_validation()
             self._state.truncated.fill_(False)
             self._clear_step_final_observation()
 

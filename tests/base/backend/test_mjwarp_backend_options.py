@@ -60,6 +60,22 @@ def test_mjwarp_derived_options_reject_unknown_mode() -> None:
         env_backend_kwargs(cfg)
 
 
+def test_mjwarp_overflow_check_interval_defaults_off_and_routes_to_factory() -> None:
+    assert env_backend_kwargs(EnvCfg())["mjwarp_overflow_check_interval"] == 0
+
+    cfg = EnvCfg(mjwarp_overflow_check_interval=1)
+    apply_cfg_overrides(cfg, {"mjwarp_overflow_check_interval": 3})
+    cfg.validate()
+    assert env_backend_kwargs(cfg)["mjwarp_overflow_check_interval"] == 3
+
+
+@pytest.mark.parametrize("value", [True, -1, 1.5, "1"])
+def test_mjwarp_overflow_check_interval_rejects_invalid_values(value: object) -> None:
+    cfg = EnvCfg(mjwarp_overflow_check_interval=value)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="mjwarp_overflow_check_interval must be"):
+        cfg.validate()
+
+
 @pytest.mark.parametrize(
     "removed", ["mjwarp_validate_tensor_finite", "mjwarp_defer_tensor_validation"]
 )

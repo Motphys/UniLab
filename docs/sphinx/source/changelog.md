@@ -15,6 +15,25 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Added / 新增
+
+- Added `env.mjwarp_overflow_check_interval` (default `0`) using the public
+  `unisim-core` 2.9.3 capacity diagnostics. When enabled, Manager control steps
+  flush tensor validation after physics and outside autoreset graph capture, so
+  contact/constraint capacity errors include the affected environment and
+  occupancy instead of silently truncating contacts; zero preserves the previous
+  hot path. Updated both dependency tracks to `unisim-core` 2.9.3 and aligned
+  MuJoCo/MJWarp 4.1.0 with `mjbatch-uni` 0.3.5; this release also keeps solver
+  iteration-limit flags distinct from capacity failures
+  ([#2682](https://github.com/Motphys/UniLab/issues/2682)).
+  新增 `env.mjwarp_overflow_check_interval`（默认 `0`），使用 `unisim-core`
+  2.9.3 的公共容量诊断接口。启用后，Manager 在物理控制步结束、autoreset graph
+  捕获段之外 flush tensor validation，使接触/约束容量错误报告受影响的环境和占用量，
+  不再静默丢弃接触；`0` 保持原有热路径。双依赖轨道同步升级至 `unisim-core`
+  2.9.3，并对齐 MuJoCo/MJWarp 4.1.0 与 `mjbatch-uni` 0.3.5；该版本还将求解器
+  迭代上限标志与容量错误区分开
+  （[#2682](https://github.com/Motphys/UniLab/issues/2682)）。
+
 ### Fixed / 修复
 
 - Reset-state tensor writes now cache root and joint column indices per layout
