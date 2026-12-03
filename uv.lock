@@ -2466,26 +2466,26 @@ wheels = [
 
 [[package]]
 name = "mjbatch-uni"
-version = "0.3.3"
+version = "0.3.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mujoco", version = "4.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/c4/95bb04c9ae36283fc89341938648a778c1f2267f73832b1c701ec8e2436e/mjbatch_uni-0.3.3.tar.gz", hash = "sha256:f387f91e803acf02daf37c1af1a3dd6726c6477ebc707446081927967b145c51", size = 48254, upload-time = "2026-11-27T16:31:52.062Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/99/6e/6e634ac5a900c1f7efe7dd781ebd4e4ea55bf7623edcc50fdf4291929757/mjbatch_uni-0.3.4.tar.gz", hash = "sha256:9cbdbca47db59d03e00b71c3995ba9286a3cc42da2ceafd211a61a1fe12e4956", size = 55350, upload-time = "2026-12-03T06:34:49.061Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/a0/ce1a4bffb2af5f0995fea80ffec476a88a592a366a8cf7e01068eb7ab321/mjbatch_uni-0.3.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:52347553bc7dcff0239143eaee3d44a720355f90147733f882ae278adaa48786", size = 176557, upload-time = "2026-11-27T16:31:32.036Z" },
-    { url = "https://files.pythonhosted.org/packages/55/39/91ab2bb58ed15ade614f1dec635daf9c54add33fdf33edd79b4afa9865e0/mjbatch_uni-0.3.3-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:295cbbaaf8d865fe2a0216a2175b3b7b83ca4c6ca277a146cc26a339bcf57610", size = 218990, upload-time = "2026-11-27T16:31:33.245Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/8f/c811ff785a922900d145e63e24bd312b1bd8c90edcaa5c825e464e1607c7/mjbatch_uni-0.3.3-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:44680e5aaec48aad378c21c6bca3960e568caebdc188b6c331c42617f6a730de", size = 232536, upload-time = "2026-11-27T16:31:34.347Z" },
-    { url = "https://files.pythonhosted.org/packages/07/bc/c5bc719db2703a3d837fbd605976906697290513be3264d07f2b3c72fd03/mjbatch_uni-0.3.3-cp311-cp311-win_amd64.whl", hash = "sha256:c1069dfcc5ba50e246989df34b0abca78499e74c56a87ea5383f6e975e2d5196", size = 273912, upload-time = "2026-11-27T16:31:35.529Z" },
-    { url = "https://files.pythonhosted.org/packages/52/06/e55ba893060293f95a459c567e37e454b9592b38b6bda24a8f2f33cb7fcb/mjbatch_uni-0.3.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:c0810b98069bacfa3d3e9455961c68c05197acc63dcf664ba50bebb1b96f3f95", size = 175791, upload-time = "2026-11-27T16:31:36.681Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/9b/17a008c74fce0e3ce60b1cee3f40ec7a26638eb864f3d2565afd7499bcf4/mjbatch_uni-0.3.3-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b8be72aa825c3a4439eb60c130986cdf3d5e49f6c3ea0865951fcd1455505b55", size = 218257, upload-time = "2026-11-27T16:31:37.867Z" },
-    { url = "https://files.pythonhosted.org/packages/61/56/34b8443f6f08051b8be4d9ad74e09281741cb3470c68a5f5fee86b633707/mjbatch_uni-0.3.3-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:207670ac697796a71fdfa8db90ce99f280831b3cbcdff4fb4a29ed450f37ea7c", size = 232086, upload-time = "2026-11-27T16:31:39.063Z" },
-    { url = "https://files.pythonhosted.org/packages/43/85/37a6bbc00aab66d59efb30f50783b2cb234e378af3a77f1799dcec1b66c2/mjbatch_uni-0.3.3-cp312-cp312-win_amd64.whl", hash = "sha256:80b0e0c4e7dfa2cb22b2c17ac6947d684e96fe6a800f14f456b1beb41b1f0b54", size = 272907, upload-time = "2026-11-27T16:31:40.387Z" },
-    { url = "https://files.pythonhosted.org/packages/2d/ad/456c436d29ac03b19f4b181555a7f2c7f6b0f90ea5a170ce45a6071630ee/mjbatch_uni-0.3.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0980a18e8e06e9cbb3f992a29fd76249157a2fe8b3aca73b9f572fba4987313e", size = 175826, upload-time = "2026-11-27T16:31:41.649Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/ef/26fcc17e8d729f34c92908ade668346db4c36b9ab759cbb56d2c171aa97c/mjbatch_uni-0.3.3-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:658b6b2b582138cb6eb87581ab83ae876d9c9b5065b81f96f8a0402ad8c2e8fe", size = 218164, upload-time = "2026-11-27T16:31:43.032Z" },
-    { url = "https://files.pythonhosted.org/packages/ae/db/2f6761c71daa4ff04d0c482293cefdc68f7536a8df9f1e1094142f1e4d51/mjbatch_uni-0.3.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6ffc0a7880d8c0c7dd31554ffcca2f6c779c700f7718001cb7022754f573e0aa", size = 232021, upload-time = "2026-11-27T16:31:44.427Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/75/8fbc7b5c5baee36ab1f7771441d4b01aa8b4421b59a24aa9a635b50726e4/mjbatch_uni-0.3.3-cp313-cp313-win_amd64.whl", hash = "sha256:44fedde00347a37865ee975b02a9bc32835c08088a75b21b3df3ebe0a54e5036", size = 272874, upload-time = "2026-11-27T16:31:45.685Z" },
+    { url = "https://files.pythonhosted.org/packages/47/65/3daa0f8d8ff9c77e75c080568ba22e15755547322d0bb919d93fe15e2bdf/mjbatch_uni-0.3.4-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:757152f22fbea3fad4ed2622e5c6afc23ad2391d29b4a880a74936f78f617644", size = 186273, upload-time = "2026-12-03T06:34:31.13Z" },
+    { url = "https://files.pythonhosted.org/packages/33/b3/341520f620d8cca66ee8b320d0fa40cae480ddd5e0d7e1f5feb51e37e2dd/mjbatch_uni-0.3.4-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5ae17d2197018fe81d7331652b032722d23c1212ecd7febe6b926ab92abc97da", size = 232298, upload-time = "2026-12-03T06:34:32.189Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/c1/ef1817c46f9e882ab29015000e4e058955a59393ec90590446e88a2078c9/mjbatch_uni-0.3.4-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5b00c0f59dfbc1afef168c704f4e3ad326c73cdab066236b6bb05c2d60c01181", size = 246642, upload-time = "2026-12-03T06:34:33.323Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/b9/7c57004dc4f8247fb910fb2a4a1929002e664c20fa09c2b3c074d21786ad/mjbatch_uni-0.3.4-cp311-cp311-win_amd64.whl", hash = "sha256:b6c8537d0d225458cfdfa26b8db2aef823eba49ad3ca72ae1d677eeb5ca5cc38", size = 283847, upload-time = "2026-12-03T06:34:34.389Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/6a/2672bf57ecfd93b949b7fa12ebb6ba8c1f689193b35b865a50a5799d3c17/mjbatch_uni-0.3.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:7e6d8892cc7dafcb9860da0eaa0120609b45beeaeeb7278471f267bad4376c41", size = 185513, upload-time = "2026-12-03T06:34:35.536Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/c3/ae2b7875d4a9067aed9e54a6c1ff29c7e8614ad7d9ca15ae8a3d0cb2e8e6/mjbatch_uni-0.3.4-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:20716b0805ab2214e156a850fb9e5232dbfdcc693eb37b577fb3d78a71faaafc", size = 231173, upload-time = "2026-12-03T06:34:36.608Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/ea/fe45d1801d73fd2e0324b190e38e99132757b05cfa01ac61489f322835fd/mjbatch_uni-0.3.4-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d40c84eb3a8b61e9507bb76b9ffac9216d23c7f7cba31354719959a4abea5f1b", size = 246455, upload-time = "2026-12-03T06:34:37.745Z" },
+    { url = "https://files.pythonhosted.org/packages/27/20/0d7f92b8431656e4712a7f598125342102617aa52221caadaab9d403ca1e/mjbatch_uni-0.3.4-cp312-cp312-win_amd64.whl", hash = "sha256:bbe717bdcc712c679660484354e18f9639f5fcdf8d15c452be880a2765bdb505", size = 283000, upload-time = "2026-12-03T06:34:38.814Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/ea/db8d316ebca975f699bc07f8ec41adf1655ff57fa388ef080dd3cd50d6eb/mjbatch_uni-0.3.4-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:e15802a3bde630c76a955d881a40717c194642a9d9fa0e0fccdcea0d31deccbe", size = 185552, upload-time = "2026-12-03T06:34:39.947Z" },
+    { url = "https://files.pythonhosted.org/packages/40/38/49af69c2bc4df42456de78ca4536ba8c72ee5f0a32e870ddee7d0b976ad7/mjbatch_uni-0.3.4-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:65925b6f0ee5864b7eb308c93f240c42f196ab34d9720fb7357b6c019dcf598e", size = 231175, upload-time = "2026-12-03T06:34:41.067Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/50/ebb6af290ae36f76b52016167531adaeabbbae1a849daebf794b0fa01eca/mjbatch_uni-0.3.4-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:290446a74c14b6c5721f367e08ae7d327ce2d029a7054c0c50c1316eecf0d220", size = 246461, upload-time = "2026-12-03T06:34:42.145Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/81/5897aa1e610bd1b5e746063ba8a2fe3fe5343c527b5c62351d4a213fc85f/mjbatch_uni-0.3.4-cp313-cp313-win_amd64.whl", hash = "sha256:fdec52bf72f9fabe07234634738b054ae0c548945a833ba5f051c1414bfe3184", size = 283025, upload-time = "2026-12-03T06:34:43.609Z" },
 ]
 
 [[package]]
@@ -6021,7 +6021,7 @@ requires-dist = [
     { name = "imgui-bundle", marker = "extra == 'newton'", specifier = ">=1.92.0" },
     { name = "lark", specifier = ">=1.3.1" },
     { name = "mediapy" },
-    { name = "mjbatch-uni", marker = "python_full_version >= '3.11' and extra == 'mujoco'", specifier = "==0.3.3" },
+    { name = "mjbatch-uni", marker = "python_full_version >= '3.11' and extra == 'mujoco'", specifier = "==0.3.4" },
     { name = "mujoco", marker = "python_full_version >= '3.11' and extra == 'mujoco'", specifier = "~=4.0.1" },
     { name = "mujoco", marker = "extra == 'drake'", specifier = ">=3.5" },
     { name = "mujoco", marker = "extra == 'newton'", specifier = "==3.11.0" },
@@ -6047,10 +6047,10 @@ requires-dist = [
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "==0.1.1" },
-    { name = "unisim-core", specifier = "==2.9.1" },
-    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.9.1" },
-    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.9.1" },
-    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.9.1" },
+    { name = "unisim-core", specifier = "==2.9.2" },
+    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.9.2" },
+    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.9.2" },
+    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.9.2" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
     { name = "warp-lang", marker = "extra == 'mjwarp'", specifier = ">=1.15" },
@@ -6091,15 +6091,15 @@ warp = [
 
 [[package]]
 name = "unisim-core"
-version = "2.9.1"
+version = "2.9.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/5e/5584be617ae24ee1effd20fcc1e5d667ff0ff7afddb3ac956ad57336c1d4/unisim_core-2.9.1.tar.gz", hash = "sha256:6c184a22a7c4e0120221a3f81e246a90dc998d070be9d41c8e0391d7928ac875", size = 890272, upload-time = "2026-12-02T15:43:14.321Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6b/d9/93d416d17b960e993767af0a6cf523209f6265b07a81fb4f898e224acdd4/unisim_core-2.9.2.tar.gz", hash = "sha256:5c1cb692a37b4baf34ae8ebb9d97b13ffe342b96c9d6d287f53311f4113aec93", size = 896921, upload-time = "2026-12-03T06:53:02.89Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4d/78/d8fa76b7d3c23c9bebe1e3d3ada550280d933b1fc75df30ca6ae1ca6d359/unisim_core-2.9.1-py3-none-any.whl", hash = "sha256:025a7d7ae1e5664d9fe50ab50251f11ba6d3d9ef2bfc96f77bc1db9b00b50f48", size = 946898, upload-time = "2026-12-02T15:43:12.753Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/5e/97fa58081c0538e0707038b40a293aa531cdc1765c641762a500abe3440e/unisim_core-2.9.2-py3-none-any.whl", hash = "sha256:273fcce283fc70a4f91ab28ab6e20dcee9e9cae1da9e1962e923bf72a87d73d4", size = 954044, upload-time = "2026-12-03T06:53:00.987Z" },
 ]
 
 [package.optional-dependencies]
