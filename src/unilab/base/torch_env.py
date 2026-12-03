@@ -1447,6 +1447,7 @@ class TorchEnv(ABEnv):
             if callable(poll) and poll() is False:
                 handled_nonfatal = True
         if handled_nonfatal and base_valid:
+            self._publish_reset_done_interval()
             return True
         sources: list[str] = []
         if not base_valid:
