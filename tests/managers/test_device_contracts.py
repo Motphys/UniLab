@@ -347,8 +347,9 @@ class _CudaBackend:
     def get_default_dof_pos(self) -> np.ndarray:
         return np.asarray([0.1, 0.2, 0.3], dtype=np.float32)
 
-    def get_joint_range(self) -> np.ndarray:
-        return np.tile(np.asarray([[-1.0, 1.0]], dtype=np.float32), (3, 1))
+    def get_joint_range(self, *, names=None) -> np.ndarray:
+        count = len(names) if names is not None else 3
+        return np.tile(np.asarray([[-1.0, 1.0]], dtype=np.float32), (count, 1))
 
     def get_root_state_layout(self, root_body_name: str) -> RootStateLayout:
         if root_body_name != "base":

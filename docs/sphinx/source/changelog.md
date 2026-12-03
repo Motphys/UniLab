@@ -34,6 +34,14 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   捕获期间挂起循环垃圾回收器
   （[#2668](https://github.com/Motphys/UniLab/issues/2668)）。
 
+- Pull-request workflows now check out the immutable PR head commit instead of
+  the ephemeral `refs/pull/<number>/merge` ref, so merging a PR cannot make its
+  in-flight jobs fail during checkout
+  ([#2669](https://github.com/Motphys/UniLab/pull/2669)).
+  PR 工作流现在 checkout 不可变的 PR head 提交，不再使用临时的
+  `refs/pull/<number>/merge` ref，避免 PR 合并导致运行中的任务在 checkout 时失败
+  （[#2669](https://github.com/Motphys/UniLab/pull/2669)）。
+
 ### Changed / 变更
 
 - Updated the `unisim-core` pin from 2.9.0 to 2.9.1 in the default and ROCm
@@ -78,6 +86,14 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   （[#2673](https://github.com/Motphys/UniLab/issues/2673)）。
 
 ### Fixed / 修复
+
+- Non-composed entities now resolve declared joint position limits by joint name
+  on backends with named range queries, preventing qpos offsets introduced by
+  non-root free joints from selecting the wrong row or raising an out-of-bounds
+  error ([#2679](https://github.com/Motphys/UniLab/issues/2679)).
+  非 composed 实体现在在支持按名称查询限位的后端上按关节名称解析声明的关节位置限位，
+  避免非 root freejoint 引入的 qpos 偏移导致选取错误行或下标越界
+  （[#2679](https://github.com/Motphys/UniLab/issues/2679)）。
 
 - Manager-based MuJoCo and MJWarp scenes now resolve declared sites from authored
   models before backend construction, tracking only their dynamic parent bodies

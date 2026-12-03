@@ -20,3 +20,14 @@ def test_ci_installs_only_scoped_backend_extras() -> None:
             if extra.lower() in SHELVED_BACKENDS:
                 offenders.append(f"{workflow.name}:--extra={extra}")
     assert offenders == [], f"CI installs shelved backend extras: {offenders}"
+
+
+def test_pull_request_workflows_check_out_immutable_head_commits() -> None:
+    offenders: list[str] = []
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        if "pull_request:" not in text:
+            continue
+        if "refs/pull/" in text or "github.event.pull_request.head.sha" not in text:
+            offenders.append(workflow.name)
+    assert offenders == [], f"PR workflows use ephemeral merge refs: {offenders}"
