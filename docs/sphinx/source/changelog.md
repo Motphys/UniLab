@@ -37,9 +37,10 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `SceneTensorReadPlan.site_tensor_view` returns the phase view, and Manager
   environments publish every declared site automatically. Entities without
   sites return empty tensors, and sites owned by the static world body keep a
-  constant pose with zero velocity. Declaring `site_names` keeps the full
-  named-body tracking request on MuJoCo and MJWarp; an explicit
-  `SceneCfg.tracked_body_names` that omits a site's owning body fails closed
+  constant pose with zero velocity. Declaring `site_names` tracks the resolved
+  dynamic owning bodies on MuJoCo and MJWarp when the authored model is
+  available; an explicit `SceneCfg.tracked_body_names` that omits a site's
+  owning body fails closed
   at read-plan compilation
   ([#2673](https://github.com/Motphys/UniLab/issues/2673)).
   `EntityData` 现在为声明了 `site_names` 的实体发布与 mjlab 对齐的 site 状态：
@@ -51,12 +52,25 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `SceneTensorReadSpec.site_names` 发起该发布，`SceneTensorReadPlan.site_tensor_view`
   返回 phase 视图，Manager 环境会自动发布所有已声明的 site。未声明 site 的实体
   返回空张量；挂在静态 world body 上的 site 保持常量位姿和零速度。声明
-  `site_names` 会在 MuJoCo 与 MJWarp 上保留完整的命名 body 跟踪请求；显式的
-  `SceneCfg.tracked_body_names` 若漏掉某个 site 的所属 body，则在 read plan
+  `site_names` 时，MuJoCo 与 MJWarp 在 authored 模型可用的情况下只跟踪解析出的
+  动态所属 body；显式的 `SceneCfg.tracked_body_names` 若漏掉某个 site 的所属
+  body，则在 read plan
   编译期 fail closed
   （[#2673](https://github.com/Motphys/UniLab/issues/2673)）。
 
 ### Fixed / 修复
+
+- Manager-based MuJoCo and MJWarp scenes now resolve declared sites from authored
+  models before backend construction, tracking only their dynamic parent bodies
+  instead of every named body when resolution is available. Scene and physical-entity
+  fixed variants whose site frames differ are rejected with the variant, site, and
+  changed fields identified instead of publishing one canonical pose to every
+  environment ([#2675](https://github.com/Motphys/UniLab/issues/2675)).
+  Manager-Based 的 MuJoCo 与 MJWarp 场景现在会在后端构造前从 authored 模型解析
+  声明的 site；解析可用时只跟踪其动态所属 body，不再跟踪全部命名 body。若 scene 或
+  physical entity 的 fixed variants 中任意 site 本地帧不同，则报错并指明 variant、
+  site 与变化字段，不再向所有环境发布同一个 canonical 位姿
+  （[#2675](https://github.com/Motphys/UniLab/issues/2675)）。
 
 - Refreshed the bilingual documentation against the current CLI, owner configs,
   backend support evidence, training/runtime behavior, Sim2Sim and Sim2Real

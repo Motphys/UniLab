@@ -57,7 +57,11 @@ Env 生命周期由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
   `SceneTensorReadPlan.site_tensor_view` 返回 phase 视图。read plan 编译之前
   carrier 为零值，供 Manager 构造期探测 term 形状；编译之后未刷新的 phase
   会 fail closed。未声明 site 的 entity 返回空张量，挂在静态 world body 上的
-  site 保持常量位姿和零速度。
+  site 保持常量位姿和零速度。在 MuJoCo 与 MJWarp 上，Manager 在冷路径编译
+  authored 模型源，除 root 与显式声明的 body 外只跟踪动态 site 的所属 body；
+  无法在物化前解析的模型源仍保留完整命名 body 跟踪。由于公开的本地帧契约只有
+  canonical 值，scene 或 physical entity 的 fixed variants 中任意 site 本地帧不同时会
+  fail closed，错误信息指明 variant、site 与变化字段。
 
 ## 仓库中的证据
 

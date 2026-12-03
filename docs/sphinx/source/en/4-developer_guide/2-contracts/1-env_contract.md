@@ -65,7 +65,12 @@ carrier; they do not replace the `obs` plus optional `critic` semantics.
   is compiled the carrier is zero-valued so Manager construction can probe term
   shapes; afterwards an unrefreshed phase fails closed. Entities without sites
   return empty tensors, and sites owned by the static world body keep a constant
-  pose with zero velocity.
+  pose with zero velocity. On MuJoCo and MJWarp, the Manager cold-compiles
+  authored model sources to track only dynamic site-owning bodies in addition to
+  the root and explicitly declared bodies; sources that cannot be resolved before
+  materialization retain full named-body tracking. Because the public local-frame
+  contract is canonical, scene and physical-entity fixed variants with different
+  site frames are rejected with the variant, site, and changed fields identified.
 
 ## Evidence In Repo
 

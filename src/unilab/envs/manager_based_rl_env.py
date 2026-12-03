@@ -50,7 +50,11 @@ from unilab.base.phase_timer import PhaseTimer
 from unilab.base.reset_selection import ResetSelection
 from unilab.base.reset_selectors import ResetMaskBuffer, resolve_reset_env_ids
 from unilab.base.reset_state import ResetStateTransaction
-from unilab.base.scene import SceneCfg, resolve_scene_default_qpos
+from unilab.base.scene import (
+    SceneCfg,
+    resolve_scene_default_qpos,
+    resolve_site_parent_body_names,
+)
 from unilab.base.torch_env import TorchEnv, TorchEnvState
 from unilab.base.variants import (
     build_fixed_variant_plan,
@@ -357,11 +361,14 @@ def _resolve_backend_entity_contract(
                 tracked_body_names = None
             elif tracked_body_names is not None:
                 tracked_body_names.extend(selector_names)
-        if isinstance(entity_cfg, EntityCfg) and entity_cfg.site_names:
-            # Site owning bodies are resolved by the materialized backend, so a
-            # declared site namespace keeps the full named-body request.
+        if entity_cfg.site_names:
             body_state_requested = True
-            tracked_body_names = None
+            if tracked_body_names is not None and backend_type in SELECTIVE_TRACKED_BODY_BACKENDS:
+                site_parents = resolve_site_parent_body_names(cfg.scene, entity_cfg.site_names)
+                if site_parents is None:
+                    tracked_body_names = None
+                else:
+                    tracked_body_names.extend(site_parents)
 
     if not root_entities:
         raise ValueError(
