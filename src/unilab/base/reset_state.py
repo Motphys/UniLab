@@ -2371,7 +2371,7 @@ class ResetStateTransaction:
             return cached
         device = self._packed_reset_device
         assert device is not None
-        if torch.cuda.is_current_stream_capturing():
+        if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
             raise RuntimeError(
                 f"EventManager term '{term_name}' cannot materialize root-state column tensors "
                 "during CUDA graph capture: layout "
@@ -2413,7 +2413,7 @@ class ResetStateTransaction:
             return cached
         device = self._packed_reset_device
         assert device is not None
-        if torch.cuda.is_current_stream_capturing():
+        if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
             raise RuntimeError(
                 f"EventManager term '{term_name}' cannot materialize joint-state column tensors "
                 "during CUDA graph capture: layout "

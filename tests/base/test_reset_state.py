@@ -544,6 +544,7 @@ def test_packed_column_cache_capture_miss_fails_closed(
     transaction = _transaction(_TensorResetBackend())
     transaction.declare_packed_reset_device(torch.device("cpu"))
     transaction._ensure_packed_state_default("capture_miss")
+    monkeypatch.setattr(transaction, "_packed_reset_device", torch.device("cuda"))
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
 
     def fail_as_tensor(*_args, **_kwargs):
@@ -571,6 +572,41 @@ def test_packed_column_cache_capture_miss_fails_closed(
     else:
         assert "qpos_indices=(7, 8)" in message
         assert "qvel_indices=(6, 7)" in message
+
+
+@pytest.mark.parametrize("state_kind", ["root", "joint"])
+def test_packed_column_cache_cpu_miss_skips_cuda_capture_probe(
+    monkeypatch: pytest.MonkeyPatch, state_kind: str
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("cpu_miss")
+    probe_calls = []
+
+    def fail_capture_probe() -> None:
+        probe_calls.append(None)
+        raise RuntimeError("Tried to instantiate dummy base class _cuda_isCurrentStreamCapturing")
+
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", fail_capture_probe)
+    if state_kind == "root":
+        qpos_columns, qvel_columns = transaction._tensor_root_columns_for_layout(
+            RootStateLayout(tuple(range(1, 8)), tuple(range(1, 7))),
+            term_name="cpu_miss",
+        )
+        expected_qpos = tuple(range(1, 8))
+        expected_qvel = tuple(range(1, 7))
+    else:
+        qpos_columns, qvel_columns = transaction._tensor_joint_columns_for_indices(
+            np.array([7, 8]), np.array([6, 7]), term_name="cpu_miss"
+        )
+        expected_qpos = (7, 8)
+        expected_qvel = (6, 7)
+
+    assert probe_calls == []
+    assert qpos_columns.device.type == "cpu"
+    assert qvel_columns.device.type == "cpu"
+    assert tuple(qpos_columns.tolist()) == expected_qpos
+    assert tuple(qvel_columns.tolist()) == expected_qvel
 
 
 @pytest.mark.slow
