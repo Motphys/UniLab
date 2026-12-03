@@ -141,13 +141,18 @@ their values in place rather than rebinding the packet to a new tensor. A tensor
 created afresh on every step is capture-safe only when it is both created and
 consumed inside the captured segment.
 
-When `autoreset_cuda_graph` is enabled, the read plan probes each device-resident
-sensor across two construction-time refreshes and rejects unstable storage.
-During capture it records the packet and site-carrier addresses actually read.
-The existing replay-guard lifecycle compares them during early replays and on
-the first replay after every refresh, and raises `GraphCaptureError` before
-replay if an address changes. The guard checks addresses only; it does not synchronize or read tensor
-values from the device.
+When `autoreset_cuda_graph` is enabled, the read plan probes every device-resident
+sensor and tracked-body source across two construction-time refreshes and rejects
+unstable storage. From then on it reads the body blocks in the backend's declared
+tracked-body order and selects its own rows itself: `mjwarp` serves its stable
+sensor block only for that order and gathers a new tensor for any other request.
+The same probe runs again right before the first capture, so a plan that the owner
+compiled itself and installed on `scene.read_plan` after construction is covered
+too. During capture the plan records the packet and site-carrier addresses
+actually read. The existing replay-guard lifecycle compares them during early
+replays and on the first replay after every refresh, and raises `GraphCaptureError`
+before replay if an address changes. The guard checks addresses only; it does not
+synchronize or read tensor values from the device.
 
 ## Step-output ownership
 

@@ -1033,7 +1033,11 @@ class TorchEnv(ABEnv):
             generators=self._graph_generators(),
             warmup=self._autoreset_graph_warmup,
             capture_error_mode=self._autoreset_graph_capture_mode,
+            prepare_capture=self._prepare_autoreset_capture,
         )
+
+    def _prepare_autoreset_capture(self) -> None:
+        """Check what the first capture will read; runs once, outside any capture."""
 
     def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         self._active_graph_capture = capture

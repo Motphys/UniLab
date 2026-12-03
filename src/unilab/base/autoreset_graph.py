@@ -62,6 +62,7 @@ class AutoresetGraph:
         generators: Sequence[torch.Generator] = (),
         warmup: int = 2,
         capture_error_mode: str = "thread_local",
+        prepare_capture: Callable[[], None] | None = None,
     ) -> None:
         if device.type != "cuda":
             raise ValueError(f"AutoresetGraph requires a CUDA device, got {device}")
@@ -84,6 +85,8 @@ class AutoresetGraph:
         self._generators = tuple(generators)
         self._warmup = warmup
         self._capture_error_mode = capture_error_mode
+        # Runs once, outside any capture, right before the first capture.
+        self._prepare_capture = prepare_capture
         self._eager_calls = 0
         self._graph: torch.cuda.CUDAGraph | None = None
         self._capture: ExternalGraphCapture | None = None
@@ -112,6 +115,9 @@ class AutoresetGraph:
             self._eager_calls += 1
             self._body()
             return
+        if self._prepare_capture is not None:
+            prepare, self._prepare_capture = self._prepare_capture, None
+            prepare()
         self._capture_and_run()
 
     def _capture_and_run(self) -> None:

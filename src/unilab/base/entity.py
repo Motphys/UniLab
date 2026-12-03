@@ -544,6 +544,8 @@ class SceneTensorReadPlan:
         self._capture_read_addresses: dict[str, tuple[int, Callable[[], torch.Tensor | None]]] = {}
         self._capture_address_checks = 0
         self._capture_address_check_pending = False
+        self._capture_addresses_validated = False
+        self._stable_body_sources = False
 
     def bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         """Bind an autoreset capture and record its packet and site-carrier reads."""
@@ -562,10 +564,18 @@ class SceneTensorReadPlan:
     def validate_capture_read_addresses(self) -> None:
         """Require stable device-resident sensor and body source storage before capture."""
         self._require_not_closed()
-        if self._host_plan_value is not None or not (
-            self._packet_sensor_owners or self._packet_body_axes
+        if (
+            self._capture_addresses_validated
+            or self._host_plan_value is not None
+            or not (self._packet_sensor_owners or self._packet_body_axes)
         ):
             return
+        # From here on the plan reads body blocks the way a capture needs (see
+        # ``_read_packet``), so the probe below validates the storage a capture
+        # will actually read. This also runs for a plan the owner installs on
+        # the scene after construction: the env calls it before the first capture.
+        self._stable_body_sources = True
+        was_ready = self._refreshed
         try:
             self.refresh()
             addresses = {name: self._packet[name].data_ptr() for name in self._packet_sensor_owners}
@@ -593,6 +603,11 @@ class SceneTensorReadPlan:
                     )
         finally:
             self.invalidate()
+            # Leave the plan as the caller found it. Before the first capture the
+            # step is mid-flight and the packet may already have been read.
+            if was_ready:
+                self.refresh()
+        self._capture_addresses_validated = True
 
     @property
     def scene(self) -> "EntityScene":
@@ -1551,12 +1566,27 @@ class SceneTensorReadPlan:
                     name for name in self._packet_names if name not in self._packet_sensor_owners
                 )
                 body_view: Any = None
+                body_names: tuple[str, ...] = ()
+                body_rows: torch.Tensor | None = None
                 if body_packet_names:
                     body_names = tuple(
                         name.partition("/")[2] if "/" in name else name
                         for name in self._packet_body_axes[body_packet_names[0]]
                     )
-                    body_view = backend.get_tracked_body_views(body_names, device=self._device)
+                    if self._stable_body_sources:
+                        # A captured read must come from storage that outlives the
+                        # capture. Backends serve their stable tracked-body block
+                        # only for the declared order and gather a new tensor for
+                        # any other request (mjwarp), so read the declared block
+                        # and select the plan's bodies here. The selection index
+                        # is cached before capture by the capture probe.
+                        body_view = backend.get_tracked_body_views(device=self._device)
+                        if body_names != tuple(body_view.body_names):
+                            body_rows = self._packet_body_indices(
+                                body_names, tuple(body_view.body_names)
+                            )
+                    else:
+                        body_view = backend.get_tracked_body_views(body_names, device=self._device)
                 for name in self._packet_names:
                     if name in self._packet_sensor_owners:
                         raw[name] = backend.get_sensor_view(name, device=self._device)
@@ -1568,6 +1598,8 @@ class SceneTensorReadPlan:
                         block,
                         partial(self._current_body_packet_source, name),
                     )
+                    if body_rows is not None:
+                        block = block[:, body_rows]
                     if tuple(self._packet_body_axes[name]) != tuple(
                         self._packet_body_axes[body_packet_names[0]]
                     ):
@@ -1581,7 +1613,7 @@ class SceneTensorReadPlan:
                             part.partition("/")[2] if "/" in part else part
                             for part in self._packet_body_axes[name]
                         )
-                        columns = self._packet_body_indices(requested, tuple(body_view.body_names))
+                        columns = self._packet_body_indices(requested, body_names)
                         block = block[:, columns]
                     raw[name] = block.reshape(backend.num_envs, -1)
             except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:

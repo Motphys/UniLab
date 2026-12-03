@@ -571,6 +571,13 @@ class ManagerBasedRlEnv(TorchEnv):
         if self._autoreset_cuda_graph and self.scene.read_plan is not None:
             self.scene.read_plan.validate_capture_read_addresses()
 
+    def _prepare_autoreset_capture(self) -> None:
+        # The owner may have replaced ``scene.read_plan`` after construction,
+        # so the construction-time probe is repeated here for whichever plan the
+        # capture will read. An already validated plan returns immediately.
+        if self.scene.read_plan is not None:
+            self.scene.read_plan.validate_capture_read_addresses()
+
     def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         super()._bind_graph_capture(capture)
         if self.scene.read_plan is not None:

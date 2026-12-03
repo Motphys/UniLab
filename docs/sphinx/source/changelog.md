@@ -89,13 +89,21 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   segment changes storage address. The scene read plan records actual body,
   sensor, site and custom packet reads through the existing replay-guard
   lifecycle, checks them during early replays and on the first replay after
-  every refresh, and probes device-resident sensor addresses twice at
-  graph-enabled environment construction
+  every refresh, and probes device-resident sensor and tracked-body source
+  addresses twice at graph-enabled environment construction and again right
+  before the first capture, which also covers a plan the owner installed on
+  `scene.read_plan` after construction. A probed plan reads the tracked-body
+  block in the backend's declared order and selects its rows itself, so a
+  backend that gathers a new tensor for any other order (`mjwarp`) stays
+  capturable when the plan's body order differs
   ([#2686](https://github.com/Motphys/UniLab/issues/2686)).
   autoreset CUDA 图捕获段读取的张量存储地址发生变化时现在会 fail closed。场景
   read plan 通过现有 replay guard 生命周期记录实际发生的 body、sensor、site
   与自定义 packet 读取，在早期 replay 及每次 refresh 后的首次 replay 前检查地址，
-  并在启用图的环境构造期对 device-resident sensor 进行两次地址探测
+  并在启用图的环境构造期与首次捕获前各对 device-resident sensor 与 tracked-body
+  源地址做两次探测（后者覆盖 owner 在构造后自行装到 `scene.read_plan` 的 plan）。
+  探测过的 plan 按 backend 声明顺序读取 tracked-body 块并自行选行，因此 plan 的
+  body 顺序与声明顺序不同时，对其他顺序都重新 gather 的 backend（`mjwarp`）也能捕获
   （[#2686](https://github.com/Motphys/UniLab/issues/2686)）。
 
 - Fixed-shape masked autoreset now accumulates reset row counts and reset-done

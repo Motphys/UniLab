@@ -177,9 +177,9 @@ class _ReadPlanTensorBackend(_TensorBackend):
         available = ("base", "platform")
         return np.asarray([available.index(name) for name in names], dtype=np.int32)
 
-    def get_tracked_body_views(self, body_names, device=None) -> TrackedBodyStateViews:
+    def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
         del device
-        names = tuple(body_names)
+        names = self.tracked_body_names if body_names is None else tuple(body_names)
         if names != self.tracked_body_names:
             raise KeyError(names)
         return TrackedBodyStateViews(
@@ -1035,6 +1035,112 @@ def test_rebound_tracked_body_source_fails_before_captured_replay(
         assert graph.replays == replays
     finally:
         plan.close()
+
+
+@cuda_only
+def test_capture_bound_plan_selects_rows_from_the_declared_body_block() -> None:
+    """A backend that gathers for any order but the declared one stays capturable."""
+
+    class _GatherOnRequestBackend(_ReadPlanTensorBackend):
+        def __init__(self) -> None:
+            super().__init__(NUM_ENVS, "cuda", tracked_body_names=("platform", "base"))
+            self.body_requests: list[tuple[str, ...]] = []
+
+        def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
+            names = self.tracked_body_names if body_names is None else tuple(body_names)
+            self.body_requests.append(names)
+            if names == self.tracked_body_names:
+                return super().get_tracked_body_views(names, device)
+            columns = torch.tensor(
+                [self.tracked_body_names.index(name) for name in names], device=self.device
+            )
+            return TrackedBodyStateViews(
+                body_names=names,
+                **{
+                    field: value.index_select(1, columns)
+                    for field, value in self.body_sources.items()
+                },
+            )
+
+    backend = _GatherOnRequestBackend()
+    entities = {
+        "robot": EntityCfg(joint_names=("joint",), body_names=("base",), actuator_names=("motor",)),
+        "floor": EntityCfg(body_names=("platform",)),
+    }
+    specs = (
+        SceneTensorReadSpec(entity="robot", body_names=("base",)),
+        SceneTensorReadSpec(
+            entity="floor", body_names=("platform",), body_fields=("pos_w", "quat_w")
+        ),
+    )
+    plan = EntityScene(entities, cast(SimBackend, backend)).compile_tensor_reads("cuda", specs)
+    # Eagerly the plan asks for its own order, which this backend gathers afresh.
+    plan.refresh()
+    first = plan._body_packet_sources["body_pos_w"].data_ptr()
+    plan.refresh()
+    assert backend.body_requests == [("base", "platform"), ("base", "platform")]
+    assert plan._body_packet_sources["body_pos_w"].data_ptr() != first
+
+    plan.validate_capture_read_addresses()
+    graph = AutoresetGraph(
+        backend=backend,
+        device=torch.device("cuda"),
+        body=plan.refresh,
+        bind_capture=plan.bind_graph_capture,
+        warmup=1,
+    )
+    try:
+        graph.run()
+        graph.run()
+        assert graph.captured
+        assert graph.replays == 1
+        assert backend.body_requests[-2:] == [("platform", "base"), ("platform", "base")]
+        assert plan._packet_body_axes["body_pos_w"] == ("robot/base", "floor/platform")
+
+        # A replay re-reads the stable block and keeps the plan's row order.
+        pos = torch.arange(NUM_ENVS * 2 * 3, dtype=torch.float32, device="cuda")
+        pos = pos.reshape(NUM_ENVS, 2, 3)
+        backend.body_sources["pos_w"].copy_(pos)
+        graph.run()
+        packet = plan._packet["body_pos_w"].unflatten(1, (2, 3))
+        torch.testing.assert_close(packet[:, 0], pos[:, 1])
+        torch.testing.assert_close(packet[:, 1], pos[:, 0])
+
+        # An eager refresh outside the graph does not move the captured source.
+        plan.refresh()
+        graph.run()
+        assert graph.replays == 3
+    finally:
+        plan.close()
+
+
+@cuda_only
+def test_plan_installed_after_construction_is_probed_before_the_first_capture() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        # An owner may compile its own plan and install it once the env has
+        # probed the plan it compiled (lean-retarget's task state reader does).
+        backend.unstable_sensor = True
+        assert env.scene.read_plan is not None
+        env.scene.read_plan.close()
+        env.scene.read_plan = env.scene.compile_tensor_reads(
+            "cuda",
+            (
+                SceneTensorReadSpec(
+                    entity="robot",
+                    sensor_names=("imu",),
+                    body_names=("base",),
+                    site_names=("tip",),
+                ),
+            ),
+        )
+        env.reset()
+        with pytest.raises(GraphCaptureError, match=r"sensor 'imu'.*stable tensor storage"):
+            for action in _actions("cuda", 4):
+                env.step(action)
+        assert backend.capture_scopes == 0
+    finally:
+        env.close()
 
 
 @cuda_only
