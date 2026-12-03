@@ -170,9 +170,11 @@ class _StrictBackendProfile:
         self._check("default joint position")
         return np.arange(5, dtype=np.float32) + 10.0
 
-    def get_joint_range(self) -> np.ndarray:
+    def get_joint_range(self, *, names=None) -> np.ndarray:
         self._check("joint position limits")
-        return self.joint_range
+        if names is None:
+            return self.joint_range
+        return self.joint_range[[self.joint_ids[name] for name in names]]
 
     def get_tracked_body_views(self, body_names, device=None) -> TrackedBodyStateViews:
         capability = {

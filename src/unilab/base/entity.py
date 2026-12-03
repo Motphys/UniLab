@@ -3217,6 +3217,16 @@ class Entity:
             result.setflags(write=False)
             return result
         try:
+            named_ranges = backend.get_joint_range(names=self._joint_names)
+        except NotImplementedError:
+            pass
+        else:
+            if named_ranges is None:
+                return None
+            result = np.asarray(named_ranges).copy()
+            result.setflags(write=False)
+            return result
+        try:
             raw_ranges = backend.get_joint_range()
         except (AttributeError, NotImplementedError) as exc:
             raise self._capability_error("joint position limits", str(exc)) from exc

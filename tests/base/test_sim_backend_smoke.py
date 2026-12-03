@@ -24,6 +24,7 @@ from unisim.dr.types import (
 )
 
 from unilab.assets import ASSETS_ROOT_PATH
+from unilab.base.entity import EntityCfg, EntityScene
 from unilab.base.scene import SceneCfg
 
 pytest.importorskip("mujoco", reason="mujoco not installed")
@@ -148,6 +149,51 @@ def test_mujoco_backend_smoke_contract(robot):
     assert caps.supports_interval_term(INTERVAL_TERM_BODY_ANGULAR_VELOCITY_DELTA)
     assert caps.supports_interval_term(INTERVAL_TERM_BODY_FORCE)
     assert caps.supports_interval_term(INTERVAL_TERM_BODY_TORQUE)
+
+
+def test_entity_joint_limits_follow_non_root_freejoint_qpos_offset(tmp_path):
+    from unilab.base.backend_factory import create_backend
+
+    model_file = tmp_path / "free_object_with_hinge.xml"
+    model_file.write_text(
+        """
+<mujoco>
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="robot">
+      <joint name="slide" type="slide" axis="1 0 0" range="-1 1"/>
+      <geom size="0.05"/>
+    </body>
+    <body name="lid_base" pos="0 0 1">
+      <freejoint name="object_root"/>
+      <geom size="0.05"/>
+      <body name="lid" pos="0.1 0 0">
+        <joint name="hinge" axis="0 0 1" range="-0.5 0.5"/>
+        <geom size="0.05"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator><position name="slide_ctrl" joint="slide" kp="10"/></actuator>
+</mujoco>
+""".strip()
+    )
+    backend = create_backend(
+        "mujoco", SceneCfg(model_file=str(model_file)), num_envs=1, sim_dt=SIM_DT
+    )
+    np.testing.assert_array_equal(backend.get_joint_dof_pos_indices(["hinge"]), [8])
+
+    scene = EntityScene(
+        {
+            "robot": EntityCfg(joint_names=("slide",), actuator_names=("slide_ctrl",)),
+            "object": EntityCfg(root_body_name="lid_base", joint_names=("hinge",)),
+        },
+        backend,
+    )
+
+    robot_limits = scene["robot"].data.soft_joint_pos_limits(torch.device("cpu"))
+    object_limits = scene["object"].data.soft_joint_pos_limits(torch.device("cpu"))
+    torch.testing.assert_close(robot_limits, torch.tensor([[-1.0, 1.0]]))
+    torch.testing.assert_close(object_limits, torch.tensor([[-0.5, 0.5]]))
 
 
 def test_mujoco_interval_root_velocity_kick_is_row_selective_and_refreshes_sensors():

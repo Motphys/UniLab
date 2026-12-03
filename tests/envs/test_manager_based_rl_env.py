@@ -363,8 +363,9 @@ class _ResetBackend(_FakeBackend):
             views["qvel"] = self.qvel.detach().clone().to(target)
         return views
 
-    def get_joint_range(self) -> np.ndarray:
-        return np.array([[-1.0, 1.0]], dtype=np.float32)
+    def get_joint_range(self, *, names=None) -> np.ndarray:
+        count = len(names) if names is not None else 1
+        return np.tile(np.asarray([[-1.0, 1.0]], dtype=np.float32), (count, 1))
 
     def set_state_tensor(self, env_indices, qpos, qvel, randomization=None) -> None:
         assert self.materialize_calls == 1
