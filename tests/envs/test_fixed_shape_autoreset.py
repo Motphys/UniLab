@@ -9,11 +9,12 @@ autoreset segment is captured into a CUDA graph).
 from __future__ import annotations
 
 import gc
+import itertools
 import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import pytest
@@ -712,6 +713,74 @@ def test_masked_reset_diagnostics_publish_complete_intervals(device: str) -> Non
 
     non_poll = env.step(action)
     assert all(non_poll.info["timing"][key] == 0.0 for key in RESET_DONE_DETAIL_TIMING_KEYS)
+
+
+@pytest.mark.parametrize("nan_policy", ["warn", "sanitize"])
+def test_nonfatal_observation_polls_publish_aligned_reset_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+    nan_policy: Literal["warn", "sanitize"],
+) -> None:
+    inject_nonfinite = True
+
+    def observation(env: ManagerBasedRlEnv) -> torch.Tensor:
+        values = _policy_obs(env)
+        if not inject_nonfinite:
+            return values
+        values = values.clone()
+        values[0, 0] = torch.nan
+        return values
+
+    env, _ = _make_env(
+        "cpu",
+        masked_autoreset=True,
+        persistent_step_buffers=True,
+        finite_validation_interval=3,
+        observations={
+            "actor": ObservationGroupCfg(
+                terms={"policy": ObservationTermCfg(func=observation, history_length=3)},
+                nan_policy=nan_policy,
+            ),
+            "value": ObservationGroupCfg(terms={"critic": ObservationTermCfg(func=_critic_obs)}),
+        },
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64))
+    clock = itertools.count()
+    monkeypatch.setattr(
+        "unilab.base.reset_diagnostics.time.perf_counter_ns",
+        lambda: next(clock) * 1_000_000,
+    )
+    action = torch.zeros((NUM_ENVS, 1))
+    action[0] = 0.9
+
+    for step in range(1, 4):
+        first = env.step(action)
+        if step < 3:
+            assert first.info["timing"]["reset_done_count"] == 0.0
+            assert "Episode_Metrics/length" not in first.info["log"]
+    assert first.info["timing"]["reset_done_count"] == 3.0
+    first_reset_call_ms = first.info["timing"]["reset_done_reset_call_ms"]
+    assert first_reset_call_ms > 0.0
+    assert first.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+    assert first.info["log"]["Episode_Termination/failure"] == 3
+    assert first.info["log"]["Episode_Termination/time_out"] == 0
+
+    env.poll_finite_validation(force=True)
+    assert first.info["timing"]["reset_done_count"] == 3.0
+    assert first.info["timing"]["reset_done_reset_call_ms"] == first_reset_call_ms
+    assert first.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+
+    inject_nonfinite = False
+    for step in range(4, 7):
+        second = env.step(action)
+        if step < 6:
+            assert second.info["timing"]["reset_done_count"] == 0.0
+            assert "Episode_Metrics/length" not in second.info["log"]
+    assert second.info["timing"]["reset_done_count"] == 10.0
+    assert second.info["timing"]["reset_done_reset_call_ms"] == first_reset_call_ms
+    assert second.info["log"]["Episode_Metrics/length"] == pytest.approx(2.05)
+    assert second.info["log"]["Episode_Termination/failure"] == 3
+    assert second.info["log"]["Episode_Termination/time_out"] == 7
 
 
 def test_deferred_named_checks_fail_closed_at_the_poll_boundary() -> None:
