@@ -569,7 +569,7 @@ class ManagerBasedRlEnv(TorchEnv):
             else None
         )
         if self._autoreset_cuda_graph and self.scene.read_plan is not None:
-            self.scene.read_plan.validate_capture_sensor_addresses()
+            self.scene.read_plan.validate_capture_read_addresses()
 
     def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         super()._bind_graph_capture(capture)
