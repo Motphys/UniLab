@@ -168,6 +168,53 @@ class EnsembleUnitLinear(nn.Module):
             self.weight.copy_(F.normalize(self.weight, dim=-1, eps=1e-8))
 
 
+class _BlockLinear(torch.autograd.Function):
+    """``bmm(x, w^T)`` for ``x[ensemble, rows, in]`` and ``w[ensemble, out, in]``.
+
+    The compiled backward of the einsum path delivers the bmm's weight gradient to
+    AccumulateGrad as a transposed view, which AccumulateGrad cannot adopt: every block weight
+    gradient (2.1M elements, four per critic update) is cloned. This Function runs the same
+    three GEMMs with the same shapes and layouts and returns the weight gradient contiguous in
+    ``[ensemble, out, in]``. Like the einsum path it saves the autocast operands the forward
+    GEMM consumed, so the backward GEMMs need no extra casts.
+    """
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        ctx.weight_dtype = weight.dtype
+        weight = weight.to(x.dtype)
+        ctx.save_for_backward(x, weight)
+        return torch.bmm(x, weight.transpose(1, 2))
+
+    @staticmethod
+    def backward(
+        ctx, *grad_outputs: torch.Tensor
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        x, weight = ctx.saved_tensors
+        grad_out = grad_outputs[0].to(x.dtype)
+        grad_x = torch.bmm(grad_out, weight) if ctx.needs_input_grad[0] else None
+        grad_w = torch.bmm(grad_out.transpose(1, 2), x) if ctx.needs_input_grad[1] else None
+        if grad_w is not None:
+            grad_w = grad_w.to(ctx.weight_dtype)
+        return grad_x, grad_w
+
+
+class EnsembleBlockLinear(EnsembleUnitLinear):
+    """Residual-block linear whose weight gradient is produced contiguous (#2690).
+
+    The embedder and the categorical head stay on the einsum path: their narrow weights save
+    in the contiguous orientation about as much as the separate backward costs them.
+    """
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # The cast autocast would apply inside the matmul, made explicit so that the Function
+        # can save the cast operand for its backward.
+        device_type = x.device.type
+        if torch.is_autocast_enabled(device_type):
+            x = x.to(torch.get_autocast_dtype(device_type))
+        return cast(torch.Tensor, _BlockLinear.apply(x, self.weight))
+
+
 class EnsembleUnitBatchNorm(nn.Module):
     running_mean: torch.Tensor
     running_var: torch.Tensor
@@ -239,9 +286,9 @@ class EnsembleEmbedder(nn.Module):
 class EnsembleBlock(nn.Module):
     def __init__(self, num_ensemble: int, hidden_dim: int, expansion: int = 4):
         super().__init__()
-        self.w1 = EnsembleUnitLinear(num_ensemble, hidden_dim, hidden_dim * expansion)
+        self.w1 = EnsembleBlockLinear(num_ensemble, hidden_dim, hidden_dim * expansion)
         self.norm1 = EnsembleUnitBatchNorm(num_ensemble, hidden_dim * expansion)
-        self.w2 = EnsembleUnitLinear(num_ensemble, hidden_dim * expansion, hidden_dim)
+        self.w2 = EnsembleBlockLinear(num_ensemble, hidden_dim * expansion, hidden_dim)
         self.norm2 = EnsembleUnitBatchNorm(num_ensemble, hidden_dim)
 
     def forward(self, x: torch.Tensor, training: bool) -> torch.Tensor:
