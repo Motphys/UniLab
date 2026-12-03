@@ -42,6 +42,19 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   并在启用图的环境构造期对 device-resident sensor 进行两次地址探测
   （[#2686](https://github.com/Motphys/UniLab/issues/2686)）。
 
+- Fixed-shape masked autoreset now accumulates reset row counts and reset-done
+  phase timings in persistent device buffers and drains them with episode logs
+  at each finite-validation poll. Non-poll steps use explicit zero placeholders;
+  CUDA graph replays contribute device-clock phase timings without adding a
+  hot-path host/device synchronization, while the selected-row path keeps its
+  per-reset semantics
+  ([#2688](https://github.com/Motphys/UniLab/issues/2688)).
+  fixed-shape masked autoreset 现在通过 device 侧持久缓冲累加 reset 行数和各阶段
+  耗时，并在 finite-validation poll 边界与 episode 日志一起发布。非 poll 步使用
+  明确的零占位；CUDA graph 重放会累计 device-clock 分段耗时，热路径无需新增
+  host/device 同步；selected-row 路径仍保持逐次 reset 的发布语义
+  （[#2688](https://github.com/Motphys/UniLab/issues/2688)）。
+
 ## 1.6.5 (2026-12-03)
 
 ### Fixed / 修复
