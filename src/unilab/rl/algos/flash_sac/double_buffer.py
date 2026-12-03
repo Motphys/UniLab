@@ -136,6 +136,8 @@ def build_double_buffer_runner(
         "critic_normalize_parameters": bool(
             _algo_param(cfg.algo, "critic_normalize_parameters", True)
         ),
+        "fuse_learner_steps": bool(_algo_param(cfg.algo, "fuse_learner_steps", False)),
+        "loss_rows_only": bool(_algo_param(cfg.algo, "loss_rows_only", False)),
     }
     learner = FlashSACLearner(device=device, **learner_kwargs)
 

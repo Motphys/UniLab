@@ -124,6 +124,8 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `algo.algo_params.compile_full_objectives` | bool | true | 编译完整 actor/critic objective，而非较小的 loss-tensor 区域 |
 | `algo.algo_params.use_whole_cycle_cuda_graph` | bool | true | learner 侧整轮 CUDA Graph 捕获 |
 | `algo.algo_params.dp_whole_cycle_cuda_graph` | bool | true | 数据并行路径上的整轮捕获；`false` 只关闭 DP 捕获（该字段设于 `config.yaml`） |
+| `algo.algo_params.fuse_learner_steps` | bool | false | 把每次整轮更新里的非 GEMM 步骤（Adam、参数归一化、Polyak 更新、梯度接管）合成少量 kernel；仅 NVIDIA CUDA whole-cycle 路径，数据并行下拒绝 |
+| `algo.algo_params.loss_rows_only` | bool | false | 训练目标里的每个网络只算其 loss 读到的行；每次更新的 GEMM 与 BatchNorm 工作量减半，但训练态 BatchNorm 的统计量只来自一半的行 |
 | `algo.seed` | int | 1 | 随机种子 |
 | `training.use_amp` | bool | true | 启用设备支持的 AMP；dtype 与设备门控由 `algo.algo_params.amp_dtype` 决定 |
 | `training.log_interval` | int | 1 | TensorBoard/W&B 标量上报间隔（迭代数） |

@@ -13,6 +13,61 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Added / 新增
+
+- FlashSAC learners on the NVIDIA CUDA whole-cycle path can fuse the non-GEMM
+  steps of an update into a few kernels with
+  `algo.algo_params.fuse_learner_steps=true` (off by default): the Adam steps
+  run over one flat buffer per parameter group, parameter normalization and the
+  Polyak update become one kernel each, autograd hands its fresh gradients to
+  `.grad`, and the actor update no longer computes critic weight gradients.
+  Parameters, checkpoints and the in-graph NaN gate are unchanged; the flag is
+  rejected on the data-parallel path
+  ([#2689](https://github.com/Motphys/UniLab/issues/2689)).
+- `algo.algo_params.loss_rows_only=true` (off by default) runs each network of
+  the FlashSAC training objectives only on the rows its loss reads instead of
+  the joined `obs` / `next_obs` rows. GEMM and BatchNorm work per update
+  halves; the training-mode BatchNorm statistics then come from half the rows,
+  so this is not an exact rewrite
+  ([#2691](https://github.com/Motphys/UniLab/issues/2691)).
+- NVIDIA CUDA whole-cycle 路径上的 FlashSAC learner 可用
+  `algo.algo_params.fuse_learner_steps=true`（默认关闭）把一次更新里的非 GEMM
+  步骤合成少量 kernel：Adam 按参数组在单个 flat buffer 上运行，参数归一化与
+  Polyak 更新各合成一个 kernel，autograd 的新梯度直接接管 `.grad`，actor 更新
+  不再为 critic 权重求导。参数、checkpoint 与图内 NaN 门控不变；数据并行路径
+  下拒绝该开关（[#2689](https://github.com/Motphys/UniLab/issues/2689)）。
+- `algo.algo_params.loss_rows_only=true`（默认关闭）让 FlashSAC 训练目标里的
+  每个网络只算其 loss 读到的行，而非拼接后的 `obs` / `next_obs` 行。每次更新
+  的 GEMM 与 BatchNorm 工作量减半；训练态 BatchNorm 的统计量只来自一半的行，
+  因此不是精确等价改写
+  （[#2691](https://github.com/Motphys/UniLab/issues/2691)）。
+
+### Changed / 变更
+
+- The residual blocks of the FlashSAC ensemble critic produce their weight
+  gradients contiguous in `[ensemble, out, in]`, removing one clone per block
+  weight gradient per critic update; forward outputs and gradients are
+  unchanged ([#2690](https://github.com/Motphys/UniLab/issues/2690)).
+- FlashSAC 集成 critic 的残差块直接以连续的 `[ensemble, out, in]` 输出权重梯度，
+  每次 critic 更新为每个块权重梯度省掉一次 clone；前向输出与梯度不变
+  （[#2690](https://github.com/Motphys/UniLab/issues/2690)）。
+
+### Fixed / 修复
+
+- The masked autoreset body executed by Python (the warm-up steps before
+  capture and any eager fallback) no longer rebinds the public step state to
+  UniLab's working object when an owner's `update_state` returns its own state
+  object. `step()` now publishes that object's terminated / obs / reward on
+  those steps, as a replayed body always did
+  ([#2685](https://github.com/Motphys/UniLab/issues/2685)).
+- masked autoreset body 由 Python 执行时（捕获前的预热步与任何 eager 回退），
+  不再把公开的 step state 重绑到 UniLab 的工作对象——当 owner 的 `update_state`
+  返回自己的 state 对象时，`step()` 在这些步骤上发布的 terminated / obs / reward
+  现在与图 replay 时一致
+  （[#2685](https://github.com/Motphys/UniLab/issues/2685)）。
+
 ## 1.6.5 (2026-12-03)
 
 ### Fixed / 修复
