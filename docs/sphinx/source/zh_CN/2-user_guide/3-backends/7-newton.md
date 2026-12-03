@@ -48,7 +48,7 @@ pip install "unilab[newton]"
 `mujoco==3.11.0`，要求 `warp-lang>=1.16.0`（`uv.lock` 解析为 1.17.0），并包含
 原生 ViewerGL 依赖（`pyglet>=2.1.6,<3`、`imgui-bundle>=1.92.0`）。`mujoco` 和
 `mjwarp` extra
-现使用 MuJoCo 4.0.1 版本线，依赖解析声明与 `newton` 明确互斥。请在独立环境
+现使用 MuJoCo 4.1.0 版本线，依赖解析声明与 `newton` 明确互斥。请在独立环境
 中安装 Newton，不要与 `mujoco` 或 `mjwarp` extra 组合安装。
 
 前置条件：

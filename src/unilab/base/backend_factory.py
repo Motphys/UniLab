@@ -240,6 +240,7 @@ def env_backend_kwargs(cfg: "EnvCfg") -> dict[str, Any]:
         "cpu_ids": cfg.cpu_ids,
         "mjwarp_nconmax": cfg.mjwarp_nconmax,
         "mjwarp_njmax": cfg.mjwarp_njmax,
+        "mjwarp_overflow_check_interval": cfg.mjwarp_overflow_check_interval,
         "newton_device": cfg.newton_device,
         "newton_nconmax": cfg.newton_nconmax,
         "newton_njmax": cfg.newton_njmax,

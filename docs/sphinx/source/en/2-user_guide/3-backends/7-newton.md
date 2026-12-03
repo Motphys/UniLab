@@ -51,7 +51,7 @@ The extra pins `newton==1.5.1`, `mujoco-warp==3.11.0`, and `mujoco==3.11.0`
 exactly, requires `warp-lang>=1.16.0` (resolved to 1.17.0 in `uv.lock`), and
 includes the native ViewerGL dependencies (`pyglet>=2.1.6,<3`,
 `imgui-bundle>=1.92.0`). The `mujoco` and `mjwarp` extras
-now use the MuJoCo 4.0.1 line, so their dependency resolver declarations are
+now use the MuJoCo 4.1.0 line, so their dependency resolver declarations are
 explicitly mutually exclusive with `newton`. Install Newton in a separate
 environment; do not combine it with the `mujoco` or `mjwarp` extra.
 

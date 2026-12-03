@@ -130,6 +130,7 @@ training:
 # including the MJWarp backend operand checks.
 env:
   finite_validation_interval: 32
+  mjwarp_overflow_check_interval: 0
 
 interactive:
   action_mode: zero

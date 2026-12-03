@@ -98,19 +98,33 @@ the faulty step. Packed-reset failures name the poll step
 (`first detected at poll boundary, step N`). To localize a fault, rerun with
 `env.finite_validation_interval=1` so every step is a poll boundary.
 
-**Stale diagnostic counters.** On the fixed-shape path the env has no
-host-side reset row count or per-phase split. Consequences:
+**Reset diagnostics and episode logs use poll intervals.** Fixed-shape reset
+counters and phase timings accumulate in persistent device buffers without a
+host read in the step hot path. At each deferred-validation poll,
+`RESET_DONE_DETAIL_TIMING_KEYS` in `src/unilab/base/backend_timing.py` are
+drained into `info["timing"]` and the accumulators restart from zero:
 
-- The per-reset detail keys in `info["timing"]`
-  (`RESET_DONE_DETAIL_TIMING_KEYS` in `src/unilab/base/backend_timing.py`, for
-  example `reset_done_count`) are written as `0` on every step. Only
-  `reset_done_reset_call_ms` is filled. A `0` there does not mean that no row
-  reset.
-- Episode logs (`Episode_Termination/*`, `Episode_Metrics/*` and command reset
-  metrics) accumulate on the device. They are published into `info["log"]`
-  only at the deferred-validation poll, and each value covers every episode
-  that completed since the previous poll. Read them as interval aggregates,
-  not per-step values.
+- `reset_done_count` is the total number of reset rows in the interval. The
+  other `*_count` keys sum their per-reset invocation counts (for example,
+  active event terms or sampler dispatches); they are not row counts.
+- `*_ms` keys sum phase elapsed time over every fixed-shape reset in the
+  interval. CPU uses wall-clock spans; eager CUDA combines existing host owner
+  timings with device spans; captured CUDA uses device-clock spans for every
+  published env-owned phase, including graph replays. The outer
+  `reset_done_reset_call_ms` overlaps its nested phases by design.
+- Steps between polls publish `0` for every detail key as a no-publication
+  placeholder. Do not interpret those zeros as an empty interval. At a poll,
+  zero instead means no accumulated work or that the key has no producer on
+  the current path (the same N/A convention as the selected-row schema).
+  Backend-returned host-only nested `set_state_*` sub-timings cannot be
+  replayed by a CUDA graph and stay N/A there; use the device-timed
+  `dr_reset_set_state_ms` and higher-level reset phases for graph attribution.
+
+Episode logs (`Episode_Termination/*`, `Episode_Metrics/*` and command reset
+metrics) drain at the same poll into `info["log"]`. Each value covers every
+episode that completed since the previous poll, not just the current step.
+With `autoreset_cuda_graph=false`, the selected-row lifecycle and its per-reset
+publication semantics are unchanged.
 
 **Host state under graph replay.** A CUDA graph replays device work only. Python
 state that the reset segment changes, such as a pending-metrics flag or a host
@@ -118,6 +132,27 @@ lower bound, must be declared with
 `unilab.base.host_transitions.record_host_transition`. The graph owner
 re-applies these transitions after every replay. Undeclared host state keeps the
 value it had at capture time.
+
+**Tensor addresses under graph replay.** A CUDA graph records the storage
+address of every tensor read by the captured segment. Read-plan packet tensors,
+including named sensors, body blocks, site carriers, joint state and custom term
+packet reads, must keep the same address across refreshes and replays; refresh
+their values in place rather than rebinding the packet to a new tensor. A tensor
+created afresh on every step is capture-safe only when it is both created and
+consumed inside the captured segment.
+
+When `autoreset_cuda_graph` is enabled, the read plan probes every device-resident
+sensor and tracked-body source across two construction-time refreshes and rejects
+unstable storage. From then on it reads the body blocks in the backend's declared
+tracked-body order and selects its own rows itself: `mjwarp` serves its stable
+sensor block only for that order and gathers a new tensor for any other request.
+The same probe runs again right before the first capture, so a plan that the owner
+compiled itself and installed on `scene.read_plan` after construction is covered
+too. During capture the plan records the packet and site-carrier addresses
+actually read. The existing replay-guard lifecycle compares them during early
+replays and on the first replay after every refresh, and raises `GraphCaptureError`
+before replay if an address changes. The guard checks addresses only; it does not
+synchronize or read tensor values from the device.
 
 ## Step-output ownership
 

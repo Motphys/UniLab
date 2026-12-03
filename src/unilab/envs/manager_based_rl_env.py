@@ -25,7 +25,7 @@ from unisim.backend.base import (
     TensorLifecycleCapabilities,
     TensorProcessTopology,
 )
-from unisim.backend.graph_capture import GraphCaptureError
+from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from unilab.base.backend_factory import (
     SELECTIVE_TRACKED_BODY_BACKENDS,
@@ -568,6 +568,20 @@ class ManagerBasedRlEnv(TorchEnv):
             if specs or body_pair_specs
             else None
         )
+        if self._autoreset_cuda_graph and self.scene.read_plan is not None:
+            self.scene.read_plan.validate_capture_read_addresses()
+
+    def _prepare_autoreset_capture(self) -> None:
+        # The owner may have replaced ``scene.read_plan`` after construction,
+        # so the construction-time probe is repeated here for whichever plan the
+        # capture will read. An already validated plan returns immediately.
+        if self.scene.read_plan is not None:
+            self.scene.read_plan.validate_capture_read_addresses()
+
+    def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
+        super()._bind_graph_capture(capture)
+        if self.scene.read_plan is not None:
+            self.scene.read_plan.bind_graph_capture(capture)
 
     def _site_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
         """Publish every declared entity site in the packed phase.
@@ -1888,24 +1902,26 @@ class ManagerBasedRlEnv(TorchEnv):
         )
         reset_context = self._reset_state.scoped_device_event_tensor(
             reset_mask,
+            measure=self.measure_reset_done,
         )
         log: dict[str, Any] = {}
-        with reset_context:
-            if "reset" in self.event_manager.available_modes:
-                self.event_manager.apply(
-                    mode="reset", env_ids=env_ids, global_env_step_count=self.step_counter
+        with self.measure_reset_done("reset_done_command_event_ms"):
+            with reset_context:
+                if "reset" in self.event_manager.available_modes:
+                    self.event_manager.apply(
+                        mode="reset", env_ids=env_ids, global_env_step_count=self.step_counter
+                    )
+                reset_owner = self.reset_owner_manager.owner
+                owns_command_reset = bool(
+                    reset_owner is not None and reset_owner.cfg.owns_command_reset
                 )
-            reset_owner = self.reset_owner_manager.owner
-            owns_command_reset = bool(
-                reset_owner is not None and reset_owner.cfg.owns_command_reset
-            )
-            if owns_command_reset:
-                assert reset_owner is not None
-                log.update(reset_owner.reset_transaction(env_ids))
-            else:
-                log.update(self.command_manager.reset(env_ids))
-            reset_timing.update(getattr(self.command_manager, "last_reset_timing_ms", {}))
-            reset_timing.update(self.command_manager.reset_diagnostics())
+                if owns_command_reset:
+                    assert reset_owner is not None
+                    log.update(reset_owner.reset_transaction(env_ids))
+                else:
+                    log.update(self.command_manager.reset(env_ids))
+                reset_timing.update(getattr(self.command_manager, "last_reset_timing_ms", {}))
+                reset_timing.update(self.command_manager.reset_diagnostics())
 
         self.episode_length_buf.masked_fill_(reset_mask, 0)
         self._control.copy_(
@@ -1946,40 +1962,50 @@ class ManagerBasedRlEnv(TorchEnv):
             self.event_manager,
             self.termination_manager,
         )
-        for manager in reset_managers:
-            reset_impl = getattr(manager, "reset", None)
-            if not callable(reset_impl):
-                raise NotImplementedError(
-                    f"{type(manager).__name__} does not define the reset boundary"
-                )
-            log.update(reset_impl(env_ids))
-        reset_timing.update(
-            {
-                "reset_done_event_term_count": float(
-                    len(self.event_manager.active_terms.get("reset", ()))
-                ),
-                "reset_done_command_term_count": float(len(self.command_manager.active_terms)),
-                "reset_done_manager_reset_count": float(len(reset_managers)),
-                "reset_done_observation_term_count": float(
-                    sum(len(terms) for terms in self.observation_manager.active_terms.values())
-                ),
-            }
-        )
+        with self.measure_reset_done("reset_done_manager_state_ms"):
+            for manager in reset_managers:
+                reset_impl = getattr(manager, "reset", None)
+                if not callable(reset_impl):
+                    raise NotImplementedError(
+                        f"{type(manager).__name__} does not define the reset boundary"
+                    )
+                log.update(reset_impl(env_ids))
+        reset_counts = {
+            "reset_done_event_term_count": float(
+                len(self.event_manager.active_terms.get("reset", ()))
+            ),
+            "reset_done_command_term_count": float(len(self.command_manager.active_terms)),
+            "reset_done_manager_reset_count": float(len(reset_managers)),
+            "reset_done_observation_term_count": float(
+                sum(len(terms) for terms in self.observation_manager.active_terms.values())
+            ),
+        }
+        reset_timing.update(reset_counts)
+        for key, value in reset_counts.items():
+            self.record_reset_done_count(key, value)
         if reset_owner is not None:
             log.update(reset_owner.reset_committed(env_ids))
 
-        with self.scene._scoped_state_reads():
-            read_plan = self.scene.read_plan
-            if read_plan is not None:
-                read_plan.refresh()
-            self.command_manager.refresh_reset(reset_mask)
-            self.command_manager.post_compute_reset()
-            reset_timing.update(getattr(self.command_manager, "last_post_compute_timing_ms", {}))
-            # env_ids scopes the temporal reset boundary: delay/history terms
-            # backfill the reset rows and peek, so non-reset rows keep their
-            # history, lag schedule, and lag RNG untouched. The publication
-            # stays full-width and merges through the reset mask below.
-            manager_obs = self.observation_manager.compute(update_history=True, env_ids=env_ids)
+        with self.measure_reset_done("reset_done_state_publish_ms"):
+            with self.scene._scoped_state_reads():
+                read_plan = self.scene.read_plan
+                if read_plan is not None:
+                    read_plan.refresh()
+                with self.measure_reset_done("reset_done_command_refresh_ms"):
+                    self.command_manager.refresh_reset(reset_mask)
+                with self.measure_reset_done("reset_done_command_post_compute_ms"):
+                    self.command_manager.post_compute_reset()
+                reset_timing.update(
+                    getattr(self.command_manager, "last_post_compute_timing_ms", {})
+                )
+                # env_ids scopes the temporal reset boundary: delay/history terms
+                # backfill the reset rows and peek, so non-reset rows keep their
+                # history, lag schedule, and lag RNG untouched. The publication
+                # stays full-width and merges through the reset mask below.
+                with self.measure_reset_done("reset_done_observation_ms"):
+                    manager_obs = self.observation_manager.compute(
+                        update_history=True, env_ids=env_ids
+                    )
 
         mapped_obs = self._map_observations(manager_obs)
         reset_obs = {
@@ -1987,10 +2013,11 @@ class ManagerBasedRlEnv(TorchEnv):
             for name, values in mapped_obs.items()
         }
         self._last_reset_manager_timing_ms = reset_timing
-        for name in mapped_obs:
-            self._state.obs[name].copy_(
-                torch.where(reset_mask[:, None], reset_obs[name], self._state.obs[name])
-            )
+        with self.measure_reset_done("reset_done_observation_scatter_ms"):
+            for name in mapped_obs:
+                self._state.obs[name].copy_(
+                    torch.where(reset_mask[:, None], reset_obs[name], self._state.obs[name])
+                )
         self._autoreset_scattered_reset_obs = True
         if selection is not None and log and self._active_graph_capture is not None:
             raise GraphCaptureError(

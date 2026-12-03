@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Callable, ClassVar, Literal, cast
 import torch
 
 from unilab.base.host_transitions import record_host_transition
+from unilab.base.reset_diagnostics import measure_reset_done, record_reset_done_count
 from unilab.base.reset_selection import ResetSelection, fill_rows_, is_reset_selection
 from unilab.envs.mdp.actions import JointPositionAction, JointPositionActionCfg
 from unilab.managers import (
@@ -1022,63 +1023,66 @@ class MotionCommand(CommandTerm):
             # not consume sampler or task RNG merely to preserve a fixed-width
             # device dispatch (v1.3.5 contract).
             return
-        sampler_started = time.perf_counter()
-        frames = self.tensor_sampler.sample_frames(reset_mask, self._env.rng.generator)
-        packet = self._motion_packet(frames)
-        tails, offsets = self._cached_motion_feature_shapes()
-        pose = self._env.rng.uniform(
-            self._pose_range_torch[:, 0],
-            self._pose_range_torch[:, 1],
-            (self.num_envs, 6),
-            dtype=torch.float32,
-        )
-        velocity = self._env.rng.uniform(
-            self._velocity_range_torch[:, 0],
-            self._velocity_range_torch[:, 1],
-            (self.num_envs, 6),
-            dtype=torch.float32,
-        )
-        joint_noise = self._env.rng.uniform(
-            self._joint_position_range_torch[0],
-            self._joint_position_range_torch[1],
-            self._reset_joint_values.shape,
-            dtype=torch.float32,
-        )
-        joint_start, joint_end = offsets["joint_pos"]
-        vel_start, vel_end = offsets["joint_vel"]
-        self._reset_packet_velocity.copy_(packet[:, vel_start:vel_end])
-        joint_pos = self._reset_joint_values_scratch
-        root_state = self._reset_root_state_scratch
-        _bind_compiled_motion_reset_values()(
-            packet[:, joint_start:joint_end],
-            self._reset_packet_velocity,
-            packet[:, offsets["body_pos_w"][0] : offsets["body_pos_w"][1]].view(
-                self.num_envs, *tails["body_pos_w"]
-            ),
-            packet[:, offsets["body_quat_w"][0] : offsets["body_quat_w"][1]].view(
-                self.num_envs, *tails["body_quat_w"]
-            ),
-            packet[:, offsets["body_lin_vel_w"][0] : offsets["body_lin_vel_w"][1]].view(
-                self.num_envs, *tails["body_lin_vel_w"]
-            ),
-            packet[:, offsets["body_ang_vel_w"][0] : offsets["body_ang_vel_w"][1]].view(
-                self.num_envs, *tails["body_ang_vel_w"]
-            ),
-            self._env_origins,
-            pose,
-            velocity,
-            joint_noise,
-            self._soft_joint_limits,
-            joint_pos,
-            root_state,
-        )
-        self.robot.write_motion_state_tensor_to_sim(
-            root_state=root_state,
-            position=joint_pos,
-            velocity=self._reset_packet_velocity,
-            reset_mask=reset_mask,
-        )
-        self._ingest_motion_packet_mask(reset_mask, packet)
+        with measure_reset_done(self._env, "reset_done_motion_reset_values_ms"):
+            sampler_started = time.perf_counter()
+            record_reset_done_count(self._env, "reset_done_sampler_dispatch_count", 1)
+            record_reset_done_count(self._env, "reset_done_sampler_host_transfer_count", 0)
+            frames = self.tensor_sampler.sample_frames(reset_mask, self._env.rng.generator)
+            packet = self._motion_packet(frames)
+            tails, offsets = self._cached_motion_feature_shapes()
+            pose = self._env.rng.uniform(
+                self._pose_range_torch[:, 0],
+                self._pose_range_torch[:, 1],
+                (self.num_envs, 6),
+                dtype=torch.float32,
+            )
+            velocity = self._env.rng.uniform(
+                self._velocity_range_torch[:, 0],
+                self._velocity_range_torch[:, 1],
+                (self.num_envs, 6),
+                dtype=torch.float32,
+            )
+            joint_noise = self._env.rng.uniform(
+                self._joint_position_range_torch[0],
+                self._joint_position_range_torch[1],
+                self._reset_joint_values.shape,
+                dtype=torch.float32,
+            )
+            joint_start, joint_end = offsets["joint_pos"]
+            vel_start, vel_end = offsets["joint_vel"]
+            self._reset_packet_velocity.copy_(packet[:, vel_start:vel_end])
+            joint_pos = self._reset_joint_values_scratch
+            root_state = self._reset_root_state_scratch
+            _bind_compiled_motion_reset_values()(
+                packet[:, joint_start:joint_end],
+                self._reset_packet_velocity,
+                packet[:, offsets["body_pos_w"][0] : offsets["body_pos_w"][1]].view(
+                    self.num_envs, *tails["body_pos_w"]
+                ),
+                packet[:, offsets["body_quat_w"][0] : offsets["body_quat_w"][1]].view(
+                    self.num_envs, *tails["body_quat_w"]
+                ),
+                packet[:, offsets["body_lin_vel_w"][0] : offsets["body_lin_vel_w"][1]].view(
+                    self.num_envs, *tails["body_lin_vel_w"]
+                ),
+                packet[:, offsets["body_ang_vel_w"][0] : offsets["body_ang_vel_w"][1]].view(
+                    self.num_envs, *tails["body_ang_vel_w"]
+                ),
+                self._env_origins,
+                pose,
+                velocity,
+                joint_noise,
+                self._soft_joint_limits,
+                joint_pos,
+                root_state,
+            )
+            self.robot.write_motion_state_tensor_to_sim(
+                root_state=root_state,
+                position=joint_pos,
+                velocity=self._reset_packet_velocity,
+                reset_mask=reset_mask,
+            )
+            self._ingest_motion_packet_mask(reset_mask, packet)
         self.last_reset_timing_ms["reset_done_motion_reset_values_ms"] = (
             time.perf_counter() - sampler_started
         ) * 1000.0
@@ -1139,35 +1143,42 @@ class MotionCommand(CommandTerm):
             if not self._bind_read_phase:
                 return
             raise RuntimeError("MotionCommand requires a refreshed scene tensor read phase")
-        view = read_plan.body_tensor_view(self.robot, self.cfg.body_names)
+        with measure_reset_done(self._env, "reset_done_motion_post_compute_view_ms"):
+            view = read_plan.body_tensor_view(self.robot, self.cfg.body_names)
         view_ms = (time.perf_counter() - view_started) * 1000.0
         robot_started = time.perf_counter()
-        _bind_compiled_motion_post_compute()(
-            self._tensor_all_rows,
-            self.anchor_body_idx,
-            view.pos_w,
-            view.quat_w,
-            view.lin_vel_w,
-            view.ang_vel_w,
-            self._robot_body_pos_w,
-            self._robot_body_quat_w,
-            self._robot_body_lin_vel_w,
-            self._robot_body_ang_vel_w,
-            cast("torch.Tensor", self._motion_data.body_pos_w),
-            self._body_pos_w,
-            cast("torch.Tensor", self._motion_data.body_quat_w),
-            self.body_pos_relative_w,
-            self.body_quat_relative_w,
-            self.motion_anchor_pos_b,
-            self.motion_anchor_ori_b,
-            self.robot_body_pos_b,
-            self.robot_body_ori_b,
-        )
+        with measure_reset_done(
+            self._env,
+            "reset_done_motion_robot_refresh_ms",
+            "reset_done_motion_post_compute_kernel_ms",
+        ):
+            _bind_compiled_motion_post_compute()(
+                self._tensor_all_rows,
+                self.anchor_body_idx,
+                view.pos_w,
+                view.quat_w,
+                view.lin_vel_w,
+                view.ang_vel_w,
+                self._robot_body_pos_w,
+                self._robot_body_quat_w,
+                self._robot_body_lin_vel_w,
+                self._robot_body_ang_vel_w,
+                cast("torch.Tensor", self._motion_data.body_pos_w),
+                self._body_pos_w,
+                cast("torch.Tensor", self._motion_data.body_quat_w),
+                self.body_pos_relative_w,
+                self.body_quat_relative_w,
+                self.motion_anchor_pos_b,
+                self.motion_anchor_ori_b,
+                self.robot_body_pos_b,
+                self.robot_body_ori_b,
+            )
         kernel_ms = (time.perf_counter() - robot_started) * 1000.0
         rebind_started = time.perf_counter()
-        joint_view = read_plan.joint_tensor_view(self.robot)
-        self._robot_joint_pos = joint_view.joint_pos
-        self._robot_joint_vel = joint_view.joint_vel
+        with measure_reset_done(self._env, "reset_done_motion_post_compute_rebind_ms"):
+            joint_view = read_plan.joint_tensor_view(self.robot)
+            self._robot_joint_pos = joint_view.joint_pos
+            self._robot_joint_vel = joint_view.joint_vel
         # The robot cache is fresh for the current step; a graph replay of the
         # reset segment must re-stamp it with the replaying step.
         record_host_transition(

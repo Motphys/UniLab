@@ -471,6 +471,229 @@ def test_packed_reset_commits_selected_rows_with_default_fill() -> None:
     np.testing.assert_allclose(qpos[:, 0], [0.1, 0.3], rtol=0, atol=1e-7)
 
 
+def test_packed_root_column_cache_reuses_three_layouts_during_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("root_cache")
+    layouts = tuple(
+        RootStateLayout(tuple(range(offset, offset + 7)), tuple(range(offset, offset + 6)))
+        for offset in range(3)
+    )
+    cached = [
+        transaction._tensor_root_columns_for_layout(layout, term_name="root_cache")
+        for layout in layouts
+    ]
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("cached root columns must not be materialized again")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+        patches.setattr(torch, "as_tensor", fail_as_tensor)
+        for index in (2, 0, 1, 2, 0):
+            columns = transaction._tensor_root_columns_for_layout(
+                layouts[index], term_name="root_cache"
+            )
+            assert columns[0] is cached[index][0]
+            assert columns[1] is cached[index][1]
+
+    assert len(transaction._tensor_root_columns) == 3
+
+
+def test_packed_joint_column_cache_reuses_three_layouts_during_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("joint_cache")
+    layouts = (
+        (np.array([7]), np.array([6])),
+        (np.array([8]), np.array([7])),
+        (np.array([7, 8]), np.array([6, 7])),
+    )
+    cached = [
+        transaction._tensor_joint_columns_for_indices(
+            qpos_indices, qvel_indices, term_name="joint_cache"
+        )
+        for qpos_indices, qvel_indices in layouts
+    ]
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("cached joint columns must not be materialized again")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+        patches.setattr(torch, "as_tensor", fail_as_tensor)
+        for index in (2, 0, 1, 2, 0):
+            qpos_indices, qvel_indices = layouts[index]
+            columns = transaction._tensor_joint_columns_for_indices(
+                qpos_indices, qvel_indices, term_name="joint_cache"
+            )
+            assert columns[0] is cached[index][0]
+            assert columns[1] is cached[index][1]
+
+    assert len(transaction._tensor_joint_columns) == 3
+
+
+@pytest.mark.parametrize("state_kind", ["root", "joint"])
+def test_packed_column_cache_capture_miss_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, state_kind: str
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("capture_miss")
+    monkeypatch.setattr(transaction, "_packed_reset_device", torch.device("cuda"))
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+
+    def fail_as_tensor(*_args, **_kwargs):
+        raise AssertionError("capture miss must fail before materializing columns")
+
+    monkeypatch.setattr(torch, "as_tensor", fail_as_tensor)
+    with pytest.raises(RuntimeError) as exc_info:
+        if state_kind == "root":
+            transaction._tensor_root_columns_for_layout(
+                RootStateLayout(tuple(range(1, 8)), tuple(range(1, 7))),
+                term_name="capture_miss",
+            )
+        else:
+            transaction._tensor_joint_columns_for_indices(
+                np.array([7, 8]), np.array([6, 7]), term_name="capture_miss"
+            )
+
+    message = str(exc_info.value)
+    assert f"{state_kind}-state column tensors" in message
+    assert "during CUDA graph capture" in message
+    assert "was not cached before capture" in message
+    if state_kind == "root":
+        assert "qpos_indices=(1, 2, 3, 4, 5, 6, 7)" in message
+        assert "qvel_indices=(1, 2, 3, 4, 5, 6)" in message
+    else:
+        assert "qpos_indices=(7, 8)" in message
+        assert "qvel_indices=(6, 7)" in message
+
+
+@pytest.mark.parametrize("state_kind", ["root", "joint"])
+def test_packed_column_cache_cpu_miss_skips_cuda_capture_probe(
+    monkeypatch: pytest.MonkeyPatch, state_kind: str
+) -> None:
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction._ensure_packed_state_default("cpu_miss")
+    probe_calls = []
+
+    def fail_capture_probe() -> None:
+        probe_calls.append(None)
+        raise RuntimeError("Tried to instantiate dummy base class _cuda_isCurrentStreamCapturing")
+
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", fail_capture_probe)
+    if state_kind == "root":
+        qpos_columns, qvel_columns = transaction._tensor_root_columns_for_layout(
+            RootStateLayout(tuple(range(1, 8)), tuple(range(1, 7))),
+            term_name="cpu_miss",
+        )
+        expected_qpos = tuple(range(1, 8))
+        expected_qvel = tuple(range(1, 7))
+    else:
+        qpos_columns, qvel_columns = transaction._tensor_joint_columns_for_indices(
+            np.array([7, 8]), np.array([6, 7]), term_name="cpu_miss"
+        )
+        expected_qpos = (7, 8)
+        expected_qvel = (6, 7)
+
+    assert probe_calls == []
+    assert qpos_columns.device.type == "cpu"
+    assert qvel_columns.device.type == "cpu"
+    assert tuple(qpos_columns.tolist()) == expected_qpos
+    assert tuple(qvel_columns.tolist()) == expected_qvel
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph capture requires CUDA")
+@pytest.mark.parametrize("state_kind", ["root", "joint"])
+def test_packed_column_cache_real_cuda_capture_replay(state_kind: str) -> None:
+    device = torch.device("cuda")
+    transaction = _transaction(_TensorResetBackend())
+    transaction.declare_packed_reset_device(device)
+    transaction._ensure_packed_state_default("cuda_capture")
+    if state_kind == "root":
+        layouts = tuple(
+            (tuple(range(offset, offset + 7)), tuple(range(offset, offset + 6)))
+            for offset in range(3)
+        )
+    else:
+        layouts = (
+            ((7,), (6,)),
+            ((8,), (7,)),
+            ((7, 8), (6, 7)),
+        )
+
+    def resolve_columns(
+        layout: tuple[tuple[int, ...], tuple[int, ...]],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        qpos_indices, qvel_indices = layout
+        if state_kind == "root":
+            return transaction._tensor_root_columns_for_layout(
+                RootStateLayout(qpos_indices, qvel_indices), term_name="cuda_capture"
+            )
+        return transaction._tensor_joint_columns_for_indices(
+            np.asarray(qpos_indices),
+            np.asarray(qvel_indices),
+            term_name="cuda_capture",
+        )
+
+    cached = [resolve_columns(layout) for layout in layouts]
+    cached_addresses = [tuple(column.data_ptr() for column in columns) for columns in cached]
+    outputs = [
+        (
+            torch.empty(len(layout[0]), dtype=torch.int64, device=device),
+            torch.empty(len(layout[1]), dtype=torch.int64, device=device),
+        )
+        for layout in layouts
+    ]
+    replay_count = torch.zeros((), dtype=torch.int64, device=device)
+
+    def record_columns() -> None:
+        replay_count.add_(1)
+        for index in (2, 0, 1):
+            qpos_columns, qvel_columns = resolve_columns(layouts[index])
+            outputs[index][0].copy_(qpos_columns)
+            outputs[index][1].copy_(qvel_columns)
+
+    stream = torch.cuda.Stream(device)
+    stream.wait_stream(torch.cuda.current_stream(device))
+    with torch.cuda.stream(stream):
+        record_columns()
+    torch.cuda.current_stream(device).wait_stream(stream)
+    torch.cuda.synchronize(device)
+    replay_count.zero_()
+    for qpos_output, qvel_output in outputs:
+        qpos_output.zero_()
+        qvel_output.zero_()
+
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        assert torch.cuda.is_current_stream_capturing()
+        record_columns()
+
+    for expected_replays in (1, 2):
+        graph.replay()
+        torch.cuda.synchronize(device)
+        assert replay_count.item() == expected_replays
+        for (qpos_output, qvel_output), layout in zip(outputs, layouts, strict=True):
+            torch.testing.assert_close(qpos_output, torch.tensor(layout[0], device=device))
+            torch.testing.assert_close(qvel_output, torch.tensor(layout[1], device=device))
+        assert [tuple(column.data_ptr() for column in columns) for columns in cached] == (
+            cached_addresses
+        )
+
+    for layout, cached_columns in zip(layouts, cached, strict=True):
+        columns = resolve_columns(layout)
+        assert columns[0] is cached_columns[0]
+        assert columns[1] is cached_columns[1]
+
+
 def test_packed_reset_randomization_fails_closed_without_field_support() -> None:
     class _MissingFieldBackend(_TensorResetBackend):
         def get_tensor_capabilities(self):

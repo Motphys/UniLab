@@ -9,8 +9,8 @@ live in the getting-started and algorithm pages.
 - `uv`, used for dependency sync and command execution.
 - Git and `curl`, used to clone the repository and fetch runtime assets.
 - For the `mujoco` and `mjwarp` extras: Python `>=3.11` is required by the
-  MuJoCo 4.0 line. The `mujoco` extra installs the published
-  `mjbatch-uni==0.3.3` native engine, which provides prebuilt wheels for
+  MuJoCo 4.1 line. The `mujoco` extra installs the published
+  `mjbatch-uni==0.3.5` native engine, which provides prebuilt wheels for
   CPython 3.11–3.13 on Linux, macOS, and Windows. If a source build is needed,
   install a C++17 toolchain and Python development headers:
   - macOS: `xcode-select --install`
@@ -83,7 +83,7 @@ pip install -e .
 # pip install .
 
 # MuJoCo (Python >=3.11):
-pip install "mujoco~=4.0.1" "mjbatch-uni==0.3.3"
+pip install "mujoco~=4.1.0" "mjbatch-uni==0.3.5"
 ```
 
 The editable install points at the checkout; the regular install copies the
@@ -120,7 +120,7 @@ claim; use the generated support matrix for the evidence grade of each
 algorithm/task/backend combination.
 
 ```bash
-# Compatible MuJoCo 4.0-line backends:
+# Compatible MuJoCo 4.1-line backends:
 uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix --extra mtxwarp
 
 # Newton and SuperDex use MuJoCo 3.11; sync them separately from the set above:
@@ -130,13 +130,13 @@ uv sync --extra superdex
 
 | Backend | Install path | Important prerequisites |
 | --- | --- | --- |
-| MuJoCo | `make setup` or `uv sync --extra mujoco` | Python >=3.11; installs prebuilt `mjbatch-uni==0.3.3` wheels where available |
+| MuJoCo | `make setup` or `uv sync --extra mujoco` | Python >=3.11; installs prebuilt `mjbatch-uni==0.3.5` wheels where available |
 | MJWarp | `uv sync --extra mujoco --extra mjwarp` | Python >=3.11 and NVIDIA CUDA; on a single-GPU host the current CUDA device is used by default, while multi-GPU topology remains explicit |
 | Genesis | `uv sync --extra genesis` | Linux x86_64 with NVIDIA CUDA; Linux ROCm uses HIP Torch and exact `gs.amdgpu` (see the ROCm notes) |
 | Newton | `uv sync --extra newton` | Linux CUDA with the pinned newton / MuJoCo-Warp / Warp versions; use a separate environment from `mujoco` and `mjwarp` |
 | Motrix | `uv sync --extra motrix` | CPU-authoritative MotrixSim with packed Torch HOST_BRIDGE transfers |
 | Motrix Warp | `uv sync --extra mtxwarp` | CUDA-resident MotrixSim on Linux x86_64 with NVIDIA CUDA |
-| SuperDex | `uv sync --extra superdex` | Python 3.12 or 3.13 on Linux x86_64; scoped to the configured PPO `go2_joystick_flat` owner and separate from the MuJoCo 4.0-line extras |
+| SuperDex | `uv sync --extra superdex` | Python 3.12 or 3.13 on Linux x86_64; scoped to the configured PPO `go2_joystick_flat` owner and separate from the MuJoCo 4.1-line extras |
 | Drake | `make setup-drake` | Local Drake C++ prefix plus the DrakeUni native batch extension; currently scoped to PPO `go2_joystick_flat` |
 | IsaacGym | `bash scripts/tools/setup_isaacgym_env.sh` | Isolated external Python 3.8 IsaacGym Preview 4 worker on Linux CUDA |
 | IsaacSim | `bash scripts/tools/setup_isaacsim_env.sh` | Isolated external Python 3.11 IsaacSim/IsaacLab worker on Linux CUDA |
@@ -183,8 +183,8 @@ If your code imports `uni_rl` directly, see
 
 ## Switching The Local MuJoCo Version
 
-On Python 3.11 and newer, the `mujoco` extra declares `mujoco~=4.0.1` and
-`mjbatch-uni==0.3.3`. The engine records its build-time mujoco version and
+On Python 3.11 and newer, the `mujoco` extra declares `mujoco~=4.1.0` and
+`mjbatch-uni==0.3.5`. The engine records its build-time mujoco version and
 refuses to import against a different one (see the watchdog row in "Install
 Error Signatures"). Switching the local MuJoCo version therefore requires a
 compatible `mjbatch` release — it is not a UniLab config change:
@@ -219,7 +219,7 @@ playback uses the `mjpython` application bundled by the official MuJoCo wheel. T
 `cuda` alias resolves to MPS when CUDA is absent.
 
 On Windows, use the direct `uv sync` commands from above unless GNU `make` and
-Bash are available. `mjbatch-uni` 0.3.3 publishes Windows wheels, but the
+Bash are available. `mjbatch-uni` 0.3.5 publishes Windows wheels, but the
 MuJoCo physics backend is not a validated Windows support lane; plain
 `mujoco` (MJCF conversion and playback rendering via other backends) still
 installs. If you want to use the Makefile, install GNU Make and Bash separately

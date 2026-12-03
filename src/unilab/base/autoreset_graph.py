@@ -15,10 +15,11 @@ Capture protocol (all public, no object-graph inspection):
    capture stream and returns an ``ExternalGraphCapture`` handle, which the env
    binds so that env/manager host transitions record on the same handle as the
    backend's own.
-3. Capture records device work without executing it, so the graph is replayed
-   once immediately; the host transitions already ran during capture.
-4. Every later call checks the backend's replay guards, replays the graph and
-   re-applies the recorded host transitions in recording order.
+3. Capture records device work without executing it, so replay guards are
+   checked and the graph is replayed once immediately; the host transitions
+   already ran during capture.
+4. Every later call checks the replay guards, replays the graph and re-applies
+   the recorded host transitions in recording order.
 5. No finalizer runs inside the capture. The body allocates enough to trigger
    the cyclic collector there, and finalizing a previously closed owner is a
    capture-unsafe runtime call, so pending cyclic garbage is collected first
@@ -61,6 +62,7 @@ class AutoresetGraph:
         generators: Sequence[torch.Generator] = (),
         warmup: int = 2,
         capture_error_mode: str = "thread_local",
+        prepare_capture: Callable[[], None] | None = None,
     ) -> None:
         if device.type != "cuda":
             raise ValueError(f"AutoresetGraph requires a CUDA device, got {device}")
@@ -83,6 +85,8 @@ class AutoresetGraph:
         self._generators = tuple(generators)
         self._warmup = warmup
         self._capture_error_mode = capture_error_mode
+        # Runs once, outside any capture, right before the first capture.
+        self._prepare_capture = prepare_capture
         self._eager_calls = 0
         self._graph: torch.cuda.CUDAGraph | None = None
         self._capture: ExternalGraphCapture | None = None
@@ -111,6 +115,9 @@ class AutoresetGraph:
             self._eager_calls += 1
             self._body()
             return
+        if self._prepare_capture is not None:
+            prepare, self._prepare_capture = self._prepare_capture, None
+            prepare()
         self._capture_and_run()
 
     def _capture_and_run(self) -> None:
@@ -148,10 +155,11 @@ class AutoresetGraph:
                 raise GraphCaptureError(f"autoreset graph capture failed: {exc}") from exc
             current.wait_stream(stream)
             assert capture is not None
-            self._graph = graph
-            self._capture = capture
             # Capture recorded the device work without executing it; the host
             # transitions already ran once during capture.
+            capture.check_replay_guards()
+            self._graph = graph
+            self._capture = capture
             graph.replay()
             self.replays += 1
 

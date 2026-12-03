@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -176,13 +176,13 @@ class ResetStateTransaction:
         self._owner_tensor_write_mask: torch.Tensor | None = None
         self._requested_rows_mask: torch.Tensor | None = None
         self._tensor_write_mask: torch.Tensor | None = None
-        self._tensor_root_columns: (
-            tuple[tuple[int, ...], tuple[int, ...], torch.Tensor, torch.Tensor] | None
-        ) = None
+        self._tensor_root_columns: dict[
+            tuple[tuple[int, ...], tuple[int, ...]], tuple[torch.Tensor, torch.Tensor]
+        ] = {}
         self._tensor_root_velocity: torch.Tensor | None = None
-        self._tensor_joint_columns: (
-            tuple[tuple[int, ...], tuple[int, ...], torch.Tensor, torch.Tensor] | None
-        ) = None
+        self._tensor_joint_columns: dict[
+            tuple[tuple[int, ...], tuple[int, ...]], tuple[torch.Tensor, torch.Tensor]
+        ] = {}
 
     @property
     def active(self) -> bool:
@@ -293,16 +293,21 @@ class ResetStateTransaction:
             "PackedResetTransaction", bind_packed_reset(device=resolved)
         )
         self._packed_reset_transaction.validation = self._packed_validation_mode
-        # The packed composer and its device tables are rebuilt: per-field
-        # tensor defaults cached for the previous declaration are stale.
+        # The packed composer and its device tables are rebuilt: tensor defaults
+        # and column indices cached for the previous declaration are stale.
         self._tensor_randomization_defaults.clear()
+        self._tensor_root_columns.clear()
+        self._tensor_joint_columns.clear()
         self._packed_state_default_installed = False
 
     @contextmanager
     def scoped_device_event_tensor(
-        self, reset_mask: torch.Tensor
+        self,
+        reset_mask: torch.Tensor,
+        *,
+        measure: Callable[[str], AbstractContextManager[None]] | None = None,
     ) -> Iterator[ResetStateTransaction]:
-        """Begin a fixed-width owner reset and commit it."""
+        """Begin a fixed-width owner reset and optionally time its commit."""
         self.begin_tensor(reset_mask)
         try:
             yield self
@@ -310,7 +315,9 @@ class ResetStateTransaction:
             self.abort()
             raise
         else:
-            self.commit_tensor()
+            timer = nullcontext() if measure is None else measure("dr_reset_set_state_ms")
+            with timer:
+                self.commit_tensor()
 
     @contextmanager
     def scoped_device_owner_tensor(
@@ -2359,15 +2366,23 @@ class ResetStateTransaction:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         qpos_columns, qvel_columns = self._validate_root_layout(layout, term_name=term_name)
         key = (tuple(int(i) for i in qpos_columns), tuple(int(i) for i in qvel_columns))
-        cached = self._tensor_root_columns
+        cached = self._tensor_root_columns.get(key)
+        if cached is not None:
+            return cached
         device = self._packed_reset_device
         assert device is not None
-        if cached is not None and (cached[0], cached[1]) == key:
-            return cached[2], cached[3]
-        qpos_tensor = torch.as_tensor(qpos_columns, dtype=torch.int64, device=device)
-        qvel_tensor = torch.as_tensor(qvel_columns, dtype=torch.int64, device=device)
-        self._tensor_root_columns = (*key, qpos_tensor, qvel_tensor)
-        return qpos_tensor, qvel_tensor
+        if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+            raise RuntimeError(
+                f"EventManager term '{term_name}' cannot materialize root-state column tensors "
+                "during CUDA graph capture: layout "
+                f"qpos_indices={key[0]}, qvel_indices={key[1]} was not cached before capture"
+            )
+        columns = (
+            torch.as_tensor(qpos_columns, dtype=torch.int64, device=device),
+            torch.as_tensor(qvel_columns, dtype=torch.int64, device=device),
+        )
+        self._tensor_root_columns[key] = columns
+        return columns
 
     def _tensor_joint_columns_for_indices(
         self,
@@ -2393,15 +2408,23 @@ class ResetStateTransaction:
             tuple(int(index) for index in qpos_columns),
             tuple(int(index) for index in qvel_columns),
         )
-        cached = self._tensor_joint_columns
+        cached = self._tensor_joint_columns.get(key)
+        if cached is not None:
+            return cached
         device = self._packed_reset_device
         assert device is not None
-        if cached is not None and (cached[0], cached[1]) == key:
-            return cached[2], cached[3]
-        qpos_tensor = torch.as_tensor(qpos_columns, dtype=torch.int64, device=device)
-        qvel_tensor = torch.as_tensor(qvel_columns, dtype=torch.int64, device=device)
-        self._tensor_joint_columns = (*key, qpos_tensor, qvel_tensor)
-        return qpos_tensor, qvel_tensor
+        if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+            raise RuntimeError(
+                f"EventManager term '{term_name}' cannot materialize joint-state column tensors "
+                "during CUDA graph capture: layout "
+                f"qpos_indices={key[0]}, qvel_indices={key[1]} was not cached before capture"
+            )
+        columns = (
+            torch.as_tensor(qpos_columns, dtype=torch.int64, device=device),
+            torch.as_tensor(qvel_columns, dtype=torch.int64, device=device),
+        )
+        self._tensor_joint_columns[key] = columns
+        return columns
 
     def _validate_quaternions(self, values: np.ndarray | torch.Tensor, *, term_name: str) -> None:
         if isinstance(values, torch.Tensor):

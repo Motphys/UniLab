@@ -343,6 +343,52 @@ def test_feedforward_step_gates_final_completion_before_update_state() -> None:
     assert env._pending_backend_step_completion is None
 
 
+@pytest.mark.parametrize(
+    ("interval", "expected_calls"),
+    [(0, 0), (1, 2), (3, 2)],
+)
+def test_overflow_check_flushes_every_control_step_only_when_enabled(
+    interval: int, expected_calls: int
+) -> None:
+    backend = _backend()
+    env = _StubTorchEnv(
+        cfg=_StubCfg(mjwarp_overflow_check_interval=interval),
+        backend=backend,
+        terminate=False,
+    )
+    env.init_state()
+
+    env.step(_actions(env))
+    env.step(_actions(env))
+
+    assert backend.flush_tensor_validation.call_count == expected_calls
+
+
+def test_overflow_check_flush_follows_physics_outside_graph_capture() -> None:
+    lifecycle: list[tuple[str, int]] = []
+    backend = _backend()
+    completion = _GateCompletion(0, [], lifecycle)
+    backend.step_tensor.side_effect = lambda *_args: (
+        lifecycle.append(("physics", 0)) or {"completion": completion}
+    )
+    env = _StubTorchEnv(
+        cfg=_StubCfg(mjwarp_overflow_check_interval=1),
+        backend=backend,
+        terminate=False,
+    )
+
+    def flush() -> None:
+        assert env._active_graph_capture is None
+        lifecycle.append(("flush", 0))
+
+    backend.flush_tensor_validation.side_effect = flush
+    env.update_state = lambda state: lifecycle.append(("update", 0)) or state  # type: ignore[method-assign]
+    env.init_state()
+    env.step(_actions(env))
+
+    assert lifecycle == [("physics", 0), ("gate", 0), ("flush", 0), ("update", 0)]
+
+
 def test_state_feedback_without_completion_receipts_keeps_sync_path() -> None:
     class _FeedbackEnv(_StubTorchEnv):
         @property

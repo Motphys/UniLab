@@ -11,6 +11,7 @@ import abc
 import dataclasses
 import sys
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from os import PathLike
 from typing import TYPE_CHECKING, Any, Optional, cast
@@ -37,6 +38,7 @@ from unilab.base.backend_timing import (
 from unilab.base.base import ABEnv, EnvCfg, EnvPlayCapabilities
 from unilab.base.cpu_runtime import apply_cpu_confinement
 from unilab.base.phase_timer import PhaseTimer
+from unilab.base.reset_diagnostics import ResetDoneDiagnostics
 from unilab.base.reset_selection import ResetSelection
 from unilab.base.scene import SceneCfg
 from unilab.dtype_config import get_global_dtype
@@ -94,6 +96,7 @@ class TorchEnv(ABEnv):
     _masked_autoreset: bool = False
     _persistent_step_buffers: bool = False
     _autoreset_reset_active: bool = False
+    _reset_done_diagnostics_active: bool = False
     _reset_selection: ResetSelection | None = None
     _active_graph_capture: ExternalGraphCapture | None = None
     _autoreset_graph: AutoresetGraph | None = None
@@ -139,11 +142,14 @@ class TorchEnv(ABEnv):
         self._pending_control_finite_check: torch.Tensor | bool | None = None
         self._reset_obs_finite_valid = torch.ones((), dtype=torch.bool, device=self._device)
         self._reset_done_count = torch.zeros((), dtype=torch.int64, device=self._device)
+        self._reset_done_diagnostics = ResetDoneDiagnostics(self._device)
+        self._reset_done_interval_published_step = -1
         self._tensor_runtime_bound = False
         self._last_initial_episode_steps: torch.Tensor | None = None
         self.step_counter = 0
         self._autoreset = True
         self._autoreset_reset_active = False
+        self._reset_done_diagnostics_active = False
         self._autoreset_scattered_reset_obs = False
         self._rgb_array_renderer_ready = False
         self._nan_guard: "NanGuard | None" = None
@@ -341,6 +347,17 @@ class TorchEnv(ABEnv):
             return
         capture.record_host_transition(f"env.{name}", transition)
 
+    def measure_reset_done(self, *keys: str) -> AbstractContextManager[None]:
+        """Measure reset phases only inside the active fixed-shape autoreset."""
+        if self._reset_done_diagnostics_active:
+            return self._reset_done_diagnostics.measure(*keys)
+        return nullcontext()
+
+    def record_reset_done_count(self, key: str, value: int | float | torch.Tensor) -> None:
+        """Accumulate a known count inside the active fixed-shape autoreset."""
+        if self._reset_done_diagnostics_active:
+            self._reset_done_diagnostics.add_count(key, value)
+
     def reset_selection_blockers(self) -> list[str]:
         """Reset participants that cannot take a ``ResetSelection``."""
         return [f"{type(self).__qualname__} does not implement a ResetSelection reset"]
@@ -486,6 +503,10 @@ class TorchEnv(ABEnv):
 
         try:
             self._gate_backend_step_completion(pending_completion)
+            if self._cfg.mjwarp_overflow_check_interval > 0:
+                # This host read belongs after the complete control interval,
+                # before Manager reads and outside the autoreset capture segment.
+                self._backend.flush_tensor_validation()
             self._state.truncated.fill_(False)
             self._clear_step_final_observation()
 
@@ -544,11 +565,10 @@ class TorchEnv(ABEnv):
         self.poll_finite_validation()
 
         timing = self._state.info.setdefault("timing", {})
-        if not did_reset or self._masked_autoreset:
-            # The fixed-shape path has no host row count or per-phase split.
+        if not did_reset or (
+            self._masked_autoreset and self._reset_done_interval_published_step != self.step_counter
+        ):
             self._clear_reset_done_detail_timing(timing)
-            if did_reset:
-                timing["reset_done_reset_call_ms"] = timer.wall_ms("reset_done")
         timing["env_step_total_ms"] = timer.total_wall_ms()
         timer.publish(timing)
         timing["env_step_other_cpu_ms"] = timer.residual_cpu_ms()
@@ -951,30 +971,48 @@ class TorchEnv(ABEnv):
         selection = self._reset_selection
         assert selection is not None
         state = self._state
+        diagnostics = self._reset_done_diagnostics
+        diagnostics.begin()
         done = selection.mask
-        torch.logical_or(state.terminated, state.truncated, out=done)
-        self._reset_done_count.copy_(done.sum())
-        state.info["steps"].masked_fill_(done, 0)
-        final_observation = self._ensure_final_observation_scratch()
-        for name, values in state.obs.items():
-            final_observation[name].copy_(values)
-        # step() clears final_observation before update_state on every step.
-        self.record_host_transition("final_observation", self._publish_final_observation)
-        self._autoreset_reset_active = True
-        self._autoreset_scattered_reset_obs = False
-        try:
-            new_obs, reset_info = self.reset(selection)  # type: ignore[arg-type]
-        finally:
-            self._autoreset_reset_active = False
-            # The eager reset re-selects the working state (Manager-Based
-            # ``_reset``).  This step publishes the object ``update_state``
-            # returned; a replayed body never rebinds it.
-            self._state = state
-        if not self._autoreset_scattered_reset_obs:
-            self._validate_reset_observation_mask(new_obs)
-            for name, values in new_obs.items():
-                state.obs[name].copy_(torch.where(done[:, None], values, state.obs[name]))
-        self._scatter_reset_info_mask(reset_info, done)
+        with diagnostics.measure("reset_done_total_ms"):
+            torch.logical_or(state.terminated, state.truncated, out=done)
+            self._reset_done_count.copy_(done.sum())
+            diagnostics.add_count("reset_done_count", done.sum())
+            with diagnostics.measure("reset_done_terminal_obs_ms"):
+                state.info["steps"].masked_fill_(done, 0)
+                final_observation = self._ensure_final_observation_scratch()
+                for name, values in state.obs.items():
+                    final_observation[name].copy_(values)
+                # step() clears final_observation before update_state on every step.
+                self.record_host_transition("final_observation", self._publish_final_observation)
+            self._autoreset_reset_active = True
+            self._reset_done_diagnostics_active = True
+            self._autoreset_scattered_reset_obs = False
+            try:
+                with diagnostics.measure("reset_done_reset_call_ms"):
+                    new_obs, reset_info = self.reset(selection)  # type: ignore[arg-type]
+            finally:
+                self._autoreset_reset_active = False
+                self._reset_done_diagnostics_active = False
+                # The eager reset re-selects the working state (Manager-Based
+                # ``_reset``). This step publishes the object ``update_state``
+                # returned; a replayed body never rebinds it.
+                self._state = state
+            if not self._autoreset_cuda_graph:
+                diagnostics.add_host_timings(self._collect_reset_backend_timing_ms())
+            with diagnostics.measure("reset_done_obs_scatter_ms"):
+                if not self._autoreset_scattered_reset_obs:
+                    self._validate_reset_observation_mask(new_obs)
+                    for name, values in new_obs.items():
+                        state.obs[name].copy_(torch.where(done[:, None], values, state.obs[name]))
+                self._scatter_reset_info_mask(reset_info, done)
+        diagnostics.record_internal_gap(
+            (
+                "reset_done_terminal_obs_ms",
+                "reset_done_reset_call_ms",
+                "reset_done_obs_scatter_ms",
+            )
+        )
 
     def _publish_final_observation(self) -> None:
         assert self._state is not None
@@ -995,7 +1033,11 @@ class TorchEnv(ABEnv):
             generators=self._graph_generators(),
             warmup=self._autoreset_graph_warmup,
             capture_error_mode=self._autoreset_graph_capture_mode,
+            prepare_capture=self._prepare_autoreset_capture,
         )
+
+    def _prepare_autoreset_capture(self) -> None:
+        """Check what the first capture will read; runs once, outside any capture."""
 
     def _bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         self._active_graph_capture = capture
@@ -1321,8 +1363,20 @@ class TorchEnv(ABEnv):
         """Allow a manager to add a finite verdict to the shared boundary."""
         self._record_finite_validation(value)
 
+    def _publish_reset_done_interval(self) -> None:
+        if (
+            not self._masked_autoreset
+            or self._state is None
+            or self.step_counter == 0
+            or self._reset_done_interval_published_step == self.step_counter
+        ):
+            return
+        timing = self._state.info.setdefault("timing", {})
+        timing.update(self._reset_done_diagnostics.publish())
+        self._reset_done_interval_published_step = self.step_counter
+
     def poll_finite_validation(self, *, force: bool = False) -> bool:
-        """Publish all deferred verdicts at one fixed host boundary."""
+        """Publish deferred verdicts and reset diagnostics at one host boundary."""
         if not self._defer_finite_validation:
             return True
         if not force and self.step_counter % self._finite_validation_interval != 0:
@@ -1358,6 +1412,7 @@ class TorchEnv(ABEnv):
 
         valid = bool(torch.stack(verdicts).all().detach().cpu().item())
         if valid:
+            self._publish_reset_done_interval()
             self._finite_verdict.fill_(True)
             for named in named_sets:
                 named.clear()
@@ -1396,6 +1451,7 @@ class TorchEnv(ABEnv):
             if callable(poll) and poll() is False:
                 handled_nonfatal = True
         if handled_nonfatal and base_valid:
+            self._publish_reset_done_interval()
             return True
         sources: list[str] = []
         if not base_valid:

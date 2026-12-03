@@ -17,6 +17,23 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Added / 新增
 
+- Added `env.mjwarp_overflow_check_interval` (default `0`) using the public
+  `unisim-core` 2.9.3 capacity diagnostics. When enabled, Manager control steps
+  flush tensor validation after physics and outside autoreset graph capture, so
+  contact/constraint capacity errors include the affected environment and
+  occupancy instead of silently truncating contacts; zero preserves the previous
+  hot path. Updated both dependency tracks to `unisim-core` 2.9.3 and aligned
+  MuJoCo/MJWarp 4.1.0 with `mjbatch-uni` 0.3.5; this release also keeps solver
+  iteration-limit flags distinct from capacity failures
+  ([#2682](https://github.com/Motphys/UniLab/issues/2682)).
+  新增 `env.mjwarp_overflow_check_interval`（默认 `0`），使用 `unisim-core`
+  2.9.3 的公共容量诊断接口。启用后，Manager 在物理控制步结束、autoreset graph
+  捕获段之外 flush tensor validation，使接触/约束容量错误报告受影响的环境和占用量，
+  不再静默丢弃接触；`0` 保持原有热路径。双依赖轨道同步升级至 `unisim-core`
+  2.9.3，并对齐 MuJoCo/MJWarp 4.1.0 与 `mjbatch-uni` 0.3.5；该版本还将求解器
+  迭代上限标志与容量错误区分开
+  （[#2682](https://github.com/Motphys/UniLab/issues/2682)）。
+
 - FlashSAC learners on the NVIDIA CUDA whole-cycle path can fuse the non-GEMM
   steps of an update into a few kernels with
   `algo.algo_params.fuse_learner_steps=true` (off by default): the Adam steps
@@ -55,6 +72,52 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   （[#2690](https://github.com/Motphys/UniLab/issues/2690)）。
 
 ### Fixed / 修复
+
+- Reset-state tensor writes now cache root and joint column indices per layout
+  instead of retaining only the most recent layout. Alternating any number of
+  layouts no longer repeatedly uploads index tensors, and an uncached layout
+  encountered during CUDA graph capture raises a `RuntimeError` identifying its
+  qpos/qvel indices instead of attempting an invalid host-to-device copy
+  ([#2681](https://github.com/Motphys/UniLab/issues/2681)).
+  reset-state tensor 写入现在按 layout 分别缓存 root 与 joint 列索引，不再只保留
+  最近使用的 layout。任意多个 layout 交替写入时无需重复上传索引 tensor；CUDA graph
+  捕获期间遇到未缓存 layout 时，会抛出包含其 qpos/qvel 索引的 `RuntimeError`，不再
+  尝试非法的 host-to-device 拷贝
+  （[#2681](https://github.com/Motphys/UniLab/issues/2681)）。
+
+- Autoreset CUDA graphs now fail closed when a tensor read by the captured
+  segment changes storage address. The scene read plan records actual body,
+  sensor, site and custom packet reads through the existing replay-guard
+  lifecycle, checks them during early replays and on the first replay after
+  every refresh, and probes device-resident sensor and tracked-body source
+  addresses twice at graph-enabled environment construction and again right
+  before the first capture, which also covers a plan the owner installed on
+  `scene.read_plan` after construction. A probed plan reads the tracked-body
+  block in the backend's declared order and selects its rows itself, so a
+  backend that gathers a new tensor for any other order (`mjwarp`) stays
+  capturable when the plan's body order differs
+  ([#2686](https://github.com/Motphys/UniLab/issues/2686)).
+  autoreset CUDA 图捕获段读取的张量存储地址发生变化时现在会 fail closed。场景
+  read plan 通过现有 replay guard 生命周期记录实际发生的 body、sensor、site
+  与自定义 packet 读取，在早期 replay 及每次 refresh 后的首次 replay 前检查地址，
+  并在启用图的环境构造期与首次捕获前各对 device-resident sensor 与 tracked-body
+  源地址做两次探测（后者覆盖 owner 在构造后自行装到 `scene.read_plan` 的 plan）。
+  探测过的 plan 按 backend 声明顺序读取 tracked-body 块并自行选行，因此 plan 的
+  body 顺序与声明顺序不同时，对其他顺序都重新 gather 的 backend（`mjwarp`）也能捕获
+  （[#2686](https://github.com/Motphys/UniLab/issues/2686)）。
+
+- Fixed-shape masked autoreset now accumulates reset row counts and reset-done
+  phase timings in persistent device buffers and drains them with episode logs
+  at each finite-validation poll. Non-poll steps use explicit zero placeholders;
+  CUDA graph replays contribute device-clock phase timings without adding a
+  hot-path host/device synchronization, while the selected-row path keeps its
+  per-reset semantics
+  ([#2688](https://github.com/Motphys/UniLab/issues/2688)).
+  fixed-shape masked autoreset 现在通过 device 侧持久缓冲累加 reset 行数和各阶段
+  耗时，并在 finite-validation poll 边界与 episode 日志一起发布。非 poll 步使用
+  明确的零占位；CUDA graph 重放会累计 device-clock 分段耗时，热路径无需新增
+  host/device 同步；selected-row 路径仍保持逐次 reset 的发布语义
+  （[#2688](https://github.com/Motphys/UniLab/issues/2688)）。
 
 - The masked autoreset body executed by Python (the warm-up steps before
   capture and any eager fallback) no longer rebinds the public step state to

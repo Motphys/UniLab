@@ -15,6 +15,7 @@ import torch
 from prettytable import PrettyTable
 
 from unilab.base.host_transitions import record_host_transition
+from unilab.base.reset_diagnostics import measure_reset_done
 from unilab.base.reset_selection import ResetSelection, selection_blockers
 from unilab.base.reset_selectors import ResetMaskBuffer, resolve_reset_env_ids
 from unilab.managers.manager_base import ManagerBase, ManagerTermBase
@@ -114,78 +115,84 @@ class CommandTerm(ManagerTermBase):
             owner=f"CommandTerm '{self.name}' reset",
         )
         extras: dict[str, float] = {}
-        metrics_started = time.perf_counter()
-        metric_values = list(self.metrics.items())
-        if publish_metrics:
-            tensor_metrics = [
-                (name, value)
-                for name, value in metric_values
-                if not isinstance(value, torch.Tensor)
-            ]
-            if tensor_metrics:
-                metric_name, _ = tensor_metrics[0]
-                raise TypeError(
-                    f"CommandTerm '{self.name}' metric '{metric_name}' must be a torch.Tensor"
-                )
-            if metric_values:
-                # Publish reset means and the finite check through one
-                # fixed-width device boundary instead of materializing rows.
-                values = torch.stack([value for _, value in metric_values], dim=0)
-                selected_values = torch.where(reset_mask[None, :], values, 0.0)
+        with measure_reset_done(self._env, "reset_done_command_metrics_ms"):
+            metrics_started = time.perf_counter()
+            metric_values = list(self.metrics.items())
+            if publish_metrics:
+                tensor_metrics = [
+                    (name, value)
+                    for name, value in metric_values
+                    if not isinstance(value, torch.Tensor)
+                ]
+                if tensor_metrics:
+                    metric_name, _ = tensor_metrics[0]
+                    raise TypeError(
+                        f"CommandTerm '{self.name}' metric '{metric_name}' must be a torch.Tensor"
+                    )
+                if metric_values:
+                    # Publish reset means and the finite check through one
+                    # fixed-width device boundary instead of materializing rows.
+                    values = torch.stack([value for _, value in metric_values], dim=0)
+                    selected_values = torch.where(reset_mask[None, :], values, 0.0)
+                    if self._deferred_validation_enabled():
+                        self._record_metric_finite(metric_values, reset_mask)
+                        runtime_reset = int(getattr(self._env, "step_counter", 0)) > 0 or bool(
+                            getattr(self._env, "_has_transition", False)
+                        )
+                        selected_rows = not (
+                            isinstance(env_ids, torch.Tensor) and env_ids.numel() == 0
+                        )
+                        if runtime_reset and selected_rows:
+                            self._pending_metric_count += reset_mask.sum()
+                            for (metric_name, _), selected in zip(
+                                metric_values, selected_values, strict=True
+                            ):
+                                pending = self._pending_metric_sums.get(metric_name)
+                                if pending is None:
+                                    pending = torch.zeros(
+                                        (), dtype=torch.float32, device=self._device
+                                    )
+                                    self._pending_metric_sums[metric_name] = pending
+                                pending.add_(selected.sum())
+                            record_host_transition(
+                                self._env,
+                                f"command.{self.name}.pending_metrics_dirty",
+                                self._mark_metrics_dirty,
+                            )
+                    else:
+                        reduced = torch.stack(
+                            (
+                                selected_values.sum(dim=1) / reset_mask.sum().clamp_min(1),
+                                (torch.isfinite(values) | ~reset_mask[None, :])
+                                .all(dim=1)
+                                .to(torch.float32),
+                            ),
+                            dim=0,
+                        ).detach()
+                        host_reduced = reduced.cpu()
+                        means = host_reduced[0].tolist()
+                        finite = bool(host_reduced[1].min().item() == 1.0)
+                        if not finite:
+                            for metric_name, metric_value in metric_values:
+                                if not bool((torch.isfinite(metric_value) | ~reset_mask).all()):
+                                    raise ValueError(
+                                        f"CommandTerm '{self.name}' metric '{metric_name}' contains "
+                                        "NaN or Inf."
+                                    )
+                        for (metric_name, _), mean in zip(metric_values, means, strict=True):
+                            extras[metric_name] = float(mean)
+                    for _, metric_value in metric_values:
+                        metric_value.masked_fill_(reset_mask, 0.0)
+            else:
                 if self._deferred_validation_enabled():
                     self._record_metric_finite(metric_values, reset_mask)
-                    runtime_reset = int(getattr(self._env, "step_counter", 0)) > 0 or bool(
-                        getattr(self._env, "_has_transition", False)
-                    )
-                    selected_rows = not (isinstance(env_ids, torch.Tensor) and env_ids.numel() == 0)
-                    if runtime_reset and selected_rows:
-                        self._pending_metric_count += reset_mask.sum()
-                        for (metric_name, _), selected in zip(
-                            metric_values, selected_values, strict=True
-                        ):
-                            pending = self._pending_metric_sums.get(metric_name)
-                            if pending is None:
-                                pending = torch.zeros((), dtype=torch.float32, device=self._device)
-                                self._pending_metric_sums[metric_name] = pending
-                            pending.add_(selected.sum())
-                        record_host_transition(
-                            self._env,
-                            f"command.{self.name}.pending_metrics_dirty",
-                            self._mark_metrics_dirty,
-                        )
-                else:
-                    reduced = torch.stack(
-                        (
-                            selected_values.sum(dim=1) / reset_mask.sum().clamp_min(1),
-                            (torch.isfinite(values) | ~reset_mask[None, :])
-                            .all(dim=1)
-                            .to(torch.float32),
-                        ),
-                        dim=0,
-                    ).detach()
-                    host_reduced = reduced.cpu()
-                    means = host_reduced[0].tolist()
-                    finite = bool(host_reduced[1].min().item() == 1.0)
-                    if not finite:
-                        for metric_name, metric_value in metric_values:
-                            if not bool((torch.isfinite(metric_value) | ~reset_mask).all()):
-                                raise ValueError(
-                                    f"CommandTerm '{self.name}' metric '{metric_name}' contains "
-                                    "NaN or Inf."
-                                )
-                    for (metric_name, _), mean in zip(metric_values, means, strict=True):
-                        extras[metric_name] = float(mean)
-                for _, metric_value in metric_values:
-                    metric_value.masked_fill_(reset_mask, 0.0)
-        else:
-            if self._deferred_validation_enabled():
-                self._record_metric_finite(metric_values, reset_mask)
-            self.clear_episode_metrics(reset_mask)
-        metrics_ms = (time.perf_counter() - metrics_started) * 1000.0
+                self.clear_episode_metrics(reset_mask)
+            metrics_ms = (time.perf_counter() - metrics_started) * 1000.0
         self.command_counter.masked_fill_(reset_mask, 0)
         self.last_reset_timing_ms.clear()
-        resample_started = time.perf_counter()
-        self._resample(reset_mask)
+        with measure_reset_done(self._env, "reset_done_command_resample_ms"):
+            resample_started = time.perf_counter()
+            self._resample(reset_mask)
         self.last_reset_timing_ms["reset_done_command_metrics_ms"] = metrics_ms
         self.last_reset_timing_ms["reset_done_command_resample_ms"] = (
             time.perf_counter() - resample_started

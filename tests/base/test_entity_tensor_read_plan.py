@@ -20,6 +20,7 @@ from unisim.backend.base import (
     TensorProcessTopology,
     TrackedBodyStateViews,
 )
+from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from unilab.base.entity import (
     EntityCfg,
@@ -68,6 +69,8 @@ class _SceneTensorBackend:
             "body_lin_vel_w": self.sensors["track_linvel_w_hip"].reshape(2, 3).contiguous(),
             "body_ang_vel_w": self.sensors["track_angvel_w_hip"].reshape(2, 3).contiguous(),
         }
+        self.tracked_body_sources: dict[str, torch.Tensor] | None = None
+        self.tracked_body_names: tuple[str, ...] = ("hip",)
         self._selected_rows = torch.empty((0,), dtype=torch.int64)
 
     def get_tensor_capabilities(self) -> TensorLifecycleCapabilities:
@@ -120,11 +123,19 @@ class _SceneTensorBackend:
 
     def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
         self.aggregate_body_view_calls += 1
-        names = ("hip",) if body_names is None else tuple(body_names)
+        names = self.tracked_body_names if body_names is None else tuple(body_names)
         names = tuple(name.rsplit("/", 1)[-1] for name in names)
+        target = torch.device(device) if device is not None else torch.device("cpu")
+        if self.tracked_body_sources is not None:
+            return TrackedBodyStateViews(
+                body_names=names,
+                pos_w=self.tracked_body_sources["pos_w"].to(target),
+                quat_w=self.tracked_body_sources["quat_w"].to(target),
+                lin_vel_w=self.tracked_body_sources["lin_vel_w"].to(target),
+                ang_vel_w=self.tracked_body_sources["ang_vel_w"].to(target),
+            )
         if names != ("hip",):
             raise ValueError(f"unknown tracked bodies: {names}")
-        target = torch.device(device) if device is not None else torch.device("cpu")
         return TrackedBodyStateViews(
             body_names=names,
             pos_w=self.sensors["track_pos_w_hip"].unsqueeze(1).to(target),
@@ -573,6 +584,290 @@ def test_device_resident_body_packets_keep_fixed_addresses_across_refreshes() ->
         captured = latest
 
     plan.close()
+
+
+def test_capture_sensor_probe_rejects_storage_that_changes_on_refresh() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    get_sensor_view = backend.get_sensor_view
+
+    def unstable_sensor_view(name: str, device="cpu") -> torch.Tensor:
+        return get_sensor_view(name, device).clone()
+
+    backend.get_sensor_view = unstable_sensor_view  # type: ignore[method-assign]
+    with pytest.raises(GraphCaptureError, match=r"sensor 'imu_gyro'.*stable tensor storage"):
+        plan.validate_capture_read_addresses()
+    assert not plan.ready
+
+
+def test_capture_guard_covers_body_sensor_and_direct_packet_reads() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.body_tensor_view("robot")
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        custom = plan._packet["qpos"]
+        assert custom.data_ptr() == backend.qpos.data_ptr()
+        assert {
+            "packet:body_pos_w",
+            "packet:imu_gyro",
+            "packet:qpos",
+        } <= set(plan._capture_read_addresses)
+        capture.check_replay_guards()
+
+        backend.qpos = backend.qpos.clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:qpos.*changed tensor storage"):
+            capture.check_replay_guards()
+    finally:
+        plan.bind_graph_capture(None)
+
+
+@pytest.mark.parametrize(
+    ("source_field", "packet_name"),
+    (
+        ("pos_w", "body_pos_w"),
+        ("quat_w", "body_quat_w"),
+        ("lin_vel_w", "body_lin_vel_w"),
+        ("ang_vel_w", "body_ang_vel_w"),
+    ),
+)
+def test_capture_guard_covers_rebound_body_sources_and_narrow_projections(
+    source_field: str, packet_name: str
+) -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    quat = torch.zeros((2, 2, 4), dtype=torch.float32)
+    quat[..., 0] = 1.0
+    backend.tracked_body_sources = {
+        "pos_w": torch.zeros((2, 2, 3), dtype=torch.float32),
+        "quat_w": quat,
+        "lin_vel_w": torch.zeros((2, 2, 3), dtype=torch.float32),
+        "ang_vel_w": torch.zeros((2, 2, 3), dtype=torch.float32),
+    }
+    backend.tracked_body_names = ("hip", "floor")
+    scene = EntityScene(
+        {
+            "robot": EntityCfg(
+                joint_names=("hip",), body_names=("hip",), actuator_names=("hip_motor",)
+            ),
+            "floor": EntityCfg(body_names=("floor",)),
+        },
+        cast(SimBackend, backend),
+    )
+    plan = scene.compile_tensor_reads(
+        "cpu",
+        (
+            SceneTensorReadSpec(entity="robot", body_names=("hip",)),
+            SceneTensorReadSpec(
+                entity="floor", body_names=("floor",), body_fields=("pos_w", "quat_w")
+            ),
+        ),
+    )
+    plan.validate_capture_read_addresses()
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        carrier = plan._packet[packet_name]
+        if packet_name in ("body_pos_w", "body_quat_w"):
+            assert plan._packet_body_axes[packet_name] == ("robot/hip", "floor/floor")
+        assert {
+            "body-source:body_pos_w",
+            "body-source:body_quat_w",
+            "body-source:body_lin_vel_w",
+            "body-source:body_ang_vel_w",
+        } <= set(plan._capture_read_addresses)
+
+        plan.refresh()
+        capture.check_replay_guards()
+        assert plan._packet[packet_name].data_ptr() == carrier.data_ptr()
+        plan.bind_graph_capture(None)
+
+        assert backend.tracked_body_sources is not None
+        backend.tracked_body_sources[source_field] = backend.tracked_body_sources[
+            source_field
+        ].clone()
+        plan.refresh()
+        assert plan._packet[packet_name].data_ptr() == carrier.data_ptr()
+        with pytest.raises(
+            GraphCaptureError, match=rf"body-source:{packet_name}.*changed tensor storage"
+        ):
+            capture.check_replay_guards()
+    finally:
+        plan.bind_graph_capture(None)
+
+
+def test_capture_probe_rejects_transient_body_projections() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    get_tracked_body_views = backend.get_tracked_body_views
+
+    def transient_body_views(body_names=None, device=None) -> TrackedBodyStateViews:
+        views = get_tracked_body_views(body_names, device)
+        return TrackedBodyStateViews(
+            body_names=views.body_names,
+            pos_w=torch.cat((views.pos_w,), dim=1),
+            quat_w=views.quat_w,
+            lin_vel_w=views.lin_vel_w,
+            ang_vel_w=views.ang_vel_w,
+        )
+
+    backend.get_tracked_body_views = transient_body_views  # type: ignore[method-assign]
+    with pytest.raises(GraphCaptureError, match=r"body source 'body_pos_w'.*stable tensor storage"):
+        plan.validate_capture_read_addresses()
+    assert not plan.ready
+
+
+def test_capture_probe_rejects_cloned_body_output_with_stable_source() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    get_tracked_body_views = backend.get_tracked_body_views
+    stable_source = backend.sensors["track_pos_w_hip"]
+
+    def cloned_body_views(body_names=None, device=None) -> TrackedBodyStateViews:
+        views = get_tracked_body_views(body_names, device)
+        return TrackedBodyStateViews(
+            body_names=views.body_names,
+            pos_w=views.pos_w.clone(),
+            quat_w=views.quat_w,
+            lin_vel_w=views.lin_vel_w,
+            ang_vel_w=views.ang_vel_w,
+        )
+
+    backend.get_tracked_body_views = cloned_body_views  # type: ignore[method-assign]
+    with pytest.raises(
+        GraphCaptureError, match=r"body source 'body_pos_w'.*captured inputs are stable"
+    ):
+        plan.validate_capture_read_addresses()
+    assert backend.sensors["track_pos_w_hip"] is stable_source
+    assert not plan.ready
+
+
+def test_capture_bound_plan_reads_the_declared_body_block_and_selects_its_rows() -> None:
+    """mjwarp serves stable storage only for the declared order and gathers otherwise."""
+
+    class _GatherOnRequestBackend(_SceneTensorBackend):
+        def __init__(self) -> None:
+            super().__init__(device_resident=True)
+            self.tracked_body_names = ("floor", "hip")
+            self.body_requests: list[tuple[str, ...]] = []
+            rows = torch.arange(4, dtype=torch.float32).reshape(2, 2, 1)
+            self.declared = {
+                "pos_w": torch.cat((rows, rows + 10, rows + 20), dim=2),
+                "quat_w": torch.zeros((2, 2, 4), dtype=torch.float32),
+                "lin_vel_w": torch.cat((rows + 30, rows + 40, rows + 50), dim=2),
+                "ang_vel_w": torch.cat((rows + 60, rows + 70, rows + 80), dim=2),
+            }
+
+        def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
+            self.aggregate_body_view_calls += 1
+            names = self.tracked_body_names if body_names is None else tuple(body_names)
+            self.body_requests.append(names)
+            target = torch.device(device) if device is not None else torch.device("cpu")
+            if names == self.tracked_body_names:
+                return TrackedBodyStateViews(
+                    body_names=names, **{f: v.to(target) for f, v in self.declared.items()}
+                )
+            columns = torch.tensor([self.tracked_body_names.index(name) for name in names])
+            return TrackedBodyStateViews(
+                body_names=names,
+                **{f: v.index_select(1, columns) for f, v in self.declared.items()},
+            )
+
+    backend = _GatherOnRequestBackend()
+    scene = EntityScene(
+        {
+            "robot": EntityCfg(
+                joint_names=("hip",), body_names=("hip",), actuator_names=("hip_motor",)
+            ),
+            "floor": EntityCfg(body_names=("floor",)),
+        },
+        cast(SimBackend, backend),
+    )
+    specs = (
+        SceneTensorReadSpec(entity="robot", body_names=("hip",)),
+        SceneTensorReadSpec(entity="floor", body_names=("floor",), body_fields=("pos_w", "quat_w")),
+    )
+    eager = scene.compile_tensor_reads("cpu", specs)
+    assert eager._packet_body_axes["body_pos_w"] == ("robot/hip", "floor/floor")
+    # An eager plan asks for its own order and receives a fresh gather each time.
+    eager.refresh()
+    eager.refresh()
+    assert backend.body_requests[-2:] == [("hip", "floor"), ("hip", "floor")]
+    first = eager._body_packet_sources["body_pos_w"].data_ptr()
+    eager.refresh()
+    assert eager._body_packet_sources["body_pos_w"].data_ptr() != first
+    eager.close()
+
+    plan = scene.compile_tensor_reads("cpu", specs)
+    try:
+        # The capture probe switches the plan to the declared block. A fresh plan
+        # stays unread; a plan the step already read stays readable, and a second
+        # probe is a no-op.
+        plan.validate_capture_read_addresses()
+        assert not plan.ready
+        plan.refresh()
+        calls = backend.aggregate_body_view_calls
+        plan.validate_capture_read_addresses()
+        assert plan.ready
+        assert backend.aggregate_body_view_calls == calls
+
+        plan.refresh()
+        plan.refresh()
+        assert backend.body_requests[-2:] == [("floor", "hip"), ("floor", "hip")]
+        sources = {name: value.data_ptr() for name, value in plan._body_packet_sources.items()}
+        plan.refresh()
+        assert {name: value.data_ptr() for name, value in plan._body_packet_sources.items()} == (
+            sources
+        )
+        assert sources["body_pos_w"] == backend.declared["pos_w"].data_ptr()
+        assert sources["body_lin_vel_w"] == backend.declared["lin_vel_w"].data_ptr()
+        pos = plan._packet["body_pos_w"].unflatten(1, (2, 3))
+        torch.testing.assert_close(pos[:, 0], backend.declared["pos_w"][:, 1])
+        torch.testing.assert_close(pos[:, 1], backend.declared["pos_w"][:, 0])
+        assert plan._packet_body_axes["body_lin_vel_w"] == ("robot/hip",)
+        velocity = plan._packet["body_lin_vel_w"].unflatten(1, (1, 3))
+        torch.testing.assert_close(velocity[:, 0], backend.declared["lin_vel_w"][:, 1])
+    finally:
+        plan.close()
+
+
+def test_capture_guard_rechecks_sensor_addresses_after_every_refresh() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        for _ in range(16):
+            capture.check_replay_guards()
+
+        backend.sensors["imu_gyro"] = backend.sensors["imu_gyro"].clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:imu_gyro.*changed tensor storage"):
+            capture.check_replay_guards()
+    finally:
+        plan.bind_graph_capture(None)
+
+
+def test_capture_rejects_a_sensor_rebound_between_captured_reads() -> None:
+    backend = _SceneTensorBackend(device_resident=True)
+    plan = _scene(backend).compile_tensor_reads("cpu", _specs())
+    capture = ExternalGraphCapture(torch_stream=None)
+    plan.bind_graph_capture(capture)
+    try:
+        plan.refresh()
+        plan.sensor_tensor_views("robot", ("imu_gyro",))
+        backend.sensors["imu_gyro"] = backend.sensors["imu_gyro"].clone()
+        plan.refresh()
+        with pytest.raises(GraphCaptureError, match=r"packet:imu_gyro.*during capture"):
+            plan.sensor_tensor_views("robot", ("imu_gyro",))
+    finally:
+        plan.bind_graph_capture(None)
 
 
 def test_device_resident_scene_plan_reuses_aggregate_body_views() -> None:

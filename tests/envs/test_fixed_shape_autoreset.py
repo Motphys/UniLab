@@ -9,12 +9,14 @@ autoreset segment is captured into a CUDA graph).
 from __future__ import annotations
 
 import gc
+import itertools
 import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
+import numpy as np
 import pytest
 import torch
 from unisim.backend.base import (
@@ -24,12 +26,15 @@ from unisim.backend.base import (
     TensorExecution,
     TensorLifecycleCapabilities,
     TensorProcessTopology,
+    TrackedBodyStateViews,
 )
 from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError, closing_capture
+from unisim.ray_query import RaySiteFrameDescription
 
 from tests.envs.test_manager_based_rl_env import _ResetBackend
 from unilab.base.autoreset_graph import AutoresetGraph
-from unilab.base.entity import EntityCfg
+from unilab.base.backend_timing import RESET_DONE_DETAIL_TIMING_KEYS
+from unilab.base.entity import EntityCfg, EntityScene, SceneTensorReadSpec
 from unilab.base.registry import apply_cfg_overrides
 from unilab.base.reset_selection import (
     ResetSelection,
@@ -87,6 +92,8 @@ class _TensorBackend(_ResetBackend):
             execution=TensorExecution.DEVICE_RESIDENT,
             state_views=True,
             state_fields=frozenset({"qpos", "qvel"}),
+            sensor_views=True,
+            tracked_body_views=True,
             stepping=True,
             selected_reset=True,
             mask_selected_reset=True,
@@ -136,6 +143,77 @@ class _TensorBackend(_ResetBackend):
         stream = torch_stream or torch.cuda.current_stream(self.device)
         with closing_capture(ExternalGraphCapture(torch_stream=stream)) as capture:
             yield capture
+
+
+class _ReadPlanTensorBackend(_TensorBackend):
+    def __init__(
+        self,
+        num_envs: int,
+        device: str,
+        *,
+        unstable_sensor: bool = False,
+        tracked_body_names: tuple[str, ...] = ("base",),
+    ) -> None:
+        super().__init__(num_envs, device)
+        self.imu = torch.zeros((num_envs, 3), dtype=torch.float32, device=self.device)
+        self.unstable_sensor = unstable_sensor
+        self.tracked_body_names = tracked_body_names
+        self.body_sources = {
+            field: torch.zeros(
+                (num_envs, len(tracked_body_names), width),
+                dtype=torch.float32,
+                device=self.device,
+            )
+            for field, width in (
+                ("pos_w", 3),
+                ("quat_w", 4),
+                ("lin_vel_w", 3),
+                ("ang_vel_w", 3),
+            )
+        }
+        self.body_sources["quat_w"][..., 0] = 1.0
+
+    def get_body_ids(self, names) -> np.ndarray:
+        available = ("base", "platform")
+        return np.asarray([available.index(name) for name in names], dtype=np.int32)
+
+    def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
+        del device
+        names = self.tracked_body_names if body_names is None else tuple(body_names)
+        if names != self.tracked_body_names:
+            raise KeyError(names)
+        return TrackedBodyStateViews(
+            body_names=names,
+            pos_w=self.body_sources["pos_w"],
+            quat_w=self.body_sources["quat_w"],
+            lin_vel_w=self.body_sources["lin_vel_w"],
+            ang_vel_w=self.body_sources["ang_vel_w"],
+        )
+
+    def get_sensor_names(self) -> tuple[str, ...]:
+        return ("imu",)
+
+    def get_sensor_view(self, name: str, device=None) -> torch.Tensor:
+        if name == "imu":
+            return self.imu.clone() if self.unstable_sensor else self.imu
+        return super().get_sensor_view(name, device)
+
+    def get_site_ids(self, names) -> np.ndarray:
+        if tuple(names) != ("tip",):
+            raise KeyError(names)
+        return np.asarray([0], dtype=np.int32)
+
+    def get_ray_site_frames(self, site_names) -> tuple[RaySiteFrameDescription, ...]:
+        if tuple(site_names) != ("tip",):
+            raise KeyError(site_names)
+        return (
+            RaySiteFrameDescription(
+                site_name="tip",
+                body_name="base",
+                pos=(0.0, 0.0, 0.0),
+                quat=(1.0, 0.0, 0.0, 0.0),
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +315,23 @@ def _policy_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
     )
 
 
+def _packet_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
+    plan = env.scene.read_plan
+    if plan is None:
+        return torch.zeros((env.num_envs, 10), dtype=torch.float32, device=env.device)
+    body = plan.body_tensor_view("robot")
+    sensor = plan.sensor_tensor_views("robot", ("imu",)).values["imu"]
+    site = plan.site_tensor_view("robot")
+    custom = plan._packet["qpos"][:, :1]
+    assert body.pos_w is not None
+    return torch.cat((body.pos_w.flatten(1), sensor, site.pos_w.flatten(1), custom), dim=1)
+
+
+_packet_obs.tensor_sensor_names = ("imu",)  # type: ignore[attr-defined]
+_packet_obs.tensor_body_names = ("base",)  # type: ignore[attr-defined]
+_packet_obs.entity_name = "robot"  # type: ignore[attr-defined]
+
+
 def _critic_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
     return env.episode_length_buf[:, None].to(torch.float32)
 
@@ -315,6 +410,25 @@ def _make_cfg(device: str, **overrides: Any) -> ManagerBasedRlEnvCfg:
 def _make_env(device: str, **overrides: Any) -> tuple[ManagerBasedRlEnv, _TensorBackend]:
     backend = _TensorBackend(NUM_ENVS, device)
     env = ManagerBasedRlEnv(_make_cfg(device, **overrides), cast(SimBackend, backend), NUM_ENVS)
+    return env, backend
+
+
+def _make_read_plan_env(
+    *, unstable_sensor: bool = False
+) -> tuple[ManagerBasedRlEnv, _ReadPlanTensorBackend]:
+    backend = _ReadPlanTensorBackend(NUM_ENVS, "cuda", unstable_sensor=unstable_sensor)
+    cfg = _make_cfg("cuda", autoreset_cuda_graph=True, autoreset_graph_warmup=1)
+    assert cfg.scene is not None
+    cfg.scene.entities["robot"] = EntityCfg(
+        joint_names=("joint",),
+        body_names=("base",),
+        site_names=("tip",),
+        actuator_names=("motor",),
+    )
+    cfg.observations["actor"] = ObservationGroupCfg(
+        terms={"packets": ObservationTermCfg(func=_packet_obs)}
+    )
+    env = ManagerBasedRlEnv(cfg, cast(SimBackend, backend), NUM_ENVS)
     return env, backend
 
 
@@ -598,6 +712,117 @@ def test_masked_step_has_no_reset_gate_and_reports_reset_call_timing() -> None:
     assert state.info["timing"]["reset_done_reset_call_ms"] >= 0.0
 
 
+@pytest.mark.parametrize("device", DEVICES)
+def test_masked_reset_diagnostics_publish_complete_intervals(device: str) -> None:
+    env, _ = _make_env(
+        device,
+        masked_autoreset=True,
+        persistent_step_buffers=True,
+        finite_validation_interval=3,
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device=device))
+    action = torch.zeros((NUM_ENVS, 1), device=device)
+    action[0] = 0.9
+
+    for step in range(1, 4):
+        state = env.step(action)
+        timing = state.info["timing"]
+        if step < 3:
+            assert all(timing[key] == 0.0 for key in RESET_DONE_DETAIL_TIMING_KEYS)
+            continue
+        assert timing["reset_done_count"] == 3.0
+        assert timing["reset_done_event_term_count"] == 3.0
+        assert timing["reset_done_command_term_count"] == 3.0
+        assert timing["reset_done_manager_reset_count"] == 21.0
+        assert timing["reset_done_observation_term_count"] == 6.0
+        for key in (
+            "reset_done_terminal_obs_ms",
+            "reset_done_reset_call_ms",
+            "reset_done_command_event_ms",
+            "reset_done_manager_state_ms",
+            "reset_done_state_publish_ms",
+            "reset_done_command_metrics_ms",
+            "reset_done_command_resample_ms",
+            "reset_done_observation_ms",
+            "reset_done_observation_scatter_ms",
+            "reset_done_internal_gap_ms",
+        ):
+            assert timing[key] > 0.0, key
+        assert state.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+
+    non_poll = env.step(action)
+    assert all(non_poll.info["timing"][key] == 0.0 for key in RESET_DONE_DETAIL_TIMING_KEYS)
+
+
+@pytest.mark.parametrize("nan_policy", ["warn", "sanitize"])
+def test_nonfatal_observation_polls_publish_aligned_reset_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+    nan_policy: Literal["warn", "sanitize"],
+) -> None:
+    inject_nonfinite = True
+
+    def observation(env: ManagerBasedRlEnv) -> torch.Tensor:
+        values = _policy_obs(env)
+        if not inject_nonfinite:
+            return values
+        values = values.clone()
+        values[0, 0] = torch.nan
+        return values
+
+    env, _ = _make_env(
+        "cpu",
+        masked_autoreset=True,
+        persistent_step_buffers=True,
+        finite_validation_interval=3,
+        observations={
+            "actor": ObservationGroupCfg(
+                terms={"policy": ObservationTermCfg(func=observation, history_length=3)},
+                nan_policy=nan_policy,
+            ),
+            "value": ObservationGroupCfg(terms={"critic": ObservationTermCfg(func=_critic_obs)}),
+        },
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64))
+    clock = itertools.count()
+    monkeypatch.setattr(
+        "unilab.base.reset_diagnostics.time.perf_counter_ns",
+        lambda: next(clock) * 1_000_000,
+    )
+    action = torch.zeros((NUM_ENVS, 1))
+    action[0] = 0.9
+
+    for step in range(1, 4):
+        first = env.step(action)
+        if step < 3:
+            assert first.info["timing"]["reset_done_count"] == 0.0
+            assert "Episode_Metrics/length" not in first.info["log"]
+    assert first.info["timing"]["reset_done_count"] == 3.0
+    first_reset_call_ms = first.info["timing"]["reset_done_reset_call_ms"]
+    assert first_reset_call_ms > 0.0
+    assert first.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+    assert first.info["log"]["Episode_Termination/failure"] == 3
+    assert first.info["log"]["Episode_Termination/time_out"] == 0
+
+    env.poll_finite_validation(force=True)
+    assert first.info["timing"]["reset_done_count"] == 3.0
+    assert first.info["timing"]["reset_done_reset_call_ms"] == first_reset_call_ms
+    assert first.info["log"]["Episode_Metrics/length"] == pytest.approx(1.0)
+
+    inject_nonfinite = False
+    for step in range(4, 7):
+        second = env.step(action)
+        if step < 6:
+            assert second.info["timing"]["reset_done_count"] == 0.0
+            assert "Episode_Metrics/length" not in second.info["log"]
+    assert second.info["timing"]["reset_done_count"] == 10.0
+    assert second.info["timing"]["reset_done_reset_call_ms"] == first_reset_call_ms
+    assert second.info["log"]["Episode_Metrics/length"] == pytest.approx(2.05)
+    assert second.info["log"]["Episode_Termination/failure"] == 3
+    assert second.info["log"]["Episode_Termination/time_out"] == 7
+
+
 def test_deferred_named_checks_fail_closed_at_the_poll_boundary() -> None:
     env, _ = _make_env("cpu", masked_autoreset=True, persistent_step_buffers=True)
     env.reset()
@@ -702,6 +927,258 @@ def test_autoreset_graph_replay_matches_eager_masked_autoreset() -> None:
     assert "env.observation.invalidate_cache" in names
     assert "env.metrics.pending_episode_dirty" in names
     assert any(bool((snap["terminated"] | snap["truncated"]).any()) for snap in graphed[3:])
+
+
+@cuda_only
+def test_captured_read_plan_addresses_cover_body_sensor_site_and_custom_reads() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        env.reset()
+        for index, action in enumerate(_actions("cuda", 12)):
+            allocator_phase = [
+                torch.empty((257 * (index + 1), 3 + offset), device="cuda") for offset in range(3)
+            ]
+            state = env.step(action)
+            assert all(torch.isfinite(value).all() for value in state.obs.values())
+            del allocator_phase
+
+        graph = env.autoreset_graph
+        plan = env.scene.read_plan
+        assert graph is not None and graph.captured
+        assert plan is not None
+        assert backend.capture_scopes == 1
+        assert {
+            "packet:body_pos_w",
+            "packet:imu",
+            "packet:qpos",
+            "site:robot.pos_w",
+        } <= set(plan._capture_read_addresses)
+    finally:
+        env.close()
+
+
+@cuda_only
+def test_rebound_sensor_fails_before_captured_autoreset_replay() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        env.reset()
+        for action in _actions("cuda", 3):
+            env.step(action)
+        graph = env.autoreset_graph
+        assert graph is not None and graph.captured
+        replays = graph.replays
+
+        backend.unstable_sensor = True
+        allocator_phase = [torch.empty((4096, 7), device="cuda") for _ in range(4)]
+        with pytest.raises(GraphCaptureError, match=r"packet:imu.*changed tensor storage"):
+            env.step(_actions("cuda", 4)[-1])
+        assert graph.replays == replays
+        del allocator_phase
+    finally:
+        env.close()
+
+
+@cuda_only
+@pytest.mark.parametrize(
+    ("source_field", "packet_name", "narrow_axis"),
+    (
+        ("pos_w", "body_pos_w", False),
+        ("quat_w", "body_quat_w", False),
+        ("lin_vel_w", "body_lin_vel_w", False),
+        ("ang_vel_w", "body_ang_vel_w", False),
+        ("pos_w", "body_pos_w", True),
+    ),
+)
+def test_rebound_tracked_body_source_fails_before_captured_replay(
+    source_field: str, packet_name: str, narrow_axis: bool
+) -> None:
+    tracked_body_names = ("base", "platform") if narrow_axis else ("base",)
+    backend = _ReadPlanTensorBackend(NUM_ENVS, "cuda", tracked_body_names=tracked_body_names)
+    entities = {
+        "robot": EntityCfg(joint_names=("joint",), body_names=("base",), actuator_names=("motor",))
+    }
+    specs = [SceneTensorReadSpec(entity="robot", body_names=("base",))]
+    if narrow_axis:
+        entities["floor"] = EntityCfg(body_names=("platform",))
+        specs.append(
+            SceneTensorReadSpec(
+                entity="floor", body_names=("platform",), body_fields=("pos_w", "quat_w")
+            )
+        )
+    plan = EntityScene(entities, cast(SimBackend, backend)).compile_tensor_reads("cuda", specs)
+    plan.validate_capture_read_addresses()
+    graph = AutoresetGraph(
+        backend=backend,
+        device=torch.device("cuda"),
+        body=plan.refresh,
+        bind_capture=plan.bind_graph_capture,
+        warmup=1,
+    )
+    try:
+        graph.run()
+        graph.run()
+        assert graph.captured
+        assert graph.replays == 1
+        carrier = plan._packet[packet_name]
+        if narrow_axis:
+            assert plan._packet_body_axes["body_pos_w"] == ("robot/base", "floor/platform")
+            assert plan._packet_body_axes["body_lin_vel_w"] == ("robot/base",)
+
+        replays = graph.replays
+        backend.body_sources[source_field] = backend.body_sources[source_field].clone()
+        plan.refresh()
+        assert plan._packet[packet_name].data_ptr() == carrier.data_ptr()
+        with pytest.raises(
+            GraphCaptureError, match=rf"body-source:{packet_name}.*changed tensor storage"
+        ):
+            graph.run()
+        assert graph.replays == replays
+    finally:
+        plan.close()
+
+
+@cuda_only
+def test_capture_bound_plan_selects_rows_from_the_declared_body_block() -> None:
+    """A backend that gathers for any order but the declared one stays capturable."""
+
+    class _GatherOnRequestBackend(_ReadPlanTensorBackend):
+        def __init__(self) -> None:
+            super().__init__(NUM_ENVS, "cuda", tracked_body_names=("platform", "base"))
+            self.body_requests: list[tuple[str, ...]] = []
+
+        def get_tracked_body_views(self, body_names=None, device=None) -> TrackedBodyStateViews:
+            names = self.tracked_body_names if body_names is None else tuple(body_names)
+            self.body_requests.append(names)
+            if names == self.tracked_body_names:
+                return super().get_tracked_body_views(names, device)
+            columns = torch.tensor(
+                [self.tracked_body_names.index(name) for name in names], device=self.device
+            )
+            return TrackedBodyStateViews(
+                body_names=names,
+                **{
+                    field: value.index_select(1, columns)
+                    for field, value in self.body_sources.items()
+                },
+            )
+
+    backend = _GatherOnRequestBackend()
+    entities = {
+        "robot": EntityCfg(joint_names=("joint",), body_names=("base",), actuator_names=("motor",)),
+        "floor": EntityCfg(body_names=("platform",)),
+    }
+    specs = (
+        SceneTensorReadSpec(entity="robot", body_names=("base",)),
+        SceneTensorReadSpec(
+            entity="floor", body_names=("platform",), body_fields=("pos_w", "quat_w")
+        ),
+    )
+    plan = EntityScene(entities, cast(SimBackend, backend)).compile_tensor_reads("cuda", specs)
+    # Eagerly the plan asks for its own order, which this backend gathers afresh.
+    plan.refresh()
+    first = plan._body_packet_sources["body_pos_w"].data_ptr()
+    plan.refresh()
+    assert backend.body_requests == [("base", "platform"), ("base", "platform")]
+    assert plan._body_packet_sources["body_pos_w"].data_ptr() != first
+
+    plan.validate_capture_read_addresses()
+    graph = AutoresetGraph(
+        backend=backend,
+        device=torch.device("cuda"),
+        body=plan.refresh,
+        bind_capture=plan.bind_graph_capture,
+        warmup=1,
+    )
+    try:
+        graph.run()
+        graph.run()
+        assert graph.captured
+        assert graph.replays == 1
+        assert backend.body_requests[-2:] == [("platform", "base"), ("platform", "base")]
+        assert plan._packet_body_axes["body_pos_w"] == ("robot/base", "floor/platform")
+
+        # A replay re-reads the stable block and keeps the plan's row order.
+        pos = torch.arange(NUM_ENVS * 2 * 3, dtype=torch.float32, device="cuda")
+        pos = pos.reshape(NUM_ENVS, 2, 3)
+        backend.body_sources["pos_w"].copy_(pos)
+        graph.run()
+        packet = plan._packet["body_pos_w"].unflatten(1, (2, 3))
+        torch.testing.assert_close(packet[:, 0], pos[:, 1])
+        torch.testing.assert_close(packet[:, 1], pos[:, 0])
+
+        # An eager refresh outside the graph does not move the captured source.
+        plan.refresh()
+        graph.run()
+        assert graph.replays == 3
+    finally:
+        plan.close()
+
+
+@cuda_only
+def test_plan_installed_after_construction_is_probed_before_the_first_capture() -> None:
+    env, backend = _make_read_plan_env()
+    try:
+        # An owner may compile its own plan and install it once the env has
+        # probed the plan it compiled (lean-retarget's task state reader does).
+        backend.unstable_sensor = True
+        assert env.scene.read_plan is not None
+        env.scene.read_plan.close()
+        env.scene.read_plan = env.scene.compile_tensor_reads(
+            "cuda",
+            (
+                SceneTensorReadSpec(
+                    entity="robot",
+                    sensor_names=("imu",),
+                    body_names=("base",),
+                    site_names=("tip",),
+                ),
+            ),
+        )
+        env.reset()
+        with pytest.raises(GraphCaptureError, match=r"sensor 'imu'.*stable tensor storage"):
+            for action in _actions("cuda", 4):
+                env.step(action)
+        assert backend.capture_scopes == 0
+    finally:
+        env.close()
+
+
+@cuda_only
+def test_unstable_sensor_fails_during_graph_enabled_env_construction() -> None:
+    with pytest.raises(GraphCaptureError, match=r"sensor 'imu'.*stable tensor storage"):
+        _make_read_plan_env(unstable_sensor=True)
+
+
+@cuda_only
+def test_autoreset_graph_publishes_reset_diagnostics_across_replays() -> None:
+    env, _ = _make_env(
+        "cuda",
+        autoreset_cuda_graph=True,
+        autoreset_graph_warmup=1,
+        finite_validation_interval=3,
+    )
+    env.reset()
+    env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device="cuda"))
+    action = torch.zeros((NUM_ENVS, 1), device="cuda")
+    action[0] = 0.9
+
+    for step in range(1, 7):
+        state = env.step(action)
+        timing = state.info["timing"]
+        if step % 3:
+            assert timing["reset_done_count"] == 0.0
+            continue
+        assert timing["reset_done_count"] == (3.0 if step == 3 else 10.0)
+        assert timing["reset_done_event_term_count"] == 3.0
+        assert timing["reset_done_terminal_obs_ms"] > 0.0
+        assert timing["reset_done_reset_call_ms"] > 0.0
+        assert timing["reset_done_command_event_ms"] > 0.0
+        assert timing["reset_done_observation_ms"] > 0.0
+        assert timing["dr_reset_set_state_ms"] > 0.0
+
+    graph = env.autoreset_graph
+    assert graph is not None and graph.captured
+    assert graph.replays == 5
 
 
 @cuda_only

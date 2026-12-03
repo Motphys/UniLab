@@ -78,6 +78,10 @@ class EnvCfg:
     # device profile never relies on an implicit backend-wide allocation size.
     mjwarp_nconmax: Optional[int] = None
     mjwarp_njmax: Optional[int] = None
+    # Check MJWarp contact/constraint capacity every N physics steps. When
+    # nonzero, the env publishes pending checks after every control step.
+    # Zero disables the monitor and preserves the default hot path.
+    mjwarp_overflow_check_interval: int = 0
     # ``mtxwarp`` uses the rank-local CUDA device and owns its per-world
     # contact and constraint-row storage.
     mtxwarp_device: Optional[str] = None
@@ -217,6 +221,15 @@ class EnvCfg:
             raise ValueError(
                 "newton_capacity_check_steps must be a positive integer, "
                 f"got {self.newton_capacity_check_steps!r}"
+            )
+        if (
+            isinstance(self.mjwarp_overflow_check_interval, bool)
+            or not isinstance(self.mjwarp_overflow_check_interval, int)
+            or self.mjwarp_overflow_check_interval < 0
+        ):
+            raise ValueError(
+                "mjwarp_overflow_check_interval must be a non-negative integer, "
+                f"got {self.mjwarp_overflow_check_interval!r}"
             )
         if not isinstance(self.newton_use_cuda_graph, bool):
             raise ValueError(
