@@ -22,7 +22,10 @@ uv run demo dance
 - `record` — 在所选 run 目录中写入 `play_video.mp4`。
 - `viser` — 在基于浏览器的 viser viewer 中展示回放
   （支持所有具备 physics-state playback 的后端：`mujoco`、`mjwarp`、`newton`、`drake`、`superdex`）。
-- `none` — 跳过渲染，仅计算指标。
+- `none` — 完全跳过 playback，不生成 rollout 指标或视频。
+
+自动化评估应使用 `record`，并验证 `play_video.mp4` 存在且可解码。视频渲染和
+ONNX 导出存在非致命 guard，因此进程退出码 0 本身不能证明录制回放成功。
 
 当使用 `--sim mujoco` 或 `--sim mjwarp` 并指定 `--render-mode interactive` 时，
 `uv run eval` 会直接启动 `play_interactive.py` MuJoCo viewer。该模式只 rollout

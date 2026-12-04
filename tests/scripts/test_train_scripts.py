@@ -24,6 +24,8 @@ from hydra.core.global_hydra import GlobalHydra
 from omegaconf import OmegaConf
 from unisim.backend.motrix.playback import run_motrix_playback
 
+from unilab import cli
+
 _SCRIPTS_DIR = Path(__file__).parent.parent.parent / "scripts"
 _PACKAGE_SCRIPTS_DIR = Path(__file__).parent.parent.parent / "src" / "unilab" / "scripts"
 _CONF_DIR = Path(__file__).parent.parent.parent / "src" / "unilab" / "conf"
@@ -2784,6 +2786,53 @@ def test_play_interactive_rejects_unknown_algo_flag():
         mod.parse_interactive_cli(
             ["--algo=unknown", "--task", "go2_joystick_flat", "--sim", "mujoco"]
         )
+
+
+def test_cli_plan_viewer_argv_is_accepted_by_target_parser():
+    plan = cli._build_plan(
+        mode="eval",
+        algo="ppo",
+        task="go2_joystick_flat",
+        sim="mujoco",
+        overrides=[],
+        load_run="run_1",
+        render_mode="interactive",
+        check_runtime=False,
+    )
+
+    parsed = _play_interactive().parse_interactive_cli(plan.argv[2:])
+
+    assert parsed.algo == "ppo"
+    assert parsed.task == "go2_joystick_flat"
+    assert parsed.sim == "mujoco"
+    assert parsed.overrides == [
+        "task=go2_joystick_flat/mujoco",
+        "training.play_render_mode=interactive",
+        "interactive.action_mode=policy",
+        "training.play_only=true",
+        "algo.load_run=run_1",
+    ]
+
+
+def test_cli_plan_eval_fallback_argv_composes_in_target_config():
+    plan = cli._build_plan(
+        mode="eval",
+        algo="ppo",
+        task="go2_joystick_flat",
+        sim="genesis",
+        overrides=[],
+        load_run="run_1",
+        render_mode="record",
+        check_runtime=False,
+    )
+
+    cfg = _ppo_cfg(list(plan.argv[2:]))
+
+    assert plan.owner == "mujoco"
+    assert cfg.training.sim_backend == "genesis"
+    assert cfg.training.play_only is True
+    assert cfg.training.play_render_mode == "record"
+    assert cfg.algo.load_run == "run_1"
 
 
 def test_play_interactive_dynamic_compose_supports_algo_roots():

@@ -88,6 +88,10 @@ architecture changes.
 - Task, reward, and backend selection belongs in Hydra owner YAML and registries.
   Select a backend with the task owner config/CLI; do not use
   `training.sim_backend` as a standalone backend switch.
+- `train/eval --dry-run --json` shares the static `Plan` in `unilab.cli` with
+  `build_command`; dry-run performs no runtime probes, heavy runtime imports,
+  network access, downloads, or writes. Keep runtime checks in the real execution
+  wrapper and treat expected outputs as hints, not readiness evidence (ADR-0024).
 - Asset/XML metadata is cold-path work only: init, materialization, or cache.
   Step/reset/randomization must not parse assets or branch on asset metadata.
   Robot meshes and textures come from the registered asset hub and stay out of

@@ -13,6 +13,8 @@ repo facts.
 - APPO entrypoint: `src/unilab/scripts/train_appo.py`
 - SAC / FlashSAC entrypoints: `src/unilab/scripts/train_sac.py` /
   `src/unilab/scripts/train_flashsac.py`
+- Codex smoke Skill: `.agents/skills/unilab-smoke-train-eval/SKILL.md`; its dry-run
+  boundary is defined by {doc}`ADR-0024 </adr/ADR-0024-static-train-eval-dry-run>`
 
 ## Contracts To Keep In Mind
 

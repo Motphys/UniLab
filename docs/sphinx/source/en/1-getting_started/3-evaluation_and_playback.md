@@ -23,7 +23,11 @@ Render modes:
 - `viser` — serve the rollout in a browser-based viser viewer (any backend
   with physics-state playback: `mujoco`, `mjwarp`, `newton`, `drake`,
   `superdex`).
-- `none` — skip rendering, just compute metrics.
+- `none` — skip playback entirely; it does not produce rollout metrics or video.
+
+For automated evaluation, use `record` and verify that `play_video.mp4` exists
+and decodes. Video rendering and ONNX export have nonfatal guards, so process
+exit code 0 alone is not proof of a successful recorded rollout.
 
 For `--sim mujoco` or `--sim mjwarp` with `--render-mode interactive`,
 `uv run eval` launches the dedicated `play_interactive.py` MuJoCo viewer

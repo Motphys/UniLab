@@ -12,6 +12,8 @@
 - APPO 入口：`src/unilab/scripts/train_appo.py`
 - SAC / FlashSAC 入口：`src/unilab/scripts/train_sac.py` /
   `src/unilab/scripts/train_flashsac.py`
+- Codex smoke Skill：`.agents/skills/unilab-smoke-train-eval/SKILL.md`；dry-run 边界见
+  {doc}`ADR-0024 </adr/ADR-0024-static-train-eval-dry-run>`
 
 ## 需要记住的契约
 

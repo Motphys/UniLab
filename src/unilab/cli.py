@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Sequence
+from typing import NoReturn, Sequence
 
-from unilab.demo import run_demo
 from unilab.interruption import run_process_with_graceful_interrupt
 
 SUPPORTED_ALGOS = ("ppo", "appo", "sac", "flashsac")
@@ -61,11 +62,21 @@ class Route:
     generated_overrides: tuple[str, ...]
 
 
-def package_root() -> Path:
-    """Return the source-checkout package root (``src/unilab``).
+@dataclass(frozen=True)
+class Plan:
+    """Describe one statically resolved train or eval invocation."""
 
-    Internal: this path only exists in a source checkout, not an installed
-    wheel. Downstream packages must not rely on it; register tasks through the
+    argv: tuple[str, ...]
+    owner: str
+    overrides: tuple[str, ...]
+    expected_outputs: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+
+def package_root() -> Path:
+    """Return the packaged UniLab root in a source checkout or installed wheel.
+
+    Downstream packages must not rely on this path; register tasks through the
     ``unilab.tasks`` entry-point contract instead.
     """
     return Path(__file__).resolve().parent
@@ -393,7 +404,7 @@ def _uses_viser_play(
     return selected_mode is not None and selected_mode.strip().lower() == "viser"
 
 
-def build_command(
+def _build_plan(
     *,
     mode: str,
     algo: str,
@@ -404,14 +415,17 @@ def build_command(
     load_run: str | None = None,
     render_mode: str | None = None,
     root: Path | None = None,
-) -> list[str]:
+    check_runtime: bool,
+) -> Plan:
     selected_root = root or package_root()
     _check_task_name(task)
     _check_profile(profile)
     _check_reserved_overrides(overrides)
-    _check_runtime_requirements(algo, sim)
+    if check_runtime:
+        _check_runtime_requirements(algo, sim)
 
     route = build_route(algo, task, sim, profile, root=selected_root)
+    warnings: list[str] = []
     use_interactive_play = _uses_mujoco_interactive_play(
         mode=mode,
         algo=algo,
@@ -439,13 +453,13 @@ def build_command(
             f"render mode 'viser' eval requires one of the interactive play algos "
             f"({', '.join(sorted(INTERACTIVE_PLAY_ALGOS))}); got algo={algo}."
         )
-    if use_interactive_play and find_spec("mujoco") is None:
+    if check_runtime and use_interactive_play and find_spec("mujoco") is None:
         raise SystemExit(
             "interactive eval renders through the MuJoCo viewer and requires the MuJoCo "
             "extra. Install it with `pip install unilab[mujoco]` (or `uv sync --extra "
             "mujoco` in a source checkout)."
         )
-    if viser_mode_requested and find_spec("mujoco") is None:
+    if check_runtime and viser_mode_requested and find_spec("mujoco") is None:
         raise SystemExit(
             "viser playback renders MuJoCo playback models and requires the MuJoCo "
             "package. Install it with `pip install unilab[mujoco]` (or `uv sync "
@@ -486,11 +500,13 @@ def build_command(
             generated_overrides=(f"task={task}/{fallback_owner}",),
         )
         sim_backend_override = sim
-        print(
+        warning = (
             f"[eval] no owner config for sim={sim}; reusing sibling owner {fallback_owner!r} "
-            f"with training.sim_backend={sim} (sim2sim contract check still applies)",
-            file=sys.stderr,
+            f"with training.sim_backend={sim} (sim2sim contract check still applies)"
         )
+        warnings.append(warning)
+        if check_runtime:
+            print(warning, file=sys.stderr)
 
     use_viewer_play = use_interactive_play or use_viser_play
     generated = [] if use_viewer_play else list(route.generated_overrides)
@@ -520,12 +536,14 @@ def build_command(
                 raise SystemExit("Use either --load-run or algo.load_run=..., not both.")
             generated.append(f"algo.load_run={load_run}")
 
-    del mode, sim
     executable = sys.executable
     if use_interactive_play and platform.system() == "Darwin":
-        executable = _interactive_mujoco_executable()
+        if check_runtime:
+            executable = _interactive_mujoco_executable()
+        else:
+            warnings.append("The macOS mjpython launcher was not resolved during dry-run.")
     if use_viewer_play:
-        return [
+        argv = (
             executable,
             str(script),
             "--algo",
@@ -536,12 +554,78 @@ def build_command(
             owner,
             *generated,
             *overrides,
-        ]
-    return [executable, str(script), *generated, *overrides]
+        )
+    else:
+        argv = (executable, str(script), *generated, *overrides)
+    expected_outputs: tuple[str, ...] = ()
+    if mode == "train":
+        expected_outputs = (
+            "<run_dir>/run_config.json",
+            "<run_dir>/run_summary.json",
+            "<run_dir>/model_*.pt",
+        )
+    no_play = (_override_value(overrides, "training.no_play") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if (
+        selected_mode is not None
+        and selected_mode.strip().lower() == "record"
+        and not (mode == "train" and no_play)
+    ):
+        expected_outputs = (*expected_outputs, "<run_dir>/play_video.mp4")
+    if not check_runtime:
+        warnings.append("Runtime dependency checks were not executed during dry-run.")
+    return Plan(
+        argv=argv,
+        owner=owner,
+        overrides=(*generated, *overrides),
+        expected_outputs=expected_outputs,
+        warnings=tuple(warnings),
+    )
+
+
+def build_command(
+    *,
+    mode: str,
+    algo: str,
+    task: str,
+    sim: str,
+    overrides: Sequence[str],
+    profile: str | None = None,
+    load_run: str | None = None,
+    render_mode: str | None = None,
+    root: Path | None = None,
+) -> list[str]:
+    """Build a runnable command after performing runtime dependency checks."""
+    plan = _build_plan(
+        mode=mode,
+        algo=algo,
+        task=task,
+        sim=sim,
+        overrides=overrides,
+        profile=profile,
+        load_run=load_run,
+        render_mode=render_mode,
+        root=root,
+        check_runtime=True,
+    )
+    return list(plan.argv)
+
+
+class _TrainEvalArgumentError(Exception):
+    pass
+
+
+class _TrainEvalArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise _TrainEvalArgumentError(message)
 
 
 def _train_eval_parser(*, mode: str) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=mode)
+    parser = _TrainEvalArgumentParser(prog=mode, allow_abbrev=False)
     parser.add_argument(
         "--algo",
         required=True,
@@ -556,6 +640,16 @@ def _train_eval_parser(*, mode: str) -> argparse.ArgumentParser:
     parser.add_argument("--sim", required=True, choices=SUPPORTED_SIMS)
     parser.add_argument("--profile", default=None)
     parser.add_argument("--render-mode", choices=SUPPORTED_RENDER_MODES, default=None)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="resolve the command without runtime checks or executing it",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="emit the dry-run result as JSON; requires --dry-run",
+    )
     if mode == "eval":
         parser.add_argument("--load-run", default=None)
     return parser
@@ -569,20 +663,90 @@ def _demo_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_train_eval(mode: str, argv: Sequence[str] | None = None) -> int:
-    parser = _train_eval_parser(mode=mode)
-    args, overrides = parser.parse_known_args(argv)
+def _dry_run_payload(mode: str, plan: Plan) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "command": mode,
+        "status": "ok",
+        "data": {
+            "argv": list(plan.argv),
+            "owner": plan.owner,
+            "overrides": list(plan.overrides),
+            "cwd": str(Path.cwd()),
+            "expected_outputs": list(plan.expected_outputs),
+            "warnings": list(plan.warnings),
+            "runtime_checks_executed": False,
+        },
+        "errors": [],
+    }
 
-    command = build_command(
-        mode=mode,
-        algo=args.algo,
-        task=args.task,
-        sim=args.sim,
-        profile=args.profile,
-        overrides=overrides,
-        load_run=getattr(args, "load_run", None),
-        render_mode=args.render_mode,
-    )
+
+def _print_dry_run_error(mode: str, message: str, code: int) -> int:
+    payload = {
+        "schema_version": 1,
+        "command": mode,
+        "status": "error",
+        "data": None,
+        "errors": [{"code": "invalid_request", "message": message}],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return code
+
+
+def _run_train_eval(mode: str, argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    json_errors = "--json" in arguments and "--dry-run" in arguments
+    if json_errors and any(arg in {"-h", "--help"} for arg in arguments):
+        return _print_dry_run_error(mode, "--help is not available with --dry-run --json", 2)
+    parser = _train_eval_parser(mode=mode)
+    try:
+        args, overrides = parser.parse_known_args(arguments)
+        if args.json and not args.dry_run:
+            parser.error("--json requires --dry-run")
+    except _TrainEvalArgumentError as exc:
+        if json_errors:
+            return _print_dry_run_error(mode, str(exc), 2)
+        parser.print_usage(sys.stderr)
+        print(f"{parser.prog}: error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+    try:
+        if args.dry_run:
+            plan = _build_plan(
+                mode=mode,
+                algo=args.algo,
+                task=args.task,
+                sim=args.sim,
+                profile=args.profile,
+                overrides=overrides,
+                load_run=getattr(args, "load_run", None),
+                render_mode=args.render_mode,
+                root=None,
+                check_runtime=False,
+            )
+            if args.json:
+                print(json.dumps(_dry_run_payload(mode, plan), ensure_ascii=False, indent=2))
+            else:
+                print(shlex.join(plan.argv))
+                for warning in plan.warnings:
+                    print(warning, file=sys.stderr)
+            return 0
+        command = build_command(
+            mode=mode,
+            algo=args.algo,
+            task=args.task,
+            sim=args.sim,
+            profile=args.profile,
+            overrides=overrides,
+            load_run=getattr(args, "load_run", None),
+            render_mode=args.render_mode,
+        )
+    except SystemExit as exc:
+        if args.dry_run and args.json:
+            code = exc.code if isinstance(exc.code, int) and exc.code != 0 else 1
+            return _print_dry_run_error(mode, str(exc), code)
+        raise
+
     try:
         return run_process_with_graceful_interrupt(command)
     except KeyboardInterrupt:
@@ -601,6 +765,8 @@ def eval_main(argv: Sequence[str] | None = None) -> int:
 
 
 def demo_main(argv: Sequence[str] | None = None) -> int:
+    from unilab.demo import run_demo
+
     parser = _demo_parser()
     args, overrides = parser.parse_known_args(argv)
     if overrides:

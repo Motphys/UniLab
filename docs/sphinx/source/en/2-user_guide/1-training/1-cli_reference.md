@@ -26,6 +26,32 @@ optional `--profile`. Route-defining values must use the CLI flags; Hydra
 overrides after the command are for fields such as `algo.max_iterations`,
 `algo.num_envs`, and `training.no_play`.
 
+## Static Dry-Run
+
+Append `--dry-run` to preview the resolved child command without executing it.
+Add `--json` for a versioned machine-readable envelope:
+
+```bash
+uv run train --algo sac --task g1_walk_flat --sim mujoco \
+  algo.max_iterations=3 training.no_play=true --dry-run --json
+uv run eval --algo sac --task g1_walk_flat --sim mujoco \
+  --load-run -1 --render-mode record --dry-run --json
+```
+
+`--json` requires `--dry-run`. The JSON contains `schema_version`, `argv`, the
+selected owner, ordered overrides, expected-output hints, warnings, and
+`runtime_checks_executed=false`. Static routing, script existence, and owner YAML
+existence are checked, but backend dependencies, devices, assets, checkpoints,
+and support readiness are not. Dry-run does not construct an environment, import
+backend runtimes, access the network, download assets, or write files. Errors use
+a non-zero exit code and a structured `errors` array; no child process starts.
+
+Without `--json`, dry-run prints the shell-quoted child argv and writes warnings
+to stderr. Normal train/eval still performs runtime checks and executes the same
+route. Expected outputs are hints, not run status or success evidence. See
+{doc}`ADR-0024 </adr/ADR-0024-static-train-eval-dry-run>` for the compatibility
+contract and the macOS launcher exception.
+
 ## Interrupting Training
 
 Send `Ctrl+C` once to request cooperative shutdown. Training entrypoints,
