@@ -13,6 +13,18 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Added / 新增
+
+- Added static `train/eval --dry-run --json` output backed by the same route
+  Plan as normal execution, plus a Codex smoke Skill covering a fresh SAC G1
+  MuJoCo train-to-recorded-eval workflow
+  ([#2695](https://github.com/Motphys/UniLab/issues/2695)).
+  新增与真实执行同源路由 Plan 的静态 `train/eval --dry-run --json`，并新增
+  Codex smoke Skill，覆盖使用独立日志目录的 SAC G1 MuJoCo 短训到录制回放流程
+  （[#2695](https://github.com/Motphys/UniLab/issues/2695)）。
+
 ## 1.6.6 (2026-12-03)
 
 ### Added / 新增

@@ -25,6 +25,29 @@ CLI 会根据 `--algo`、`--task`、`--sim` 以及可选的 `--profile` 构造�
 路径。定义路由的取值必须使用 CLI flag；命令之后的 Hydra override 用于设置诸如
 `algo.max_iterations`、`algo.num_envs` 和 `training.no_play` 等字段。
 
+## 静态 Dry-Run
+
+追加 `--dry-run` 可预览解析后的子进程命令而不执行；再添加 `--json` 可获取带版本的
+机器可读 envelope：
+
+```bash
+uv run train --algo sac --task g1_walk_flat --sim mujoco \
+  algo.max_iterations=3 training.no_play=true --dry-run --json
+uv run eval --algo sac --task g1_walk_flat --sim mujoco \
+  --load-run -1 --render-mode record --dry-run --json
+```
+
+`--json` 必须与 `--dry-run` 同时使用。JSON 包含 `schema_version`、`argv`、所选
+owner、有序 overrides、预期产物提示、warnings 和 `runtime_checks_executed=false`。
+dry-run 只检查静态路由、脚本和 owner YAML 是否存在，不验证后端依赖、设备、资产、
+checkpoint 或支持就绪状态；不构造环境、不导入 backend runtime、不访问网络、不下载
+资产、不写文件。错误使用非零退出码和结构化 `errors` 数组，不启动子进程。
+
+不带 `--json` 时，dry-run 输出 shell 转义后的子进程 argv，并向 stderr 写 warnings。
+普通 train/eval 仍执行 runtime checks 并运行同一路由。预期产物只是提示，不是运行状态
+或成功证据。兼容契约及 macOS launcher 例外见
+{doc}`ADR-0024 </adr/ADR-0024-static-train-eval-dry-run>`。
+
 ## 中断训练
 
 发送一次 `Ctrl+C` 表示请求协作退出。训练入口、collector、数据并行 sibling
