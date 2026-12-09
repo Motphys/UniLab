@@ -13,7 +13,6 @@ algo:
   obs_groups:
     actor:
       - policy
-  resume: false
   load_run: "-1"
   checkpoint: -1
   actor:

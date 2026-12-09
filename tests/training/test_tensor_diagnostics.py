@@ -10,7 +10,11 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from unilab.training.run import reject_removed_validation_keys, resolve_nan_guard_cfg
+from unilab.training.run import (
+    reject_removed_ppo_resume_keys,
+    reject_removed_validation_keys,
+    resolve_nan_guard_cfg,
+)
 from unilab.training.tensor_diagnostics import NanGuard, NanGuardCfg
 
 
@@ -199,6 +203,25 @@ def test_training_routes_guard_and_rejects_removed_validation_keys() -> None:
         reject_removed_validation_keys(cfg)
     with pytest.raises(ValueError, match="training.nan_guard.defer_validation was removed"):
         resolve_nan_guard_cfg(cfg.training)
+
+
+def test_ppo_owner_config_rejects_removed_resume_keys() -> None:
+    from hydra import compose, initialize_config_dir
+    from hydra.core.global_hydra import GlobalHydra
+    from unilab.structured_configs import PPOConfig
+
+    ppo_conf_dir = Path(__file__).resolve().parents[2] / "src" / "unilab" / "conf" / "ppo"
+    GlobalHydra.instance().clear()
+    with initialize_config_dir(config_dir=str(ppo_conf_dir), version_base="1.3"):
+        cfg = compose("config", overrides=["task=go2_joystick_flat/mujoco"])
+
+    reject_removed_ppo_resume_keys(cfg)
+    assert "resume" not in PPOConfig().to_dict()
+
+    with pytest.raises(ValueError, match="algo.resume was removed"):
+        reject_removed_ppo_resume_keys(OmegaConf.create({"algo": {"resume": False}}))
+    with pytest.raises(ValueError, match="algo.resume_path was removed"):
+        reject_removed_ppo_resume_keys(OmegaConf.create({"algo": {"resume_path": "model.pt"}}))
 
 
 def test_reset_verdict_allows_inference_tensor_latches(tmp_path: Path) -> None:
