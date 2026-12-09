@@ -208,6 +208,7 @@ def test_training_routes_guard_and_rejects_removed_validation_keys() -> None:
 def test_ppo_owner_config_rejects_removed_resume_keys() -> None:
     from hydra import compose, initialize_config_dir
     from hydra.core.global_hydra import GlobalHydra
+
     from unilab.structured_configs import PPOConfig
 
     ppo_conf_dir = Path(__file__).resolve().parents[2] / "src" / "unilab" / "conf" / "ppo"
