@@ -154,6 +154,7 @@ repositories. They can ship robot recipes independently while consuming the
 same task, backend, and RL contracts. Current downstream examples:
 
 - [Uni-SuperMimic](https://github.com/Motphys/Uni-SuperMimic)
+- [SuperMimic Speedrun](https://github.com/MetaCircleAI/supermimic-speedrun)
 - [Sharpa](https://github.com/unilabsim/sharpa_rl_unilab)
 - [MicroDuck RL](https://github.com/unilabsim/microduck_rl_unilab)
 - [EngineAI RL](https://github.com/unilabsim/engineai_rl_unilab)

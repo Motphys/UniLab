@@ -141,6 +141,7 @@ UniLab 被设计为机器人专属仓库共享的任务与训练界面。下游�
 recipe，同时消费同一套 task、backend 和 RL contract。目前的下游示例：
 
 - [Uni-SuperMimic](https://github.com/Motphys/Uni-SuperMimic)
+- [SuperMimic Speedrun](https://github.com/MetaCircleAI/supermimic-speedrun)
 - [Sharpa](https://github.com/unilabsim/sharpa_rl_unilab)
 - [MicroDuck RL](https://github.com/unilabsim/microduck_rl_unilab)
 - [EngineAI RL](https://github.com/unilabsim/engineai_rl_unilab)
