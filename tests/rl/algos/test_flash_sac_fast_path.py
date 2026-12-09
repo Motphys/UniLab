@@ -1,21 +1,15 @@
-"""Fused FlashSAC learner steps on the NVIDIA CUDA whole-cycle path (#2689, #2690, #2691)."""
+"""Fused FlashSAC learner steps on the NVIDIA CUDA whole-cycle path (#2689, #2690)."""
 
 from __future__ import annotations
 
 import copy
 from typing import Any
-from unittest import mock
 
 import pytest
 import torch
 
 from unilab.rl.algos.common.flat_adam import FlatAdam
-from unilab.rl.algos.flash_sac.layers import (
-    EnsembleBlockLinear,
-    EnsembleUnitBatchNorm,
-    EnsembleUnitLinear,
-    UnitBatchNorm,
-)
+from unilab.rl.algos.flash_sac.layers import EnsembleBlockLinear, EnsembleUnitLinear
 from unilab.rl.algos.flash_sac.learner import FlashSACLearner
 from unilab.rl.algos.flash_sac.network import FlashSACActor, FlashSACDoubleCritic
 
@@ -382,98 +376,3 @@ def test_fused_steps_need_the_whole_cycle_path() -> None:
     )
     assert learner._fuse_learner_steps is False
     assert all(type(getattr(learner, name)) is not FlatAdam for name in _OPTIMIZERS)
-
-
-# --- loss_rows_only (#2691) --------------------------------------------------------
-
-
-def _small_learner(**overrides: Any) -> FlashSACLearner:
-    kwargs: dict[str, Any] = {
-        "obs_dim": 4,
-        "action_dim": 2,
-        "critic_obs_dim": 6,
-        "actor_hidden_dim": 8,
-        "critic_hidden_dim": 8,
-        "actor_num_blocks": 1,
-        "critic_num_blocks": 1,
-        "num_atoms": 5,
-        "device": "cpu",
-        "use_compile": False,
-    }
-    kwargs.update(overrides)
-    return FlashSACLearner(**kwargs)
-
-
-def test_loss_rows_only_matches_the_joined_objective_with_fixed_batch_statistics() -> None:
-    torch.manual_seed(0)
-    joined = _small_learner()
-    rows = _small_learner(loss_rows_only=True)
-    _sync_modules(rows, joined)
-    batch = _batch(8, device="cpu")
-    # With running statistics instead of batch statistics the two objectives read
-    # the same values for the rows their loss uses.
-    unit_forward = UnitBatchNorm.forward
-    ensemble_forward = EnsembleUnitBatchNorm.forward
-    with (
-        mock.patch.object(
-            UnitBatchNorm, "forward", lambda self, x, training: unit_forward(self, x, False)
-        ),
-        mock.patch.object(
-            EnsembleUnitBatchNorm,
-            "forward",
-            lambda self, x, training: ensemble_forward(self, x, False),
-        ),
-    ):
-        arguments = (
-            batch["actions"],
-            batch["rewards"],
-            batch["next_obs"],
-            batch["dones"],
-            batch["truncated"],
-            batch["critic"],
-            batch["next_critic"],
-        )
-        torch.manual_seed(11)
-        joined_loss, joined_scale = joined._full_critic_objective(*arguments)
-        torch.manual_seed(11)
-        rows_loss, rows_scale = rows._full_critic_objective(*arguments)
-        torch.testing.assert_close(rows_loss, joined_loss)
-        torch.testing.assert_close(rows_scale, joined_scale)
-        joined_loss.backward()
-        rows_loss.backward()
-        for joined_parameter, rows_parameter in zip(
-            joined.critic.parameters(), rows.critic.parameters(), strict=True
-        ):
-            torch.testing.assert_close(rows_parameter.grad, joined_parameter.grad)
-
-        for learner in (joined, rows):
-            learner.critic.zero_grad(set_to_none=True)
-        torch.manual_seed(12)
-        joined_actor = joined._full_actor_objective(
-            batch["obs"], batch["next_obs"], batch["actions"], batch["critic"]
-        )
-        torch.manual_seed(12)
-        rows_actor = rows._full_actor_objective(
-            batch["obs"], batch["next_obs"], batch["actions"], batch["critic"]
-        )
-        for rows_value, joined_value in zip(rows_actor, joined_actor, strict=True):
-            if isinstance(rows_value, dict):
-                assert rows_value.keys() == joined_value.keys()
-            else:
-                torch.testing.assert_close(rows_value, joined_value)
-        joined_actor[0].backward()
-        rows_actor[0].backward()
-        for joined_parameter, rows_parameter in zip(
-            joined.actor.parameters(), rows.actor.parameters(), strict=True
-        ):
-            torch.testing.assert_close(rows_parameter.grad, joined_parameter.grad)
-
-
-def test_loss_rows_only_rejects_custom_actors() -> None:
-    with pytest.raises(ValueError, match="loss_rows_only"):
-        _small_learner(
-            loss_rows_only=True,
-            actor_config={
-                "builder": "tests.rl.algos.flash_sac_actor_fixtures:build_scaled_tanh_actor"
-            },
-        )

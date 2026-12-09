@@ -149,9 +149,6 @@ class FlashSACAlgoParams:
     # normalization, Polyak update) into a few kernels. NVIDIA CUDA whole-cycle
     # path only; rejected on the data-parallel path.
     fuse_learner_steps: bool = False
-    # Run each network of the training objectives only on the rows its loss
-    # reads, instead of the joined obs / next_obs rows.
-    loss_rows_only: bool = False
 
 
 @dataclass

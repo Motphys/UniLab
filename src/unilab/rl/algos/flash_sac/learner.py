@@ -227,7 +227,6 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         actor_normalize_parameters: bool = True,
         critic_normalize_parameters: bool = True,
         fuse_learner_steps: bool = False,
-        loss_rows_only: bool = False,
         actor_config: Mapping[str, Any] | None = None,
     ):
         self.actor_normalize_parameters = bool(actor_normalize_parameters)
@@ -319,12 +318,6 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                     "whole-cycle CUDA graph; set "
                     "algo.algo_params.use_whole_cycle_cuda_graph=false"
                 )
-            if loss_rows_only:
-                raise ValueError(
-                    "FlashSAC loss_rows_only only supports the built-in actor: the auxiliary "
-                    "losses of a custom actor may read every row of its forward"
-                )
-        self._loss_rows_only = bool(loss_rows_only)
         self._aux_loss_names: tuple[str, ...] | None = None
         if self._actor_spec is not None:
             self.actor = build_custom_actor(
@@ -753,45 +746,26 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         critic_obs: torch.Tensor,
         critic_next_obs: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Full critic forward/target/projection/loss objective.
-
-        Both critics run on the rows of ``obs`` and ``next_obs`` joined along the batch
-        axis, and each output keeps one half.  With ``loss_rows_only`` (#2691) every network
-        only sees the rows its loss reads: the target critic the ``next_obs`` rows, the
-        online critic the ``obs`` rows.  With equal batch statistics the loss and the
-        parameter gradients are those of the joined objective; what changes is where the
-        training-mode BatchNorm statistics come from.
-        """
+        """Full critic forward/target/projection/loss objective."""
         gamma = self.gamma**self.n_step
-        rows_only = self._loss_rows_only
+        obs_all = torch.cat([critic_obs, critic_next_obs], dim=0)
 
         with torch.no_grad():
             with self._autocast():
                 next_actions, actor_info = self.actor(next_obs, training=False)
                 actor_entropy = self.temperature().detach() * actor_info["log_prob"]
-                if rows_only:
-                    joined_obs, joined_actions = critic_next_obs, next_actions
-                else:
-                    joined_obs = torch.cat([critic_obs, critic_next_obs], dim=0)
-                    joined_actions = torch.cat([actions, next_actions], dim=0)
-                qs, q_info = self.target_critic(joined_obs, joined_actions, training=True)
-                next_q_log_probs = q_info["log_prob"]
-                if not rows_only:
-                    qs = qs.chunk(2, dim=1)[1]
-                    next_q_log_probs = next_q_log_probs.chunk(2, dim=1)[1]
-                next_q_values = qs
+                act_all = torch.cat([actions, next_actions], dim=0)
+                qs_all, q_info_all = self.target_critic(obs_all, act_all, training=True)
+                next_q_values = qs_all.chunk(2, dim=1)[1]
+                next_q_log_probs_full = q_info_all["log_prob"].chunk(2, dim=1)[1]
                 support = cast(torch.Tensor, self.target_critic.predictor.support)
 
         with self._autocast():
-            if rows_only:
-                _, pred_info = self.critic(critic_obs, actions, training=True)
-                pred_log_probs = pred_info["log_prob"]
-            else:
-                _, pred_info = self.critic(joined_obs, joined_actions, training=True)
-                pred_log_probs = pred_info["log_prob"].chunk(2, dim=1)[0]
+            _, pred_info_all = self.critic(obs_all, act_all, training=True)
+            pred_log_probs = pred_info_all["log_prob"].chunk(2, dim=1)[0]
             critic_loss = self._critic_objective(
                 next_q_values,
-                next_q_log_probs,
+                next_q_log_probs_full,
                 support,
                 rewards,
                 dones,
@@ -820,17 +794,11 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         (empty for the built-in actor); they are already included in
         ``actor_loss`` and are returned separately only for diagnostics.
         """
+        obs_all = torch.cat([obs, next_obs], dim=0)
         with self._autocast():
-            # With ``loss_rows_only`` (#2691) the training actor only sees the ``obs``
-            # rows; ``next_obs`` joined to them would only feed its batch statistics.
-            actor_rows = obs if self._loss_rows_only else torch.cat([obs, next_obs], dim=0)
-            actions_all, actor_info_all = self.actor(actor_rows, training=True)
-            if self._loss_rows_only:
-                actions = actions_all
-                log_probs = actor_info_all["log_prob"]
-            else:
-                actions = actions_all.chunk(2, dim=0)[0]
-                log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
+            actions_all, actor_info_all = self.actor(obs_all, training=True)
+            actions = actions_all.chunk(2, dim=0)[0]
+            log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
             q_values, _ = self.critic(critic_obs, actions, training=False)
             actor_loss, entropy = self._actor_objective(
                 log_probs, q_values, actions, expert_actions, self.temperature()

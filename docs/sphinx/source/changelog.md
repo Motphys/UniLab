@@ -13,6 +13,32 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Removed / 移除
+
+- Removed `algo.algo_params.loss_rows_only` and the code path it selected; the
+  switch is no longer supported. The FlashSAC training objectives again always
+  run the target critic, the online critic and the training-mode actor on the
+  joined `obs` / `next_obs` rows, so both ends of a Bellman update use BatchNorm
+  batch statistics computed over the same rows, as in
+  [rsl_rl_flashsac](https://github.com/Holiday-Robot/rsl_rl_flashsac). In the
+  downstream hand-object tracking runs reported in the issue, the success rate
+  collapsed after its peak with the switch enabled in 4 of 4 runs, while none
+  of the 3 runs without it collapsed before they were stopped. The default path
+  is numerically unchanged, and overriding the removed key now fails when the
+  config is composed
+  ([#2704](https://github.com/Motphys/UniLab/issues/2704)).
+- 移除 `algo.algo_params.loss_rows_only` 及其选择的代码路径；该开关不再受支持。
+  FlashSAC 训练目标重新始终在拼接后的 `obs` / `next_obs` 行上运行 target critic、
+  online critic 与训练态 actor，使 Bellman 更新的两端使用同一批行算出的
+  BatchNorm batch 统计量，与
+  [rsl_rl_flashsac](https://github.com/Holiday-Robot/rsl_rl_flashsac) 一致。
+  在 issue 报告的下游手物跟踪训练中，开启该开关的 4 个 run 成功率都在峰值后
+  崩溃，关闭的 3 个 run 在停止前均未崩溃。默认路径数值不变；覆盖已移除的键
+  现在会在配置组合阶段失败
+  （[#2704](https://github.com/Motphys/UniLab/issues/2704)）。
+
 ## 1.6.6 (2026-12-03)
 
 ### Added / 新增
