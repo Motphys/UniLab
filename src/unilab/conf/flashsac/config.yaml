@@ -63,7 +63,6 @@ algo:
     dp_whole_cycle_cuda_graph: true
     use_whole_cycle_cuda_graph: true
     fuse_learner_steps: false
-    loss_rows_only: false
 
 training:
   task_name: G1WalkFlat
