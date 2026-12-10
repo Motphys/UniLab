@@ -411,8 +411,6 @@ class PPOConfig(BaseConfig):
     save_interval: int = 100
     # Observation group assignment per network input.
     obs_groups: dict = field(default_factory=lambda: {"actor": ["policy"]})
-    # Resume training from a checkpoint.
-    resume: bool = False
     # Run directory to load from; -1 selects the most recent.
     load_run: str = "-1"
     # Checkpoint iteration to load; -1 selects the latest.
