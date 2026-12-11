@@ -91,6 +91,29 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   tensor-only（unilabsim/unisim#620）：`RayScan` 仅依据
   `supports_tensor_geometry_sync` 协商几何同步，因为 host 侧的
   `supports_geometry_sync` 标志已不存在。
+- Pinned the `ray` extra to `uniray[warp]==0.2.0`, the tensor-only ray caster
+  that unisim-core 2.10.0 requires (unilabsim/uniray#12). uniray 0.1.1
+  imported `unisim.optional` and `unisim.ray_query`, which 2.10.0 no longer
+  provides, so `unilab[ray]` could not be imported. Added the `render` extra
+  pinned to `uniraster==0.1.1`, the batch camera renderer that targets
+  unisim-core 2.10.0 (unilabsim/uniraster#3). It stays optional and is not a
+  default dependency. unisim-core lists the `uniraster` plugin identity as
+  planned, so `unisim.create_batch_renderer` refuses it and UniLab code has
+  to reach it through its own factory. The first consumer is the camera image
+  observation ([#2727](https://github.com/Motphys/UniLab/issues/2727)); this
+  change only adds the declarations
+  ([#2730](https://github.com/Motphys/UniLab/issues/2730)).
+  将 `ray` extra 固定到 `uniray[warp]==0.2.0`，即 unisim-core 2.10.0 所要求的
+  tensor-only ray caster（unilabsim/uniray#12）。uniray 0.1.1 会 import
+  `unisim.optional` 与 `unisim.ray_query`，而 2.10.0 已不再提供这两个模块，
+  因此 `unilab[ray]` 无法 import。新增 `render` extra，固定到面向
+  unisim-core 2.10.0 的批量相机渲染器 `uniraster==0.1.1`
+  （unilabsim/uniraster#3）。它保持可选，不进入默认依赖。unisim-core 把
+  `uniraster` 插件标识声明为 planned，`unisim.create_batch_renderer` 会拒绝
+  该插件，UniLab 代码需要通过自己的 factory 使用它。首个使用方是批量相机
+  图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
+  变更只添加依赖声明
+  （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
 
 ### Fixed / 修复
 
