@@ -10,7 +10,7 @@ import pytest
 import torch
 from unisim.backend.base import SimBackend
 from unisim.dr.types import ModelSourceDescriptor
-from unisim.entities import EntityInitialState, SceneEntitySpec
+from unisim.scene.entities import EntityInitialState, SceneEntitySpec
 
 from unilab.base.backend_factory import create_backend
 from unilab.base.entity import EntityCfg, EntityScene, SceneBodyPairContactReadSpec
