@@ -139,10 +139,6 @@ def _command(env: ManagerBasedRlEnv, term: str, command_name: str) -> torch.Tens
     return command_tensor
 
 
-def _asset(env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg) -> Entity:
-    return cast("Entity", env.scene[asset_cfg.name])
-
-
 class _SensorTerm(SensorTermBase):
     """G1 manager terms share the locomotion-wide named-sensor binding."""
 
@@ -289,25 +285,6 @@ def _cached_gait_phase(env: _G1Env, context: _G1GaitContext) -> torch.Tensor:
     phase = _advance_gait(env, context)
     _GAIT_PHASE_CACHE[env] = (context, counter)
     return phase
-
-
-def _resample_gait(env: _G1Env, context: _G1GaitContext, env_ids: torch.Tensor) -> None:
-    device = context.phase.device
-    rows = env_ids.to(dtype=torch.int64, device=device)
-    count = rows.numel()
-    if count == 0:
-        return
-
-    rng_owner = getattr(env, "rng", None)
-    if not isinstance(rng_owner, ManagerRng):
-        raise RuntimeError("G1 gait phase reset requires the Manager-owned Torch generator")
-    left = rng_owner.uniform(0.0, 2.0 * math.pi, (count,), dtype=torch.float32)
-    if context.init_mode == "independent":
-        right = rng_owner.uniform(0.0, 2.0 * math.pi, (count,), dtype=torch.float32)
-    else:
-        right = left + torch.pi
-    samples = torch.stack((left, right), dim=1)
-    context.phase.index_copy_(0, rows, samples.to(dtype=context.phase.dtype))
 
 
 def _resample_gait_mask(env: _G1Env, context: _G1GaitContext, reset_mask: torch.Tensor) -> None:
@@ -585,21 +562,6 @@ class _LinVelTerm(_SensorTerm):
             "pelvis linear velocity",
             (self._linvel, ("pelvis_local_linvel",)),
             (env.num_envs, 3),
-        )
-
-
-class _GyroTerm(_SensorTerm):
-    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
-        super().__init__(cfg, env)
-        self._gyro = self._bind(("torso_gyro",))
-
-    @property
-    def tensor_sensor_names(self) -> tuple[str, ...]:
-        return ("torso_gyro",)
-
-    def _read_gyro(self, env: ManagerBasedRlEnv) -> torch.Tensor:
-        return self._read_state_tensor(
-            env, "torso gyro", (self._gyro, ("torso_gyro",)), (env.num_envs, 3)
         )
 
 
