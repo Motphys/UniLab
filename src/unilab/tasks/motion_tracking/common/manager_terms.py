@@ -165,7 +165,6 @@ _MotionRelativeStateFn = Callable[..., None]
 _update_motion_relative_state_compiled: _MotionRelativeStateFn | None = None
 _update_motion_metrics_compiled: _MotionRelativeStateFn | None = None
 _motion_reset_values_compiled: Callable[..., None] | None = None
-_ingest_motion_packet_compiled: Callable[..., None] | None = None
 _refresh_motion_robot_state_compiled: Callable[..., None] | None = None
 
 
@@ -241,58 +240,6 @@ def _bind_compiled_motion_reset_values() -> Callable[..., None]:
         return _motion_reset_values_kernel
     _motion_reset_values_compiled = torch.compile(_motion_reset_values_kernel, dynamic=False)
     return _motion_reset_values_compiled
-
-
-def _ingest_motion_packet_kernel(
-    rows: torch.Tensor,
-    packet: torch.Tensor,
-    joint_pos: torch.Tensor,
-    joint_vel: torch.Tensor,
-    body_pos: torch.Tensor,
-    body_quat: torch.Tensor,
-    body_lin_vel: torch.Tensor,
-    body_ang_vel: torch.Tensor,
-    published_body_pos: torch.Tensor,
-    command: torch.Tensor,
-    origins: torch.Tensor,
-    *,
-    num_bodies: int,
-    num_joints: int,
-) -> None:
-    """Scatter one motion feature packet into the owner's device carriers."""
-    count = rows.numel()
-    joint_width = num_joints
-    vel_start, vel_end = joint_width, joint_width * 2
-    body_start = vel_end
-    quat_start = body_start + num_bodies * 3
-    lin_start = quat_start + num_bodies * 4
-    ang_start = lin_start + num_bodies * 3
-    joint_pos.index_copy_(0, rows, packet[:, :joint_width])
-    joint_vel.index_copy_(0, rows, packet[:, vel_start:vel_end])
-    body_pos.index_copy_(0, rows, packet[:, body_start:quat_start].view(count, num_bodies, 3))
-    body_quat.index_copy_(0, rows, packet[:, quat_start:lin_start].view(count, num_bodies, 4))
-    body_lin_vel.index_copy_(0, rows, packet[:, lin_start:ang_start].view(count, num_bodies, 3))
-    body_ang_vel.index_copy_(0, rows, packet[:, ang_start:].view(count, num_bodies, 3))
-    published_body_pos.index_copy_(
-        0,
-        rows,
-        packet[:, body_start:quat_start].view(count, num_bodies, 3) + origins[:, None, :],
-    )
-    command.index_copy_(0, rows, packet[:, : joint_width * 2])
-
-
-def _bind_compiled_motion_packet_ingest() -> Callable[..., None]:
-    """Compile the owner packet scatter once for full and selected rows."""
-    global _ingest_motion_packet_compiled
-    if _ingest_motion_packet_compiled is not None:
-        return _ingest_motion_packet_compiled
-    if not _compiled_motion_relative_state_available():
-        return _ingest_motion_packet_kernel
-    _ingest_motion_packet_compiled = torch.compile(
-        _ingest_motion_packet_kernel,
-        dynamic=True,
-    )
-    return _ingest_motion_packet_compiled
 
 
 def _refresh_motion_robot_state_kernel(
@@ -1256,36 +1203,6 @@ class MotionCommand(CommandTerm):
         cached = (tails, offsets)
         self._motion_feature_layout = cached
         return cached
-
-    def _ingest_motion_packet(
-        self,
-        rows: torch.Tensor,
-        packet: torch.Tensor,
-        *,
-        origins: torch.Tensor | None = None,
-    ) -> None:
-        """Scatter one device motion packet into the command carriers."""
-        count = rows.numel()
-        selected_origins = (
-            self._env_origins if count == self.num_envs else self._env_origins.index_select(0, rows)
-        )
-        if origins is None:
-            origins = selected_origins
-        _bind_compiled_motion_packet_ingest()(
-            rows,
-            packet,
-            cast("torch.Tensor", self._motion_data.joint_pos),
-            cast("torch.Tensor", self._motion_data.joint_vel),
-            cast("torch.Tensor", self._motion_data.body_pos_w),
-            cast("torch.Tensor", self._motion_data.body_quat_w),
-            cast("torch.Tensor", self._motion_data.body_lin_vel_w),
-            cast("torch.Tensor", self._motion_data.body_ang_vel_w),
-            self._body_pos_w,
-            self._command,
-            origins,
-            num_bodies=len(self.cfg.body_names),
-            num_joints=self.motion.num_joints,
-        )
 
     def _ingest_motion_packet_mask(self, reset_mask: torch.Tensor, packet: torch.Tensor) -> None:
         """Merge a full-width motion packet into only selected rows."""

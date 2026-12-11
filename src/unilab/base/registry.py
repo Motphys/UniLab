@@ -60,12 +60,6 @@ _DEFAULT_SIM_BACKEND_ORDER: tuple[str, ...] = tuple(
     for backend in _SUPPORTED_SIM_BACKENDS
     if backend not in {"drake", "isaacgym", "isaacsim"}
 )
-_BACKEND_SCOPE_ERROR = (
-    "Simulation backend '{backend}' is temporarily out of the tensor-only "
-    "Manager runtime scope. Active backends: "
-    f"{', '.join(_SUPPORTED_SIM_BACKENDS)}. Re-enabling it requires "
-    "capability, parity, and support-matrix evidence (issue #1811)."
-)
 _REGISTRY_MODULES_ATTR = "__unilab_registry_modules__"
 _DEFAULT_REGISTRY_PACKAGES = ("unilab.tasks",)
 # Environment variable used to extend ensure_registries() with extra packages.

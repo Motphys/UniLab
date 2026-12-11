@@ -76,17 +76,6 @@ from unilab.visualization.interactive_playback import (
 )
 
 
-def _rank_local_cuda_device() -> str | None:
-    """Resolve the local device exposed by a one-entry CUDA visibility mask."""
-
-    entries = tuple(
-        entry.strip()
-        for entry in (os.environ.get("CUDA_VISIBLE_DEVICES") or "").split(",")
-        if entry.strip()
-    )
-    return "cuda:0" if len(entries) == 1 else None
-
-
 def _prepare_rank_zero_dp_visibility(world_size: int) -> None:
     """Give rank 0 its one-entry slice of a multi-entry parent CUDA mask.
 

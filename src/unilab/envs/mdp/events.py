@@ -305,11 +305,6 @@ def resolve_env_ids(env: ManagerBasedRlEnv, env_ids: torch.Tensor | None) -> tor
     return torch.as_tensor(env_ids, dtype=torch.int64, device=device)
 
 
-def _device_reset_table(values: torch.Tensor, device: torch.device) -> torch.Tensor:
-    """Materialize one immutable default/parameter table on a device."""
-    return values.to(device=device, dtype=torch.float32)
-
-
 def _sample_distribution_on_device(
     rng: ManagerRng,
     low: torch.Tensor,

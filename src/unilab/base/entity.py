@@ -1847,28 +1847,12 @@ class EntityData:
         self._actuator_ids = actuator_ids
         self._actuator_ctrl_range = actuator_ctrl_range
         self._control_buffer = control_buffer
-        self._tensor_actuator_id_cache: torch.Tensor | None = None
         self._encoder_bias_tensor: torch.Tensor | None = None
         self._state_read_cache = state_read_cache
 
     def set_defer_finite_validation(self, enabled: bool) -> None:
         """Let the environment aggregate tensor-write verdicts at its boundary."""
         self._defer_finite_validation = bool(enabled)
-
-    def _cached_getter(
-        self,
-        method: str,
-        fn: Any,
-        *args: Any,
-        selector: tuple[int, ...] | None = None,
-    ) -> np.ndarray:
-        key = (method, selector)
-        cached = self._state_read_cache.get(key)
-        if cached is not None:
-            return cached
-        value = fn(*args)
-        self._state_read_cache.put(key, value)
-        return value
 
     def _require(self, value, capability: str):
         if value is None:
@@ -2559,16 +2543,6 @@ class EntityData:
         else:
             control[row_index[:, None], column_index[None, :]] = values
 
-    def _tensor_actuator_ids(self, device: torch.device) -> torch.Tensor:
-        cached = self._tensor_actuator_id_cache
-        if cached is None or cached.device != device:
-            entity_actuator_ids = self._require(self._actuator_ids, "actuator control write")
-            cached = torch.from_numpy(np.ascontiguousarray(entity_actuator_ids, dtype=np.int64)).to(
-                device=device
-            )
-            self._tensor_actuator_id_cache = cached
-        return cached
-
 
 class Entity:
     """Logical entity with cached local-to-backend mappings."""
@@ -3209,12 +3183,6 @@ class Entity:
         try:
             views = backend.get_state_views((field,), device=None)
             return _host_array(views[field])
-        except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
-            raise self._capability_error(capability, str(exc)) from exc
-
-    def _tracked_body_views(self, backend: SimBackend, names: tuple[str, ...], capability: str):
-        try:
-            return backend.get_tracked_body_views(names, device=None)
         except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
             raise self._capability_error(capability, str(exc)) from exc
 
@@ -5984,20 +5952,6 @@ class EntityScene(Mapping[str, Entity]):
                     for field, prefix in _TENSOR_BODY_SENSOR_FIELDS:
                         if field in fields:
                             add(prefix + body_name)
-        return tuple(aggregate)
-
-    @staticmethod
-    def _aggregate_tensor_read_body_names(
-        body_names: Mapping[str, tuple[str, ...]],
-    ) -> tuple[str, ...]:
-        aggregate: list[str] = []
-        for entity_name, names in body_names.items():
-            if not names:
-                continue
-            for name in names:
-                packet_name = _packet_body_name(entity_name, name)
-                if packet_name not in aggregate:
-                    aggregate.append(packet_name)
         return tuple(aggregate)
 
     @contextmanager
