@@ -3,6 +3,9 @@
 Concrete task implementations live in this package.  The registry imports the
 explicit leaf-module list directly, so registration stays deterministic and
 does not depend on package discovery or import order.
+
+``PRODUCTION_TASK_NAMES`` lists the task names that list is expected to
+register; it is the audit boundary for the production registry.
 """
 
 __unilab_registry_modules__ = (
@@ -11,4 +14,6 @@ __unilab_registry_modules__ = (
     "unilab.tasks.motion_tracking.g1",
 )
 
-__all__ = ["__unilab_registry_modules__"]
+PRODUCTION_TASK_NAMES = frozenset({"Go2JoystickFlat", "G1WalkFlat", "G1MotionTracking"})
+
+__all__ = ["PRODUCTION_TASK_NAMES", "__unilab_registry_modules__"]

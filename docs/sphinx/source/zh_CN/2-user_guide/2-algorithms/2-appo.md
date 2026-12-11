@@ -77,9 +77,7 @@ gantt
 
 ## 配置参考
 
-默认值以 `src/unilab/structured_configs.py` 中的类型化配置（`APPOConfig`）为准；
-`src/unilab/conf/appo/config.yaml` 中的取值与之相同，除非另行注明。所有字段都可以在
-命令行上 override：
+默认值以 `src/unilab/conf/appo/config.yaml` 为准；所有字段都可以在命令行上 override：
 
 ```bash
 uv run train --algo appo --task go2_joystick_flat --sim mujoco \
@@ -97,7 +95,7 @@ uv run train --algo appo --task go2_joystick_flat --sim mujoco \
 | `algo.save_interval` | int | 50 | checkpoint 保存间隔（迭代数） |
 | `algo.algorithm.num_learning_epochs` | int | 5 | 每份消费的 rollout 上的 SGD epoch 数 |
 | `algo.algorithm.num_mini_batches` | int | 4 | 每个 epoch 的 mini-batch 数 |
-| `algo.algorithm.enable_compile` | bool | true | learner 更新的 torch.compile；内置 `src/unilab/conf/appo/config.yaml` 出货为 `false` |
+| `algo.algorithm.enable_compile` | bool | false | learner 更新的 torch.compile |
 | `algo.seed` | int | 1 | 随机种子 |
 | `training.collector_device` | str / null | null | collector 设备；null 跟随 learner |
 | `training.replay_queue_size` | int / null | null | learner 侧 staging 深度；null 使用 runner 默认值 3（共享 rollout ring 另有 4 槽） |
