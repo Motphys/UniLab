@@ -6,6 +6,7 @@ import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING, Callable, ClassVar, Literal, cast
 
 import torch
@@ -161,44 +162,20 @@ def _update_motion_relative_state_torch(
     )
 
 
-_MotionRelativeStateFn = Callable[..., None]
-_update_motion_relative_state_compiled: _MotionRelativeStateFn | None = None
-_update_motion_metrics_compiled: _MotionRelativeStateFn | None = None
-_motion_reset_values_compiled: Callable[..., None] | None = None
-_refresh_motion_robot_state_compiled: Callable[..., None] | None = None
-
-
 def _compiled_motion_relative_state_available() -> bool:
     """Whether Torch compilation is available for the owner-relative kernel."""
     return hasattr(torch, "compile") and hasattr(torch.compiler, "is_compiling")
 
 
-def _bind_compiled_motion_relative_state() -> _MotionRelativeStateFn:
-    """Compile the owner-relative kernel once on the declared device."""
-    global _update_motion_relative_state_compiled
-    if _update_motion_relative_state_compiled is not None:
-        return _update_motion_relative_state_compiled
-    if not _compiled_motion_relative_state_available():
-        return _update_motion_relative_state_torch
-    _update_motion_relative_state_compiled = torch.compile(
-        _update_motion_relative_state_torch,
-        dynamic=True,
-    )
-    return _update_motion_relative_state_compiled
+@lru_cache(maxsize=None)
+def _compiled_kernel(kernel: Callable[..., None], *, dynamic: bool) -> Callable[..., None]:
+    """Return ``kernel`` compiled by Torch, or unchanged when Torch cannot compile.
 
-
-def _bind_compiled_motion_metrics() -> _MotionRelativeStateFn:
-    """Compile the ten-output motion metric kernel once per process."""
-    global _update_motion_metrics_compiled
-    if _update_motion_metrics_compiled is not None:
-        return _update_motion_metrics_compiled
+    Cached per kernel and ``dynamic`` flag, so each kernel compiles once per process.
+    """
     if not _compiled_motion_relative_state_available():
-        return _update_motion_metrics_torch
-    _update_motion_metrics_compiled = torch.compile(
-        _update_motion_metrics_torch,
-        dynamic=True,
-    )
-    return _update_motion_metrics_compiled
+        return kernel
+    return cast("Callable[..., None]", torch.compile(kernel, dynamic=dynamic))
 
 
 def _motion_reset_values_kernel(
@@ -231,17 +208,6 @@ def _motion_reset_values_kernel(
     root_output[:, 10:13] = packet_body_ang_vel_w[:, 0] + velocity[:, 3:]
 
 
-def _bind_compiled_motion_reset_values() -> Callable[..., None]:
-    """Compile the reset value/root construction once per process."""
-    global _motion_reset_values_compiled
-    if _motion_reset_values_compiled is not None:
-        return _motion_reset_values_compiled
-    if not _compiled_motion_relative_state_available():
-        return _motion_reset_values_kernel
-    _motion_reset_values_compiled = torch.compile(_motion_reset_values_kernel, dynamic=False)
-    return _motion_reset_values_compiled
-
-
 def _refresh_motion_robot_state_kernel(
     rows: torch.Tensor,
     view_pos: torch.Tensor,
@@ -259,24 +225,6 @@ def _refresh_motion_robot_state_kernel(
     robot_body_quat[target] = view_quat[target]
     robot_body_lin_vel[target] = view_lin_vel[target]
     robot_body_ang_vel[target] = view_ang_vel[target]
-
-
-def _bind_compiled_motion_robot_refresh() -> Callable[..., None]:
-    """Compile the selected-row robot-state copy once."""
-    global _refresh_motion_robot_state_compiled
-    if _refresh_motion_robot_state_compiled is not None:
-        return _refresh_motion_robot_state_compiled
-    if not _compiled_motion_relative_state_available():
-        return _refresh_motion_robot_state_kernel
-    _refresh_motion_robot_state_compiled = torch.compile(
-        _refresh_motion_robot_state_kernel,
-        dynamic=True,
-    )
-    return _refresh_motion_robot_state_compiled
-
-
-_MotionPostComputeFn = Callable[..., None]
-_motion_post_compute_compiled: _MotionPostComputeFn | None = None
 
 
 def _motion_post_compute_kernel(
@@ -321,20 +269,6 @@ def _motion_post_compute_kernel(
         robot_body_pos_b,
         robot_body_ori_b,
     )
-
-
-def _bind_compiled_motion_post_compute() -> _MotionPostComputeFn:
-    """Compile the owner post-compute refresh once on the declared device."""
-    global _motion_post_compute_compiled
-    if _motion_post_compute_compiled is not None:
-        return _motion_post_compute_compiled
-    if not _compiled_motion_relative_state_available():
-        return _motion_post_compute_kernel
-    _motion_post_compute_compiled = torch.compile(
-        _motion_post_compute_kernel,
-        dynamic=True,
-    )
-    return _motion_post_compute_compiled
 
 
 if TYPE_CHECKING:
@@ -696,7 +630,7 @@ class MotionCommand(CommandTerm):
             raise RuntimeError("MotionCommand requires a refreshed scene tensor read phase")
         view = read_plan.body_tensor_view(self.robot, self.cfg.body_names)
         row_selector = self._tensor_all_rows if rows is None else rows
-        _bind_compiled_motion_robot_refresh()(
+        _compiled_kernel(_refresh_motion_robot_state_kernel, dynamic=True)(
             row_selector,
             view.pos_w,
             view.quat_w,
@@ -713,7 +647,7 @@ class MotionCommand(CommandTerm):
         self._robot_cache_step = step
 
     def _refresh_relative_state(self, rows: torch.Tensor | None = None) -> None:
-        _bind_compiled_motion_relative_state()(
+        _compiled_kernel(_update_motion_relative_state_torch, dynamic=True)(
             self._tensor_all_rows if rows is None else rows,
             self.anchor_body_idx,
             cast("torch.Tensor", self._motion_data.body_pos_w),
@@ -1000,7 +934,7 @@ class MotionCommand(CommandTerm):
             self._reset_packet_velocity.copy_(packet[:, vel_start:vel_end])
             joint_pos = self._reset_joint_values_scratch
             root_state = self._reset_root_state_scratch
-            _bind_compiled_motion_reset_values()(
+            _compiled_kernel(_motion_reset_values_kernel, dynamic=False)(
                 packet[:, joint_start:joint_end],
                 self._reset_packet_velocity,
                 packet[:, offsets["body_pos_w"][0] : offsets["body_pos_w"][1]].view(
@@ -1099,7 +1033,7 @@ class MotionCommand(CommandTerm):
             "reset_done_motion_robot_refresh_ms",
             "reset_done_motion_post_compute_kernel_ms",
         ):
-            _bind_compiled_motion_post_compute()(
+            _compiled_kernel(_motion_post_compute_kernel, dynamic=True)(
                 self._tensor_all_rows,
                 self.anchor_body_idx,
                 view.pos_w,
@@ -1289,7 +1223,7 @@ class MotionCommand(CommandTerm):
         return cast("tuple[torch.Tensor, ...]", values)
 
     def _update_torch_error_metrics(self, rows: torch.Tensor) -> None:
-        _bind_compiled_motion_metrics()(
+        _compiled_kernel(_update_motion_metrics_torch, dynamic=True)(
             rows.to(dtype=torch.int64),
             self.anchor_body_idx,
             self._body_pos_w,

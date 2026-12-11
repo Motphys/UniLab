@@ -99,51 +99,6 @@ def resolve_collector_tensor_placement(
     )
 
 
-def _resolve_positive_training_int(
-    cfg: DictConfig,
-    *,
-    key: str,
-    default: int,
-    algo_name: str,
-    maximum: int | None = None,
-) -> int:
-    value = OmegaConf.select(cfg, f"training.{key}", default=default)
-    if value is None:
-        return default
-    if type(value) is not int:
-        raise TypeError(
-            f"{algo_name} training.{key} must be a positive integer or omitted, got {value!r}"
-        )
-    suffix = "" if maximum is None else f" and no greater than {maximum}"
-    if value <= 0 or (maximum is not None and value > maximum):
-        raise ValueError(
-            f"{algo_name} training.{key} must be a positive integer{suffix}, got {value!r}"
-        )
-    return value
-
-
-def resolve_inference_slot_capacity(cfg: DictConfig, *, algo_name: str) -> int:
-    """Resolve the bounded inference-ring capacity before IPC construction."""
-    return _resolve_positive_training_int(
-        cfg,
-        key="inference_slot_capacity",
-        default=DEFAULT_INFERENCE_SLOT_CAPACITY,
-        algo_name=algo_name,
-        maximum=MAX_INFERENCE_SLOT_CAPACITY,
-    )
-
-
-def resolve_collector_metrics_interval(cfg: DictConfig, *, algo_name: str) -> int:
-    """Resolve the device-metric compaction/reporting interval."""
-    return _resolve_positive_training_int(
-        cfg,
-        key="collector_metrics_interval",
-        default=DEFAULT_COLLECTOR_METRICS_INTERVAL,
-        algo_name=algo_name,
-        maximum=MAX_COLLECTOR_METRICS_INTERVAL,
-    )
-
-
 def _resolve_configured_training_int(
     cfg: DictConfig,
     *,
