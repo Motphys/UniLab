@@ -256,7 +256,7 @@ class EntitySiteFrames:
 class SceneTensorPoseView:
     """Ray-shaped full-batch Torch pose backed by packed scene tensor views.
 
-    This is deliberately ``RayPoseTensorView``-shaped without importing the
+    This is deliberately ``PoseTensorView``-shaped without importing the
     caster package. The packet-backed tensors may be row-strided column views;
     the public caster accepts such packed-strided Torch views without requiring
     global contiguity.

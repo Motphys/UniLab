@@ -8,12 +8,8 @@ from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 import torch
 from unisim.backend.base import torch_device_matches
-from unisim.ray_query import (
-    RayGeometryTensorView,
-    RayPoseTensorView,
-    RayTraceFilter,
-    RayTraceOutputs,
-)
+from unisim.perception.descriptors import PoseTensorView
+from unisim.perception.ray_query import RayGeometryTensorView, RayTraceFilter, RayTraceOutputs
 
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.utils.math import quat_apply, quat_mul
@@ -457,9 +453,9 @@ class RayScan(ManagerTermBase):
                         f"RayScan caster '{self.ray_pattern.caster}' does not support "
                         "tensor hit points"
                     )
-                if self.ray_pattern.sync_geometry and not (
-                    capabilities.supports_geometry_sync
-                    and capabilities.supports_tensor_geometry_sync
+                if (
+                    self.ray_pattern.sync_geometry
+                    and not capabilities.supports_tensor_geometry_sync
                 ):
                     raise NotImplementedError(
                         f"RayScan caster '{self.ray_pattern.caster}' does not support "
@@ -671,7 +667,7 @@ class RayScan(ManagerTermBase):
                 f"{sorted(uncovered)}"
             )
 
-    def _refresh_full_pose(self, read_plan: Any) -> RayPoseTensorView:
+    def _refresh_full_pose(self, read_plan: Any) -> PoseTensorView:
         """Assemble the full public body-axis pose from entity-local read views."""
 
         assert self._pose_body_names
@@ -684,7 +680,7 @@ class RayScan(ManagerTermBase):
             source = read_plan.ray_pose_view(entity_name, local_names)
             self._pose_pos[:, destinations, :] = source.pos_w
             self._pose_quat[:, destinations, :] = source.quat_w
-        return RayPoseTensorView(
+        return PoseTensorView(
             body_names=self._pose_body_names,
             pos_w=self._pose_pos,
             quat_w=self._pose_quat,

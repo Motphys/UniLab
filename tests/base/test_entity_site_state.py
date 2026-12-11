@@ -17,7 +17,7 @@ import torch
 from unisim.backend.base import SimBackend
 from unisim.backend.mujoco.backend import MuJoCoBackend
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
-from unisim.entities import EntityVariantBinding, SceneEntitySpec
+from unisim.scene.entities import EntityVariantBinding, SceneEntitySpec
 
 import unilab.envs.manager_based_rl_env as manager_env_module
 from unilab.base.backend_factory import create_backend
