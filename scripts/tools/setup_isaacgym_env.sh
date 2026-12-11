@@ -5,7 +5,7 @@
 # Install an external, self-contained IsaacGym Preview 4 runtime for UniLab.
 #
 # IsaacGym (NVIDIA Preview 4, EOL) only supports Python 3.6-3.8, so it cannot
-# live in the main uv environment (requires-python >= 3.10). Everything is
+# live in the main uv environment (requires-python >= 3.11). Everything is
 # installed under UNISIM_ISAACGYM_HOME (default: $HOME/.cache/unisim/isaacgym) and
 # located at runtime purely through environment variables; this repo never
 # hard-codes machine-local paths.

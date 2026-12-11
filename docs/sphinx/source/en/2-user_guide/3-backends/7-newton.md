@@ -61,7 +61,7 @@ Prerequisites:
   binding (`unisim.backend.newton.runtime.bind_newton_process_device`)
   requires an active CUDA Warp device and fails closed otherwise; a CPU
   device is not a validated support lane.
-- Python `>=3.10` (the repository supports 3.10–3.13).
+- Python `>=3.11` (the repository supports 3.11–3.13).
 
 After installation, the unisim repository provides
 `scripts/diagnostics/check_newton_runtime.py` as a metadata-only probe (pass `--import`

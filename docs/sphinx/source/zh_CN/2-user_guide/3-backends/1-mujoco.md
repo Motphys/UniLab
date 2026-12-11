@@ -3,8 +3,7 @@
 MuJoCo 是已提交 owner 配置中的默认后端路径。在 Python 3.11 及更高版本上，
 `mujoco` extra 安装官方 `mujoco` 包（`~=4.1.0`）和发布版
 `mjbatch-uni==0.3.5` 原生 batch 引擎，精确版本由已提交的 `uv.lock` 钉住。
-Python 3.10 不是受支持的后端路径：依赖 marker 会使 extra 为空，运行时会 fail
-closed。适配层位于 `unisim.backend.mujoco` 下。
+适配层位于 `unisim.backend.mujoco` 下。
 
 ## 何时使用
 

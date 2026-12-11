@@ -17,6 +17,16 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Removed / 移除
 
+- Raised the minimum supported Python version from 3.10 to 3.11
+  (`requires-python = ">=3.11,<3.14"`, Motphys/UniLab#2722). Python 3.10
+  reached end of life in October 2026; the 3.10 classifier, the
+  `onnxruntime<1.20` fallback and 3.11 dependency markers on the MuJoCo 4.1
+  extras are removed, and Ruff/mypy/pyright target Python 3.11 in both the
+  default and ROCm profiles.
+- 最低支持的 Python 版本从 3.10 提升至 3.11（`requires-python = ">=3.11,<3.14"`，
+  Motphys/UniLab#2722）。Python 3.10 已于 2026 年 10 月停止维护；移除了 3.10
+  classifier、`onnxruntime<1.20` 回退分支以及 MuJoCo 4.1 extras 上的 3.11 依赖
+  marker，默认与 ROCm 配置中的 Ruff/mypy/pyright 均切换至 Python 3.11 目标。
 - Removed the entity-level `Entity.body_tensor_view` and
   `Entity.sensor_tensor_views`. They duplicated the scene read plan's methods of
   the same name and had no caller inside UniLab; Manager terms read body state
