@@ -25,7 +25,7 @@ import argparse
 import json
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, cast
@@ -34,10 +34,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 try:
@@ -55,6 +51,7 @@ try:
 except ImportError:
     warp = None
 
+from scripts.benchmark.core import PhysicsStepBenchRecord, save_physics_step_plots
 from scripts.benchmark.core import task_names as _task_names
 from unilab.utils.device import get_device_info_dict, get_device_info_line
 
@@ -62,18 +59,6 @@ canonical_locomotion_task_ids = _task_names.canonical_locomotion_task_ids
 locomotion_task_spec = _task_names.locomotion_task_spec
 locomotion_task_model_file = _task_names.locomotion_task_model_file
 normalize_locomotion_task_id = _task_names.normalize_locomotion_task_id
-
-
-@dataclass
-class BenchRecord:
-    task: str
-    backend: str
-    batch_size: int
-    nstep: int
-    nthread: int
-    avg_time_sec: float
-    sps: float
-
 
 DEFAULT_TASK_IDS = canonical_locomotion_task_ids()
 DEFAULT_BATCH_SIZES = [2**k for k in range(8, 15)]  # 256 .. 16384
@@ -222,13 +207,13 @@ def _bench_one_task(
     warmup: int,
     iters: int,
     capture_modes: List[str],
-) -> List[BenchRecord]:
+) -> List[PhysicsStepBenchRecord]:
     task_key = normalize_locomotion_task_id(task_name)
     model = _load_task_model(task_key)
     warp_model = cast(Any, mj_warp).put_model(model)
     njmax = _task_njmax(task_key)
 
-    records: List[BenchRecord] = []
+    records: List[PhysicsStepBenchRecord] = []
     for batch_size in batch_sizes:
         for mode in capture_modes:
             backend = "mujoco_warp_graph" if mode == "on" else "mujoco_warp"
@@ -248,7 +233,7 @@ def _bench_one_task(
                 continue
 
             records.append(
-                BenchRecord(
+                PhysicsStepBenchRecord(
                     task=task_key,
                     backend=backend,
                     batch_size=batch_size,
@@ -264,74 +249,6 @@ def _bench_one_task(
             )
 
     return records
-
-
-def _plot_fps(
-    records: List[BenchRecord], out_png: Path, batch_sizes: List[int], task_names: List[str]
-):
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(9, 5))
-    ax.set_title(f"Parallel Physics — Total FPS\n{get_device_info_line()}", fontsize=9)
-
-    for task_name in task_names:
-        for backend in sorted({r.backend for r in records if r.task == task_name}):
-            recs = sorted(
-                [r for r in records if r.task == task_name and r.backend == backend],
-                key=lambda r: r.batch_size,
-            )
-            ax.plot(
-                [r.batch_size for r in recs],
-                [r.sps / 1e4 for r in recs],
-                marker="o",
-                linestyle="-",
-                label=f"{locomotion_task_spec(task_name).display_name} ({_display_backend(backend)})",
-            )
-
-    ax.set_xscale("log", base=2)
-    ax.set_xticks(batch_sizes)
-    ax.set_xticklabels([str(b) for b in batch_sizes], rotation=30, ha="right")
-    ax.set_xlabel("Batch Size (Num Envs)")
-    ax.set_ylabel("Total FPS (x1e4)")
-    ax.grid(True, alpha=0.3)
-    ax.legend(fontsize=7)
-    fig.tight_layout()
-    fig.savefig(out_png, dpi=150)
-    plt.close(fig)
-    print(f"Saved FPS plot to {out_png}")
-
-
-def _plot_per_env_sps(
-    records: List[BenchRecord], out_png: Path, batch_sizes: List[int], task_names: List[str]
-):
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(9, 5))
-    ax.set_title(f"Parallel Physics — Per-Env SPS\n{get_device_info_line()}", fontsize=9)
-
-    for task_name in task_names:
-        for backend in sorted({r.backend for r in records if r.task == task_name}):
-            recs = sorted(
-                [r for r in records if r.task == task_name and r.backend == backend],
-                key=lambda r: r.batch_size,
-            )
-            ax.plot(
-                [r.batch_size for r in recs],
-                [r.sps / r.batch_size for r in recs],
-                marker="o",
-                linestyle="-",
-                label=f"{locomotion_task_spec(task_name).display_name} ({_display_backend(backend)})",
-            )
-
-    ax.set_xscale("log", base=2)
-    ax.set_xticks(batch_sizes)
-    ax.set_xticklabels([str(b) for b in batch_sizes], rotation=30, ha="right")
-    ax.set_xlabel("Batch Size (Num Envs)")
-    ax.set_ylabel("Per-Env Steps/s")
-    ax.grid(True, alpha=0.3)
-    ax.legend(fontsize=7)
-    fig.tight_layout()
-    fig.savefig(out_png, dpi=150)
-    plt.close(fig)
-    print(f"Saved per-env SPS plot to {out_png}")
 
 
 def main():
@@ -378,7 +295,7 @@ def main():
     print(f"Batch sizes: {batch_sizes}")
     print(f"Capture modes: {capture_modes}")
 
-    records: List[BenchRecord] = []
+    records: List[PhysicsStepBenchRecord] = []
     for task_name in task_names:
         records.extend(
             _bench_one_task(
@@ -415,9 +332,14 @@ def main():
     print(f"Saved results to {out_json}")
 
     out_dir = Path(args.out_dir)
-    _plot_fps(records, out_dir / "fps.png", batch_sizes=batch_sizes, task_names=task_names)
-    _plot_per_env_sps(
-        records, out_dir / "per_env_sps.png", batch_sizes=batch_sizes, task_names=task_names
+    save_physics_step_plots(
+        records,
+        out_dir,
+        batch_sizes=batch_sizes,
+        task_names=task_names,
+        device_info=get_device_info_line(),
+        task_label=lambda name: locomotion_task_spec(name).display_name,
+        backend_label=_display_backend,
     )
 
 
