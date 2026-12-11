@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
-from unisim.entities import EntityInitialState, EntityVariantBinding, SceneEntitySpec
 from unisim.scene import (
     SceneCfg as _UniSimSceneCfg,
 )
@@ -17,11 +16,12 @@ from unisim.scene import (
     resolve_scene_default_qpos,
     resolve_scene_fragment_path,
 )
+from unisim.scene.entities import EntityInitialState, EntityVariantBinding, SceneEntitySpec
 
 from unilab.base.entity import EntityCfg, NamesCfg
 
 if TYPE_CHECKING:
-    from unisim.ray_query import RaySiteFrameDescription
+    from unisim.perception.descriptors import SiteFrameDescription
 
 
 @dataclass
@@ -118,7 +118,7 @@ class SceneCfg(_UniSimSceneCfg):
 
 def _load_authored_site_frames(
     model_file: str, site_names: tuple[str, ...]
-) -> tuple["RaySiteFrameDescription", ...]:
+) -> tuple["SiteFrameDescription", ...]:
     import mujoco
     from unisim.backend.ray_scene import ray_site_frames_from_mujoco_model
 
@@ -128,16 +128,14 @@ def _load_authored_site_frames(
         if model_file.lower().endswith(".mjb")
         else model_type.from_xml_path(model_file)
     )
-    frames: tuple[RaySiteFrameDescription, ...] = ray_site_frames_from_mujoco_model(
-        model, site_names
-    )
+    frames: tuple[SiteFrameDescription, ...] = ray_site_frames_from_mujoco_model(model, site_names)
     return frames
 
 
 def _resolve_authored_site_frames(
     sources: tuple[str, ...], names: tuple[str, ...]
-) -> tuple["RaySiteFrameDescription", ...] | None:
-    resolved: list[tuple[RaySiteFrameDescription, ...]] = []
+) -> tuple["SiteFrameDescription", ...] | None:
+    resolved: list[tuple[SiteFrameDescription, ...]] = []
     for source in sources:
         try:
             resolved.append(_load_authored_site_frames(source, names))
@@ -174,7 +172,7 @@ def _resolve_authored_site_frames(
 
 def resolve_authored_site_frames(
     scene: SceneCfg, site_names: NamesCfg
-) -> tuple["RaySiteFrameDescription", ...] | None:
+) -> tuple["SiteFrameDescription", ...] | None:
     """Resolve declared sites from authored models before backend construction.
 
     The first fixed variant is the parent-layout reference. Site frames must be
