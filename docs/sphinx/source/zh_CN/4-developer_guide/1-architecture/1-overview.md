@@ -24,7 +24,7 @@ off-policy 算法则使用异步 runner、共享缓冲区，以及位于 `unilab
 | --- | --- | --- |
 | Backend | `unisim.backend` | `SimBackend`、物理状态、可选能力 |
 | Env | `src/unilab/envs/`、`src/unilab/base/torch_env.py` | MDP 语义、观测、奖励、reset |
-| Config 与 registry | `src/unilab/conf/`、`src/unilab/base/registry.py`、`src/unilab/structured_configs.py` | Schema、owner YAML、env/backend 注册 |
+| Config 与 registry | `src/unilab/conf/`、`src/unilab/base/registry.py` | owner YAML、env/backend 注册 |
 | RL 算法、适配器与 runtime | `src/unilab/rl/` | RSL-RL 适配、learner、runner、buffer、IPC 与分布式原语 |
 | 训练装配 | `src/unilab/training/` | 实验元数据、`run_config.json` 快照、log/checkpoint/playback helper |
 | Scripts 与 CLI | `src/unilab/scripts/`、`scripts/`、`src/unilab/cli.py` | 轻量装配与 CLI 路由 |

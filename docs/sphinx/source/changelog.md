@@ -39,6 +39,25 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `resolve_collector_metrics_interval`；`training.inference_slot_capacity` 与
   `training.collector_metrics_interval` 仍由 `resolve_runtime_settings` 解析
   （[#2710](https://github.com/unilabsim/UniLab/issues/2710)）。
+- Removed the module `unilab.structured_configs` with `BaseConfig`, `SACConfig`,
+  `FlashSACConfig`, `APPOConfig`, `PPOConfig` and their nested dataclasses. No
+  runtime path read it; the owner YAML under `src/unilab/conf/<algo>/config.yaml`
+  remains the only source of algorithm defaults, and code that fed these
+  dataclasses to a runner can take the same mapping from the composed config with
+  `unilab.training.run.algo_config_dict`. Also removed
+  `unilab.tasks.migration_matrix`, the audit boundary of the finished #1042 task
+  migration (`TaskMigrationRecord`, `MigrationStatus`, `MigrationTarget`,
+  `migration_record`, `migration_records`); `PRODUCTION_TASK_NAMES` moved to
+  `unilab.tasks`
+  ([#2712](https://github.com/unilabsim/UniLab/issues/2712)).
+- 移除模块 `unilab.structured_configs`，包括 `BaseConfig`、`SACConfig`、
+  `FlashSACConfig`、`APPOConfig`、`PPOConfig` 及其嵌套 dataclass。没有任何运行时路径
+  读取它；`src/unilab/conf/<algo>/config.yaml` 下的 owner YAML 仍是算法默认值的唯一来源，
+  原先把这些 dataclass 交给 runner 的代码可以用 `unilab.training.run.algo_config_dict`
+  从组合后的 config 取得同样的映射。同时移除 `unilab.tasks.migration_matrix`，即已结束的
+  #1042 任务迁移的审计边界（`TaskMigrationRecord`、`MigrationStatus`、
+  `MigrationTarget`、`migration_record`、`migration_records`）；`PRODUCTION_TASK_NAMES`
+  迁到 `unilab.tasks`（[#2712](https://github.com/unilabsim/UniLab/issues/2712)）。
 
 ## 1.6.7 (2026-12-11)
 

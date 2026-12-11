@@ -93,9 +93,8 @@ environment values win.
 
 ## Configuration reference
 
-Defaults come from the typed configs in `src/unilab/structured_configs.py`
-(`PPOConfig`); `src/unilab/conf/ppo/config.yaml` carries the same values unless noted.
-Every field can be overridden on the command line:
+Defaults come from the owner YAML `src/unilab/conf/ppo/config.yaml`. Every field can be
+overridden on the command line:
 
 ```bash
 uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
