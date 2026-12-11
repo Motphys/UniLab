@@ -11,7 +11,11 @@ from rich.console import Console
 import unilab.rl.logging.base as base_module
 import unilab.training.experiment as experiment_module
 from unilab.rl.logging import OffPolicyLogger
-from unilab.training.experiment import ExperimentTracker, build_wandb_settings
+from unilab.training.experiment import (
+    ExperimentTracker,
+    build_device_resolution,
+    build_wandb_settings,
+)
 
 
 class _FakeConfig(dict):
@@ -874,3 +878,26 @@ def test_patch_rsl_rl_tensorboard_logging_skips_non_tensorboard_and_missing_writ
     assert empty_logger.writer is None
 
     patch_rsl_rl_tensorboard_logging(types.SimpleNamespace(logger=None))
+
+
+def test_build_device_resolution_records_each_resolved_device_kind_in_order():
+    assert build_device_resolution(("auto", "cpu")) == {
+        "learner": {"configured": "auto", "resolved": "cpu"}
+    }
+
+    resolution = build_device_resolution(
+        ("auto", "cuda:0"),
+        collector=("cpu", "cpu"),
+        collector_tensor=("auto", "cpu"),
+    )
+
+    assert list(resolution) == ["learner", "collector", "collector_tensor"]
+    assert resolution["collector"] == {"configured": "cpu", "resolved": "cpu"}
+    assert resolution["collector_tensor"] == {"configured": "auto", "resolved": "cpu"}
+
+
+@pytest.mark.parametrize("kind", ["collector", "collector_tensor"])
+def test_build_device_resolution_omits_a_device_kind_that_did_not_resolve(kind):
+    resolution = build_device_resolution(("auto", "cpu"), **{kind: ("cpu", None)})
+
+    assert list(resolution) == ["learner"]
