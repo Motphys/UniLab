@@ -8,7 +8,10 @@
     - the MJX-only max_contact_points numeric is dropped (mjwarp capacities are
       owner config: env.mjwarp_nconmax / env.mjwarp_njmax);
     - the checker groundplane texture is a flat-colour material, because the
-      camera-image observation projects geoms without textures;
+      camera-image observation projects geoms without textures (upstream trains
+      with use_textures=False);
+    - the box init-line marker is a thin box instead of a finite plane, because
+      the uniraster camera renderer intersects planes as unbounded;
     - the ten off_white materials used only by the sim2real domain randomizer
       are dropped;
     - the mocap target is a static marker in hidden geom group 4. The target
@@ -42,8 +45,10 @@
     <!-- Matching the Realsense D435. Fixed world camera: the policy observation view. -->
     <camera fovy="42" name="front" pos="1.176 0.001 0.483" xyaxes="0.006 1.000 -0.000 -0.720 0.004 0.694"/>
     <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" contype="1"/>
-    <!-- White strip marking the box init line; never collides. -->
-    <geom name="init_space" size="0.02 1 0.01" type="plane" pos="0.631 0 0.001" rgba="1 1 1 1" contype="0" conaffinity="0"/>
+    <!-- White strip marking the box init line; never collides. A thin box
+         instead of upstream's finite plane: uniraster intersects plane geoms
+         as unbounded, which would hide the floor behind the strip. -->
+    <geom name="init_space" size="0.02 1 0.0005" type="box" pos="0.631 0 0.0015" rgba="1 1 1 1" contype="0" conaffinity="0"/>
     <body name="box" pos="1 0 0.03">
       <freejoint name="box_joint"/>
       <geom type="box" name="box" size="0.02 0.02 0.03" condim="3"
