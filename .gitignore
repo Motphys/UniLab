@@ -82,6 +82,7 @@ src/unilab/assets/bots/
 src/unilab/assets/robots/g1/assets/
 src/unilab/assets/robots/g1/textures/
 src/unilab/assets/robots/go2/assets/
+src/unilab/assets/robots/franka/assets/
 src/unilab/assets/robots/sharpa_wave/meshes/
 
 # Grasp cache assets (downloaded from HF at runtime)

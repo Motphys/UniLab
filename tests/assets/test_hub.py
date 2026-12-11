@@ -246,6 +246,7 @@ def test_robot_asset_specs_cover_hf_hosted_robots():
     from unilab.assets.hub import ROBOT_ASSET_SPECS
 
     expected = {
+        "franka",
         "g1",
         "go2",
     }
@@ -300,6 +301,27 @@ def test_ensure_robot_assets_handles_absolute_and_windows_paths(
         ("robots/g1/assets", "head_link.STL"),
         ("robots/g1/textures", "floor.png"),
     ]
+
+
+def test_ensure_robot_assets_resolves_the_franka_scene(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Franka task scene and the robot XML share one hub mesh directory."""
+    from unilab.assets import hub
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        hub,
+        "resolve_robot_asset_dir",
+        lambda directory, *, marker: calls.append((directory, marker)) or Path(directory),
+    )
+
+    hub.ensure_robot_assets_for_paths(
+        [
+            "src/unilab/assets/robots/franka/scene_pick_cube.xml",
+            "/repo/src/unilab/assets/robots/franka/franka.xml",
+        ]
+    )
+
+    assert calls == [("robots/franka/assets", "link0.stl")] * 2
 
 
 def test_ensure_robot_assets_ignores_unknown_robots(monkeypatch: pytest.MonkeyPatch):

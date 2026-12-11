@@ -42,6 +42,7 @@ ROBOT_ASSET_SPECS: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         ("robots/g1/textures", "floor.png", "*.png", "PNG"),
     ),
     "go2": (("robots/go2/assets", "base_0.obj", "**/*", "asset"),),
+    "franka": (("robots/franka/assets", "link0.stl", "**/*", "asset"),),
 }
 
 # Native SuperDex robots. When env.superdex_assets_root / SUPERDEX_ASSETS_PATH
