@@ -99,9 +99,7 @@ collector `Steps/s` 与 learner `Samples/s` 各自相对单卡的 scaling 基准
 
 ## 配置参考
 
-默认值以 `src/unilab/structured_configs.py` 中的类型化配置（`SACConfig`）为准；
-`src/unilab/conf/sac/config.yaml` 中的取值与之相同，除非另行注明。所有字段都可以在
-命令行上 override：
+默认值以 `src/unilab/conf/sac/config.yaml` 为准；所有字段都可以在命令行上 override：
 
 ```bash
 uv run train --algo sac --task g1_walk_flat --sim mujoco \

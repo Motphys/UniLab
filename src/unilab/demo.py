@@ -122,10 +122,9 @@ def _play_interactive_command_prefix() -> list[str]:
     if platform.system() != "Darwin":
         return [sys.executable]
 
-    from unilab.cli import _ensure_mujoco_mjpython_app, _mjpython_executable
+    from unilab.cli import interactive_mujoco_executable
 
-    _ensure_mujoco_mjpython_app()
-    return [_mjpython_executable()]
+    return [interactive_mujoco_executable()]
 
 
 def build_demo_command(

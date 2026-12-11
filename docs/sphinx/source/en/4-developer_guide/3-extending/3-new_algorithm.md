@@ -90,9 +90,6 @@ Notes:
   routable — they are not standalone CLI algos.
 - The special script-name mappings for built-in algorithms are preserved:
   `ppo` → `train_rsl_rl.py`, `appo` → `train_appo.py`.
-- The dataclasses in `src/unilab/structured_configs.py` are an **optional**
-  conventional mirror; there is no ConfigStore enforcement, so a new algorithm
-  is not required to add one.
 
 ## Implementation Checklist
 
@@ -114,7 +111,6 @@ Notes:
 
 ## Evidence In Repo
 
-- Structured config dataclasses: `src/unilab/structured_configs.py`
 - Training helpers: `src/unilab/training/common.py`,
   `src/unilab/training/run.py`
 - Runtime resolvers: `src/unilab/rl/algos/appo/resolution.py`,

@@ -24,7 +24,6 @@ from unilab.base import registry
 from unilab.base.config_adapter import EnvConfigAdapter
 from unilab.base.registry import ensure_registries
 from unilab.rl import RslRlVecEnvAdapter
-from unilab.structured_configs import PPOConfig
 
 ensure_registries()
 
@@ -69,16 +68,24 @@ def test_rsl_rl_ppo_one_iteration(
     )
     wrapped = RslRlVecEnvAdapter(env, device="cpu")
 
-    cfg = PPOConfig()
-    train_cfg = cfg.to_dict()
+    # Small network + short loop; large num_envs to saturate CPU
+    train_cfg = {
+        "num_steps_per_env": 8,
+        "obs_groups": {"actor": ["policy"]},
+        "actor": {
+            "class_name": "rsl_rl.models.MLPModel",
+            "hidden_dims": [64, 64],
+            "distribution_cfg": {"class_name": "rsl_rl.modules.distribution.GaussianDistribution"},
+        },
+        "critic": {"class_name": "rsl_rl.models.MLPModel", "hidden_dims": [64, 64]},
+        "algorithm": {
+            "class_name": "rsl_rl.algorithms:PPO",
+            "num_learning_epochs": 1,
+            "num_mini_batches": 2,
+        },
+    }
     if env_name == "Go2JoystickFlat":
         train_cfg["obs_groups"] = {"actor": ["actor"], "critic": ["critic"]}
-    # Small network + short loop; large num_envs to saturate CPU
-    train_cfg["num_steps_per_env"] = 8
-    train_cfg["actor"]["hidden_dims"] = [64, 64]
-    train_cfg["critic"]["hidden_dims"] = [64, 64]
-    train_cfg["algorithm"]["num_learning_epochs"] = 1
-    train_cfg["algorithm"]["num_mini_batches"] = 2
 
     # log_dir=None disables the logging writer (upstream v5 rejects "none").
     runner = OnPolicyRunner(cast(Any, wrapped), train_cfg, log_dir=None, device="cpu")

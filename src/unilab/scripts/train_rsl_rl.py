@@ -14,8 +14,6 @@ from unisim.backend.mujoco.xml import materialize_scene_visual_override
 
 from unilab.base.config_adapter import EnvConfigAdapter, create_env
 from unilab.base.process_device import (
-    apply_backend_env_device_override,
-    apply_collector_tensor_device_override,
     configure_backend_process_device,
     pin_genesis_device_before_cuda_init,
     resolve_backend_env_device_id,
@@ -43,7 +41,6 @@ from unilab.training import (
     ensure_registries,
     format_play_checkpoint_error,
     get_log_root,
-    is_viser_play_render_mode,
     nonfatal_play_step,
     resolve_configured_checkpoint_path,
     resolve_run_log_dir,
@@ -51,24 +48,29 @@ from unilab.training import (
 )
 from unilab.training.experiment import (
     ExperimentTracker,
+    build_device_resolution,
     patch_rsl_rl_action_std_logging,
     patch_rsl_rl_resume_state,
     patch_rsl_rl_tensorboard_logging,
     patch_rsl_rl_wandb_writer,
 )
-from unilab.training.run import reject_removed_ppo_resume_keys, reject_removed_validation_keys
+from unilab.training.run import (
+    reject_removed_ppo_resume_keys,
+    reject_removed_validation_keys,
+    run_viser_playback_if_selected,
+)
 from unilab.training.seed import apply_configured_training_seed
 from unilab.training.tensor_runtime import (
+    apply_env_device_overrides,
     resolve_recorded_collector_tensor_device,
     select_collector_tensor_device,
 )
 from unilab.utils.device import get_default_device
 from unilab.visualization.interactive_playback import (
-    PlaybackConfig,
     create_rsl_rl_playback_session,
     infer_checkpoint_actor_input_dim,
     make_sim2sim_preflight,
-    normalize_checkpoint_value,
+    policy_playback_config,
 )
 from unilab.visualization.playback import camera_cfg_from_training
 
@@ -101,17 +103,7 @@ def build_ppo_env_cfg_override(cfg: DictConfig) -> dict[str, Any]:
         local_rank=local_rank,
         default_device="cpu",
     )
-    result = apply_backend_env_device_override(
-        base,
-        str(cfg.training.sim_backend),
-        learner_device=learner_device,
-    )
-    result = apply_collector_tensor_device_override(
-        result,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=learner_device,
-    )
+    result = apply_env_device_overrides(cfg, base, learner_device=learner_device)
     reject_removed_validation_keys(cfg)
     if world_size > 1:
         explicit = OmegaConf.select(cfg, "training.dp_collector_cpu_ids", default=None)
@@ -135,17 +127,7 @@ def build_ppo_play_env_cfg_override(cfg: DictConfig) -> dict[str, Any]:
         local_rank=local_rank,
         default_device="cpu",
     )
-    result = apply_backend_env_device_override(
-        base,
-        str(cfg.training.sim_backend),
-        learner_device=learner_device,
-    )
-    return apply_collector_tensor_device_override(
-        result,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=learner_device,
-    )
+    return apply_env_device_overrides(cfg, base, learner_device=learner_device)
 
 
 def validate_ppo_run_completion_topology(
@@ -265,34 +247,15 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         )
         return None
 
-    playback_cfg = PlaybackConfig(
-        task=str(cfg.training.task_name),
-        load_run=str(cfg.algo.load_run),
-        checkpoint=normalize_checkpoint_value(
-            OmegaConf.select(cfg, "algo.checkpoint", default=None)
-        ),
-        action_mode="policy",
-        policy_obs_mode="flat",
-        algo_log_name=str(cfg.algo.algo_log_name),
-        log_root=None,
-        num_envs=cfg.training.play_env_num,
-    )
+    playback_cfg = policy_playback_config(cfg)
     # A non-zero Genesis request pins CUDA_VISIBLE_DEVICES here; adopt the bound
     # in-process device for both the policy and the env override.  CUDA-only
     # backends reject CPU/MPS learners before playback construction.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
-    play_env_cfg_override = apply_backend_env_device_override(
-        build_ppo_play_env_cfg_override(cfg),
-        str(cfg.training.sim_backend),
-        learner_device=device,
-    )
-    play_env_cfg_override = apply_collector_tensor_device_override(
-        play_env_cfg_override,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=device,
+    play_env_cfg_override = apply_env_device_overrides(
+        cfg, build_ppo_play_env_cfg_override(cfg), learner_device=device
     )
     session, _policy_obs_mode, _checkpoint_path = create_rsl_rl_playback_session(
         playback_cfg=playback_cfg,
@@ -318,15 +281,7 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         with nonfatal_play_step("policy export"):
             runner.export_policy_to_onnx(path=str(load_path_dir))
             runner.export_policy_to_jit(path=str(load_path_dir))
-    if is_viser_play_render_mode(getattr(cfg.training, "play_render_mode", "auto")):
-        # Browser-based viser playback renders through the shared MuJoCo
-        # playback shell; it replaces backend-native playback and records no
-        # video. Blocks until Ctrl+C. Imported lazily: the viser scene module
-        # binds the optional `mujoco` package, which non-MuJoCo-shell training
-        # environments do not install.
-        from unilab.visualization.viser_playback import run_viser_playback_from_cfg
-
-        run_viser_playback_from_cfg(session, cfg, entrypoint="train_rsl_rl play")
+    if run_viser_playback_if_selected(session, cfg, entrypoint="train_rsl_rl play"):
         return None
     num_steps = _resolve_play_num_steps(cfg)
     output_video = Path(load_path_dir) / "play_video.mp4"
@@ -448,16 +403,8 @@ def main(cfg: DictConfig) -> None:
     if bound_device is not None:
         device = bound_device
     print(f"[rank {rank}/{world_size}] Using device: {device}")
-    env_cfg_override = apply_backend_env_device_override(
-        build_ppo_env_cfg_override(cfg),
-        str(cfg.training.sim_backend),
-        learner_device=device,
-    )
-    env_cfg_override = apply_collector_tensor_device_override(
-        env_cfg_override,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=device,
+    env_cfg_override = apply_env_device_overrides(
+        cfg, build_ppo_env_cfg_override(cfg), learner_device=device
     )
     seed_info = apply_configured_training_seed(cfg, torch_runtime=True, cuda=True)
     tf32_matmul_policy = apply_tf32_matmul_from_cfg(cfg, device=device)
@@ -497,22 +444,13 @@ def main(cfg: DictConfig) -> None:
             full_cfg=cfg,
             device=device,
             configured_device=str(cfg.training.device or "auto"),
-            device_resolution={
-                "learner": {
-                    "configured": str(cfg.training.device or "auto"),
-                    "resolved": str(device),
-                },
-                **(
-                    {
-                        "collector_tensor": {
-                            "configured": select_collector_tensor_device(cfg),
-                            "resolved": resolved_collector_tensor_device,
-                        }
-                    }
-                    if resolved_collector_tensor_device is not None
-                    else {}
+            device_resolution=build_device_resolution(
+                (str(cfg.training.device or "auto"), str(device)),
+                collector_tensor=(
+                    select_collector_tensor_device(cfg),
+                    resolved_collector_tensor_device,
                 ),
-            },
+            ),
             seed_info=seed_info,
             tf32_matmul_policy=tf32_matmul_policy,
         )

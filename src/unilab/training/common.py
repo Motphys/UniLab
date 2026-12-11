@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
-
 from omegaconf import DictConfig, OmegaConf
 
 from unilab.base.registry import ensure_registries as _ensure_registries
@@ -26,37 +23,3 @@ def assert_offpolicy_task_choice_matches_algo(
         raise ValueError(
             f"Off-policy algo argument {algo_name!r} is inconsistent with cfg.algo.algo={cfg_algo_name!r}"
         )
-
-
-def setup_logger(
-    log_dir: str | Path,
-    algo_name: str,
-    *,
-    echo: bool = True,
-    filename: str = "train.log",
-) -> logging.Logger:
-    """Create a simple file-backed logger for script-local progress messages."""
-    path = Path(log_dir)
-    path.mkdir(parents=True, exist_ok=True)
-
-    logger_name = f"unilab.training.{algo_name}.{path.resolve()}"
-    logger = logging.getLogger(logger_name)
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
-
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-        handler.close()
-
-    formatter = logging.Formatter("%(message)s")
-
-    file_handler = logging.FileHandler(path / filename, encoding="utf-8")
-    file_handler.setFormatter(formatter)
-    logger.addHandler(file_handler)
-
-    if echo:
-        stream_handler = logging.StreamHandler()
-        stream_handler.setFormatter(formatter)
-        logger.addHandler(stream_handler)
-
-    return logger

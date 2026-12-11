@@ -1151,17 +1151,6 @@ class ManagerBasedRlEnv(TorchEnv):
             return torch.zeros_like(self._control)
 
     @staticmethod
-    def _uses_device_resident_reset(
-        read_plan: SceneTensorReadPlan | None, capabilities: TensorLifecycleCapabilities
-    ) -> bool:
-        """Dispatch by negotiated capability, not worker topology."""
-        return (
-            read_plan is not None
-            and capabilities.execution is TensorExecution.DEVICE_RESIDENT
-            and capabilities.selected_reset
-        )
-
-    @staticmethod
     def _observation_tensor_entity(term_cfg: ObservationTermCfg) -> str:
         asset_cfg = term_cfg.params.get("asset_cfg")
         if isinstance(asset_cfg, SceneEntityCfg):

@@ -77,8 +77,6 @@ fail-closed，报错信息列出全部可用 algo（内置 + 约定发现的）�
   CLI algo。
 - 内置算法的特殊脚本名映射保留不变：`ppo` → `train_rsl_rl.py`、
   `appo` → `train_appo.py`。
-- `src/unilab/structured_configs.py` 的 dataclass 是**可选**的约定俗成镜像，
-  没有 ConfigStore 强制注册；新增算法不强制要求添加对应 dataclass。
 
 ## 实现清单
 
@@ -99,7 +97,6 @@ fail-closed，报错信息列出全部可用 algo（内置 + 约定发现的）�
 
 ## 仓库内证据
 
-- 结构化 config dataclass：`src/unilab/structured_configs.py`
 - 训练辅助工具：`src/unilab/training/common.py`、
   `src/unilab/training/run.py`
 - Runtime resolver：`src/unilab/rl/algos/appo/resolution.py`、

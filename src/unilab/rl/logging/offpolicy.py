@@ -16,8 +16,8 @@ from rich.text import Text
 from unilab.rl.logging.base import (
     BaseTrainingLogger,
     _fmt_number,
-    _load_wandb,
     _set_backend_scalar,
+    load_wandb,
 )
 from unilab.rl.logging.metric_schema import (
     LOGGER_OWNED_METRICS,
@@ -744,7 +744,7 @@ class OffPolicyLogger(BaseTrainingLogger):
             self._write_tb_scalars(list(scalars.items()), global_step)
 
         if self._wandb_run:
-            wandb = _load_wandb()
+            wandb = load_wandb()
             if wandb is None:
                 return
             wandb.log(scalars, step=global_step)

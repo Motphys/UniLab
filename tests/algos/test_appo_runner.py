@@ -22,7 +22,23 @@ pytest.importorskip(
 from unilab.base.config_adapter import EnvConfigAdapter
 from unilab.base.env_factory import registry_env_factory
 from unilab.rl.algos.appo.runner import APPORunner
-from unilab.structured_configs import APPOConfig
+
+
+def _small_runner_cfg(**algorithm):
+    """Runner input with a small MLP actor and critic.
+
+    ``schedule`` is spelled out because the runner falls back to ``fixed``
+    while training uses the adaptive schedule.
+    """
+    return {
+        "actor": {
+            "class_name": "rsl_rl.models.MLPModel",
+            "hidden_dims": [64, 64],
+            "distribution_cfg": {"class_name": "rsl_rl.modules.distribution.GaussianDistribution"},
+        },
+        "critic": {"class_name": "rsl_rl.models.MLPModel", "hidden_dims": [64, 64]},
+        "algorithm": {"schedule": "adaptive", **algorithm},
+    }
 
 
 @pytest.mark.slow
@@ -30,14 +46,7 @@ from unilab.structured_configs import APPOConfig
 def test_appo_runner_learn_two_iterations(env_name):
     """APPO learn test must use a real env — DummyFlatTest is not registered in
     the collector subprocess (mp.spawn) so registry.make() would fail there."""
-    cfg = APPOConfig().to_dict()
-    cfg["num_envs"] = 128
-    cfg["steps_per_env"] = 8
-    # Small network for smoke test speed
-    cfg["actor"]["hidden_dims"] = [64, 64]
-    cfg["critic"]["hidden_dims"] = [64, 64]
-    cfg["algorithm"]["num_learning_epochs"] = 1
-    cfg["algorithm"]["num_mini_batches"] = 2
+    cfg = _small_runner_cfg(num_learning_epochs=1, num_mini_batches=2)
 
     root_dir = Path(__file__).parents[2]
     GlobalHydra.instance().clear()
@@ -65,15 +74,11 @@ def test_appo_runner_learn_two_iterations(env_name):
 
 @pytest.mark.slow
 def test_appo_runner_close_is_idempotent(mock_env_name):
-    cfg = APPOConfig().to_dict()
-    cfg["num_envs"] = 4
-    cfg["steps_per_env"] = 4
-
     runner = APPORunner(
         env_name=mock_env_name,
         env_factory=registry_env_factory(mock_env_name, "mujoco"),
         env_cfg_overrides={},
-        rl_cfg=cfg,
+        rl_cfg=_small_runner_cfg(),
         num_envs=4,
         steps_per_env=4,
     )
