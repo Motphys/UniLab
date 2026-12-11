@@ -15,6 +15,8 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf
 
 from unilab.base.process_device import (
+    apply_backend_env_device_override,
+    apply_collector_tensor_device_override,
     canonicalize_collector_tensor_device,
     is_host_bridge_backend,
 )
@@ -58,6 +60,31 @@ def select_collector_tensor_device(cfg: DictConfig) -> str:
             f"training.collector_tensor_device must be a string or omitted, got {value!r}"
         )
     return value
+
+
+def apply_env_device_overrides(
+    cfg: DictConfig,
+    env_cfg_override: Mapping[str, Any] | None,
+    *,
+    learner_device: str | None,
+) -> dict[str, Any]:
+    """Route one env override onto the learner device for the configured backend.
+
+    Applies :func:`apply_backend_env_device_override` and then
+    :func:`apply_collector_tensor_device_override`, so both steps see the same
+    learner device and the collector-tensor request is read from
+    ``training.collector_tensor_device``.
+    """
+    sim_backend = str(cfg.training.sim_backend)
+    routed = apply_backend_env_device_override(
+        env_cfg_override, sim_backend, learner_device=learner_device
+    )
+    return apply_collector_tensor_device_override(
+        routed,
+        sim_backend,
+        collector_tensor_device=select_collector_tensor_device(cfg),
+        learner_device=learner_device,
+    )
 
 
 def resolve_recorded_collector_tensor_device(

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = _REPO_ROOT / "scripts"
@@ -25,6 +26,7 @@ from unilab.visualization.interactive_playback import (
     create_rsl_rl_playback_session,
     create_sac_playback_session,
     make_sim2sim_preflight,
+    policy_playback_config,
     prepare_motion_overlay_selection,
 )
 
@@ -1031,3 +1033,34 @@ def test_create_rsl_rl_playback_session_forwards_guard_algo_name(
         "env_action_dim": 2,
         "algo_name": "custom_algo",
     }
+
+
+def test_policy_playback_config_reads_the_run_selection_and_play_env_count():
+    cfg = OmegaConf.create(
+        {
+            "training": {"task_name": "G1WalkFlat", "play_env_num": 7},
+            "algo": {"load_run": "run-a", "checkpoint": "model_3.pt", "algo_log_name": "ppo"},
+        }
+    )
+
+    assert policy_playback_config(cfg) == PlaybackConfig(
+        task="G1WalkFlat",
+        load_run="run-a",
+        checkpoint="model_3.pt",
+        action_mode="policy",
+        policy_obs_mode="flat",
+        algo_log_name="ppo",
+        log_root=None,
+        num_envs=7,
+    )
+
+
+def test_policy_playback_config_leaves_the_checkpoint_unselected_by_default():
+    cfg = OmegaConf.create(
+        {
+            "training": {"task_name": "t", "play_env_num": 1},
+            "algo": {"load_run": "-1", "algo_log_name": "ppo"},
+        }
+    )
+
+    assert policy_playback_config(cfg).checkpoint is None

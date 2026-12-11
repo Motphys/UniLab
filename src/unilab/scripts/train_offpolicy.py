@@ -20,7 +20,6 @@ from unilab.base.config_adapter import create_env
 from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
     apply_backend_env_device_override,
-    apply_collector_tensor_device_override,
     configure_backend_process_device,
     pin_genesis_device_before_cuda_init,
     resolve_backend_env_device_id,
@@ -40,7 +39,6 @@ from unilab.training import (
     assert_offpolicy_task_choice_matches_algo,
     ensure_registries,
     get_log_root,
-    is_viser_play_render_mode,
     nonfatal_play_step,
     resolve_configured_checkpoint_path,
     resolve_nan_guard_cfg,
@@ -57,11 +55,15 @@ from unilab.training.cuda_process_sharing import (
     resolve_mps_visibility_entries,
 )
 from unilab.training.dp_config import apply_dp_rank_config
-from unilab.training.experiment import ExperimentTracker
+from unilab.training.experiment import ExperimentTracker, build_device_resolution
 from unilab.training.onnx_export import export_policy_onnx, verify_policy_onnx
-from unilab.training.run import reject_removed_validation_keys
+from unilab.training.run import (
+    reject_removed_validation_keys,
+    run_viser_playback_if_selected,
+)
 from unilab.training.seed import apply_configured_training_seed
 from unilab.training.tensor_runtime import (
+    apply_env_device_overrides,
     resolve_collector_tensor_placement,
     resolve_recorded_collector_tensor_device,
     resolve_runtime_settings,
@@ -221,17 +223,7 @@ def build_offpolicy_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[st
     from unilab.utils.device import get_default_device
 
     rank_device = rank_local_cuda_device(rank=rank) or get_default_device()
-    routed = apply_backend_env_device_override(
-        base,
-        str(cfg.training.sim_backend),
-        learner_device=rank_device,
-    )
-    return apply_collector_tensor_device_override(
-        routed,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=rank_device,
-    )
+    return apply_env_device_overrides(cfg, base, learner_device=rank_device)
 
 
 def build_offpolicy_play_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[str, Any] | None:
@@ -240,17 +232,7 @@ def build_offpolicy_play_env_cfg_override(algo_name: str, cfg: DictConfig) -> di
     from unilab.utils.device import get_default_device
 
     rank_device = rank_local_cuda_device(rank=rank) or get_default_device()
-    routed = apply_backend_env_device_override(
-        base,
-        str(cfg.training.sim_backend),
-        learner_device=rank_device,
-    )
-    return apply_collector_tensor_device_override(
-        routed,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=rank_device,
-    )
+    return apply_env_device_overrides(cfg, base, learner_device=rank_device)
 
 
 def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
@@ -652,15 +634,7 @@ def play_offpolicy(
     elif load_path_dir is not None:
         print("Skipping ONNX export because training.export_onnx=false.")
 
-    if is_viser_play_render_mode(getattr(cfg.training, "play_render_mode", "auto")):
-        # Browser-based viser playback renders through the shared MuJoCo
-        # playback shell; it replaces backend-native playback and records no
-        # video. Blocks until Ctrl+C. Imported lazily: the viser scene module
-        # binds the optional `mujoco` package, which non-MuJoCo-shell training
-        # environments do not install.
-        from unilab.visualization.viser_playback import run_viser_playback_from_cfg
-
-        run_viser_playback_from_cfg(session, cfg, entrypoint=f"train_{algo_name} play")
+    if run_viser_playback_if_selected(session, cfg, entrypoint=f"train_{algo_name} play"):
         return None
 
     play_video_path: str | None = None
@@ -754,22 +728,13 @@ def main(cfg: DictConfig) -> None:
             full_cfg=cfg,
             device=resolved_device,
             configured_device=configured_device,
-            device_resolution={
-                "learner": {
-                    "configured": configured_device,
-                    "resolved": str(resolved_device),
-                },
-                **(
-                    {
-                        "collector_tensor": {
-                            "configured": select_collector_tensor_device(cfg),
-                            "resolved": resolved_collector_tensor_device,
-                        }
-                    }
-                    if resolved_collector_tensor_device is not None
-                    else {}
+            device_resolution=build_device_resolution(
+                (configured_device, str(resolved_device)),
+                collector_tensor=(
+                    select_collector_tensor_device(cfg),
+                    resolved_collector_tensor_device,
                 ),
-            },
+            ),
             seed_info=seed_info,
         )
         tracker.start()
