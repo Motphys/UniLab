@@ -10,7 +10,7 @@ to the matching task owner YAML; do not switch a run by overriding
 
 - Any run using `--sim mujoco`, MuJoCo playback, or a MuJoCo-only debugging
   tool requires Python 3.11–3.13, the `mujoco` extra, and its pinned `mjbatch`
-  runtime. The extra is empty on Python 3.10 and the backend fails closed.
+  runtime.
 - MJWarp requires Python 3.11–3.13, the `mjwarp` extra, NVIDIA CUDA, and on
   multi-GPU hosts an explicit process-device topology.
 - Genesis requires the `genesis` extra and a supported Linux GPU runtime:
