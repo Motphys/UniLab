@@ -569,33 +569,6 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             self._reset_update_cycle_graph()
         self._gradient_sync = sync
 
-    def set_gradient_graph_hooks(
-        self,
-        begin_capture: Callable[[], None],
-        end_capture: Callable[[], None],
-        before_replay: Callable[[], None],
-    ) -> None:
-        """Bind graph lifetime to the distributed synchronizer's lifetime."""
-        hooks = (begin_capture, end_capture, before_replay)
-        if hooks != self._gradient_graph_hooks:
-            self._reset_update_cycle_graph()
-        self._gradient_graph_hooks = hooks
-
-    def _sync_loss_gradients(self, parameters: Iterable[torch.Tensor], loss: torch.Tensor) -> None:
-        """Reduce loss validity with gradients so all ranks gate each step alike."""
-        if (
-            self._gradient_sync is None
-            or self._device_type != "cuda"
-            or self._host_finite_checks
-            or self.scaler is not None
-        ):
-            self._sync_gradients(parameters)
-            return
-        sentinel = self._gradient_loss_flag
-        assert sentinel.grad is not None
-        sentinel.grad.copy_(torch.logical_not(torch.isfinite(loss.detach()).all()))
-        self._sync_gradients((*parameters, sentinel))
-
     def _compile_training_methods(self) -> None:
         compile_fn = get_torch_compile_for_device(self.device, warn=True)
         if compile_fn is None:
@@ -978,14 +951,6 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             (*actor_metric_tensors, *aux_metric_tensors),
         )
 
-    @staticmethod
-    def _read_metric_tensors(
-        names: tuple[str, ...],
-        tensors: tuple[torch.Tensor, ...],
-    ) -> dict[str, float]:
-        values = torch.stack([tensor.detach().reshape(()) for tensor in tensors]).cpu().tolist()
-        return {name: float(value) for name, value in zip(names, values, strict=True)}
-
     def read_deferred_actor_metrics(self) -> dict[str, float]:
         values = self._pending_actor_metric_values
         self._pending_actor_metric_values = None
@@ -1044,16 +1009,17 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         target_frequency: int,
         policy_before_critic: bool,
     ) -> tuple[object, ...]:
-        shapes = tuple((key, tuple(value.shape), value.dtype) for key, value in large_batch.items())
         reward_state_shape = (
             tuple(self.reward_normalizer.g_r.shape) if self.reward_normalizer is not None else None
         )
         return (
-            updates_per_step,
-            policy_frequency,
-            target_frequency,
-            policy_before_critic,
-            shapes,
+            *super()._update_cycle_graph_key(
+                large_batch,
+                updates_per_step=updates_per_step,
+                policy_frequency=policy_frequency,
+                target_frequency=target_frequency,
+                policy_before_critic=policy_before_critic,
+            ),
             reward_state_shape,
         )
 
@@ -1189,15 +1155,9 @@ class FlashSACLearner(WholeCycleLearnerMixin):
     def _reset_update_cycle_graph(self) -> None:
         """Invalidate captured storage after checkpoint or DP state changes."""
         self._update_cycle_capture_failed = False
-        self._update_cycle_graph = None
-        self._update_cycle_graph_cache_key = None
-        self._update_cycle_static_batch = None
-        self._update_cycle_graph_metric_values = None
+        super()._reset_update_cycle_graph()
         self._update_cycle_lr_specs = []
         self._update_cycle_lr_cursors = {}
-        self._pending_actor_metric_values = None
-        self._pending_cycle_critic_metric_values = None
-        self._pending_cycle_metric_values = None
 
     def dp_initial_sync(self) -> dict[str, torch.Tensor]:
         """Model state broadcast once from rank 0 before collection starts.
