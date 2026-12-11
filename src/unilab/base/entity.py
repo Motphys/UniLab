@@ -254,12 +254,10 @@ class EntitySiteFrames:
 
 @dataclass(frozen=True)
 class SceneTensorPoseView:
-    """Ray-shaped full-batch Torch pose backed by packed scene tensor views.
+    """Full-batch Torch body pose backed by packed scene tensor views.
 
-    This is deliberately ``RayPoseTensorView``-shaped without importing the
-    caster package. The packet-backed tensors may be row-strided column views;
-    the public caster accepts such packed-strided Torch views without requiring
-    global contiguity.
+    The packet-backed tensors may be row-strided column views. Consumers can
+    wrap them in a backend-specific view without copying the packed tensors.
     """
 
     body_names: tuple[str, ...]
@@ -308,8 +306,9 @@ class SceneTensorReadSpec:
 
     ``sensor_names`` are explicit backend names. ``body_names`` are entity-local
     names; ``body_fields`` selects their public semantic blocks. The legacy
-    default is the exact four-field body-state set; pose-only ray consumers
-    select ``(pos_w, quat_w)`` so velocities never enter the packed transfer.
+    default is the exact four-field body-state set; pose-only ray and tactile
+    consumers select ``(pos_w, quat_w)`` so velocities never enter the packed
+    transfer.
     ``site_names`` are entity-local declared sites whose world pose and
     site-origin velocity the phase publishes through
     ``SceneTensorReadPlan.site_tensor_view`` and ``EntityData.site_*_w``.
@@ -890,10 +889,10 @@ class SceneTensorReadPlan:
                 getattr(carrier, field).copy_(state[field])
             data._publish_site_state()
 
-    def ray_pose_view(
+    def body_pose_view(
         self, entity: "str | Entity", body_names: Sequence[str] | None = None
     ) -> SceneTensorPoseView:
-        """Return a ray-shaped full-batch pose view backed by this phase packet.
+        """Return a full-batch body pose view backed by this phase packet.
         The tensors are persistent packed views in the requested body order.
         They are valid until the next phase refresh, invalidation, or close.
         """
@@ -904,7 +903,7 @@ class SceneTensorReadPlan:
             owner,
             requested,
             required_fields=_TENSOR_POSE_BODY_FIELDS,
-            capability="ray pose tensor read",
+            capability="body pose tensor read",
         )
         return SceneTensorPoseView(
             body_names=requested,
@@ -1031,7 +1030,9 @@ class SceneTensorReadPlan:
             )
         requested = tuple(names)
         compiled = self._body_pair_contact_names.get(owner.name, ())
-        if requested != compiled:
+        if not requested or len(set(requested)) != len(requested):
+            raise ValueError("body-pair contact view names must be non-empty and unique")
+        if any(name not in compiled for name in requested):
             raise ValueError(
                 f"Entity '{owner.name}' body-pair contacts {requested} were not compiled "
                 f"into this plan; compiled={list(compiled)}"
@@ -1041,8 +1042,42 @@ class SceneTensorReadPlan:
                 "Scene body-pair contact reads must be refreshed before the read phase"
             )
         batch = self._body_pair_contact_batches[owner.name]
-        self._validate_body_pair_contact_batch(owner.name, requested, batch)
-        return batch
+        self._validate_body_pair_contact_batch(owner.name, compiled, batch)
+        if requested == compiled:
+            return batch
+        columns = torch.tensor(
+            tuple(compiled.index(name) for name in requested),
+            dtype=torch.long,
+            device=batch.active.device,
+        )
+        return BodyPairContactBatch(
+            sensor_names=requested,
+            active=batch.active.index_select(1, columns),
+            count=batch.count.index_select(1, columns),
+            position_w=batch.position_w.index_select(1, columns),
+            force_w=batch.force_w.index_select(1, columns),
+        )
+
+    def body_pair_contact_device(self, entity: "str | Entity") -> torch.device:
+        """Return the bound contact batch device without reading its current values."""
+        self._require_not_closed()
+        name = entity if isinstance(entity, str) else entity.name
+        try:
+            owner = self._entities[name]
+        except KeyError as exc:
+            raise KeyError(
+                f"Scene tensor read entity '{name}' was not compiled into this plan; "
+                f"compiled={list(self._entities)}"
+            ) from exc
+        if not self._body_pair_contact_names.get(owner.name):
+            raise KeyError(f"Entity '{owner.name}' has no compiled body-pair contact reads")
+        try:
+            batch = self._body_pair_contact_batches[owner.name]
+        except KeyError as exc:
+            raise RuntimeError(
+                f"Entity '{owner.name}' body-pair contact views were not bound"
+            ) from exc
+        return batch.active.device
 
     def joint_tensor_view(self, entity: "str | Entity") -> EntityTensorStateView:
         """Return one entity's validated joint state from the phase packet."""
@@ -1429,7 +1464,6 @@ class SceneTensorReadPlan:
     @staticmethod
     def _static_validate_body_pair_contact_batch(
         backend: SimBackend,
-        device: torch.device,
         entity_name: str,
         requested: tuple[str, ...],
         batch: BodyPairContactBatch,
@@ -1448,6 +1482,7 @@ class SceneTensorReadPlan:
             ("position_w", (num_envs, slots, 3), torch.float32),
             ("force_w", (num_envs, slots, 3), torch.float32),
         )
+        batch_device: torch.device | None = None
         for field, shape, dtype in specifications:
             value = getattr(batch, field, None)
             if not isinstance(value, torch.Tensor):
@@ -1458,18 +1493,28 @@ class SceneTensorReadPlan:
                 raise ValueError(
                     f"{label} field '{field}' has shape {tuple(value.shape)}; expected {shape}"
                 )
-            if value.dtype != dtype or value.device != device:
+            if batch_device is None:
+                batch_device = value.device
+            if value.dtype != dtype or value.device != batch_device:
                 raise TypeError(
-                    f"{label} field '{field}' must be {dtype} on {device}; "
+                    f"{label} field '{field}' must be {dtype} on shared contact device "
+                    f"{batch_device}; "
                     f"got {value.dtype} on {value.device}"
                 )
+        capabilities = backend.get_tensor_capabilities()
+        supported_devices = {torch.device(value).type for value in capabilities.torch_devices}
+        assert batch_device is not None
+        if batch_device.type not in supported_devices:
+            raise TypeError(
+                f"{label} on backend '{backend.backend_type}' uses {batch_device}, "
+                f"outside declared Torch devices {capabilities.torch_devices}"
+            )
 
     def _validate_body_pair_contact_batch(
         self, entity_name: str, requested: tuple[str, ...], batch: BodyPairContactBatch
     ) -> None:
         self._static_validate_body_pair_contact_batch(
             self._scene._backend,
-            self._device,
             entity_name,
             requested,
             batch,
@@ -5649,15 +5694,10 @@ class EntityScene(Mapping[str, Entity]):
                         f"'{owner}' and '{contact_spec.entity}'"
                     )
                 body_pair_request_owners[name] = contact_spec.entity
-            previous = entity_contact_requests.get(contact_spec.entity)
-            if previous is not None and previous != contact_spec.sensor_names:
-                raise ValueError(
-                    f"Entity '{contact_spec.entity}' body-pair contact declarations must "
-                    f"be identical across Manager terms; got {previous} and "
-                    f"{contact_spec.sensor_names}"
-                )
-            entity_contact_requests[contact_spec.entity] = contact_spec.sensor_names
-            body_pair_contact_names.setdefault(contact_spec.entity, contact_spec.sensor_names)
+            previous = entity_contact_requests.get(contact_spec.entity, ())
+            combined = tuple(dict.fromkeys((*previous, *contact_spec.sensor_names)))
+            entity_contact_requests[contact_spec.entity] = combined
+            body_pair_contact_names[contact_spec.entity] = combined
 
         expanded_bodies: dict[str, tuple[str, ...]] = {}
         for entity_name, body_names in per_entity_bodies.items():
@@ -5793,9 +5833,7 @@ class EntityScene(Mapping[str, Entity]):
                 )
             for entity_name, names in body_pair_contact_names.items():
                 try:
-                    batch = self._backend.bind_body_pair_contact_views(
-                        names, device=resolved_device
-                    )
+                    batch = self._backend.bind_body_pair_contact_views(names)
                 except (
                     AttributeError,
                     KeyError,
@@ -5813,7 +5851,6 @@ class EntityScene(Mapping[str, Entity]):
             for entity_name, batch in body_pair_batches.items():
                 SceneTensorReadPlan._static_validate_body_pair_contact_batch(
                     self._backend,
-                    resolved_device,
                     entity_name,
                     body_pair_contact_names[entity_name],
                     batch,

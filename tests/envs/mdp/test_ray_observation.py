@@ -158,7 +158,7 @@ class _ReadPlan:
         self.pos_w = pos
         self.quat_w = quat
 
-    def ray_pose_view(self, entity_name: str, body_names) -> Any:
+    def body_pose_view(self, entity_name: str, body_names) -> Any:
         self.entity_name = entity_name
         self.body_names = tuple(body_names)
         return SimpleNamespace(body_names=self.body_names, pos_w=self.pos_w, quat_w=self.quat_w)
@@ -572,7 +572,7 @@ def test_ray_scan_fails_closed_on_uncovered_non_root_body(monkeypatch) -> None:
         max_distance=2.0,
     )
     term = RayScan(ManagerTermBaseCfg(func=RayScan, params={"ray_pattern": pattern}), env)
-    with pytest.raises(NotImplementedError, match="uncovered bodies"):
+    with pytest.raises(NotImplementedError, match="no entity source for bodies"):
         term.bind_read_phase()
 
 

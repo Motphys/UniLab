@@ -15,6 +15,7 @@ from unisim.ray_query import (
     RayTraceOutputs,
 )
 
+from unilab.envs.mdp.scene_pose_reader import ScenePoseReader
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.utils.math import quat_apply, quat_mul
 
@@ -379,7 +380,7 @@ class RayScan(ManagerTermBase):
         self._local_directions: torch.Tensor | None = None
         self._ray_origins: torch.Tensor | None = None
         self._ray_directions: torch.Tensor | None = None
-        self._pose_sources: dict[str, tuple[tuple[str, ...], torch.Tensor]] = {}
+        self._pose_reader: ScenePoseReader | None = None
         self._pose_body_names: tuple[str, ...] = ()
         self._pose_pos: torch.Tensor | None = None
         self._pose_quat: torch.Tensor | None = None
@@ -414,9 +415,17 @@ class RayScan(ManagerTermBase):
                     f"{scene.body_names}"
                 )
             self._attachment_body_index = tuple(scene.body_names).index(attachment_body_name)
-            self._pose_sources = self._resolve_pose_sources(collision)
-            self._validate_pose_coverage(collision)
-            self._pose_body_names = tuple(scene.body_names)
+            static_root = None
+            if collision.body_parent_ids is None or int(collision.body_parent_ids[0]) == -1:
+                static_root = scene.body_names[0]
+            self._pose_reader = ScenePoseReader(
+                self._env,
+                tuple(scene.body_names),
+                required_body_names=(attachment_body_name,),
+                required_entity=self._entity_name,
+                static_root=static_root,
+            )
+            self._pose_body_names = self._pose_reader.body_names
             self._ray_filter = self._resolve_ray_filter(collision)
             caster = _create_ray_caster(
                 self.ray_pattern.caster,
@@ -518,17 +527,9 @@ class RayScan(ManagerTermBase):
             device=self._device,
         )
         self._ray_directions = torch.empty_like(self._ray_origins)
-        self._pose_pos = torch.zeros(
-            (self._env.num_envs, len(scene.body_names), 3),
-            dtype=torch.float32,
-            device=self._device,
-        )
-        self._pose_quat = torch.zeros(
-            (self._env.num_envs, len(scene.body_names), 4),
-            dtype=torch.float32,
-            device=self._device,
-        )
-        self._pose_quat[..., 0] = 1.0
+        assert self._pose_reader is not None
+        self._pose_pos = self._pose_reader.pos_w
+        self._pose_quat = self._pose_reader.quat_w
         if self.ray_pattern.sync_geometry:
             self._sync_geometry()
         self._bound = True
@@ -607,88 +608,12 @@ class RayScan(ManagerTermBase):
         )
         self._ray_directions.copy_(torch.einsum("bij,rj->bri", rotation, self._local_directions))
 
-    def _resolve_pose_sources(
-        self, collision: Any
-    ) -> dict[str, tuple[tuple[str, ...], torch.Tensor]]:
-        """Map public full-scene body identities to entity-local pose reads."""
-
-        scene = collision.scene
-        body_names = tuple(scene.body_names)
-        body_ids = self._env.backend.get_body_ids(body_names)
-        collision_index_by_id = {
-            int(body_id): index for index, body_id in enumerate(body_ids.tolist())
-        }
-        sources: dict[str, tuple[tuple[str, ...], torch.Tensor]] = {}
-        entities = getattr(self._env.scene, "entities", {})
-        for entity_name, entity in entities.items():
-            try:
-                local_names = tuple(entity.body_names)
-            except NotImplementedError:
-                continue
-            if not local_names:
-                continue
-            local_ids = self._env.backend.get_body_ids(local_names)
-            selected_names: list[str] = []
-            destinations: list[int] = []
-            for local_name, local_id in zip(local_names, local_ids.tolist(), strict=True):
-                collision_index = collision_index_by_id.get(int(local_id))
-                if collision_index is None:
-                    continue
-                selected_names.append(local_name)
-                destinations.append(collision_index)
-            if not selected_names:
-                continue
-            sources[entity_name] = (
-                tuple(selected_names),
-                torch.tensor(destinations, dtype=torch.long, device=self._device),
-            )
-        return sources
-
-    def _validate_pose_coverage(self, collision: Any) -> None:
-        """Require entity reads for every non-root full-scene body."""
-
-        scene = collision.scene
-        source = self._pose_sources.get(self._entity_name)
-        attachment_name = self._attachment_body_name
-        assert attachment_name is not None
-        if source is None or attachment_name not in source[0]:
-            raise KeyError(
-                f"ray pattern attachment body {attachment_name!r} is not owned by "
-                f"entity {self._entity_name!r}"
-            )
-        covered = {
-            body_name for local_names, _ in self._pose_sources.values() for body_name in local_names
-        }
-        uncovered = set(scene.body_names) - covered
-        root_name = scene.body_names[0]
-        if uncovered and (
-            uncovered != {root_name}
-            or (collision.body_parent_ids is not None and int(collision.body_parent_ids[0]) != -1)
-        ):
-            raise NotImplementedError(
-                "RayScan full-scene pose aggregation requires every non-root body to "
-                "belong to a scene entity with a packed body read; uncovered bodies: "
-                f"{sorted(uncovered)}"
-            )
-
     def _refresh_full_pose(self, read_plan: Any) -> RayPoseTensorView:
         """Assemble the full public body-axis pose from entity-local read views."""
-
-        assert self._pose_body_names
-        assert self._pose_pos is not None
-        assert self._pose_quat is not None
-        self._pose_pos.zero_()
-        self._pose_quat.zero_()
-        self._pose_quat[..., 0] = 1.0
-        for entity_name, (local_names, destinations) in self._pose_sources.items():
-            source = read_plan.ray_pose_view(entity_name, local_names)
-            self._pose_pos[:, destinations, :] = source.pos_w
-            self._pose_quat[:, destinations, :] = source.quat_w
-        return RayPoseTensorView(
-            body_names=self._pose_body_names,
-            pos_w=self._pose_pos,
-            quat_w=self._pose_quat,
-        )
+        if self._pose_reader is None:
+            raise RuntimeError("RayScan pose reader was not bound")
+        pose = self._pose_reader.refresh(read_plan)
+        return RayPoseTensorView(pose.body_names, pose.pos_w, pose.quat_w)
 
     def _resolve_ray_filter(self, collision: Any) -> RayTraceFilter:
         """Resolve public names/tags to the compact static filter on the cold path."""

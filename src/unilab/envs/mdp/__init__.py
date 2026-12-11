@@ -88,6 +88,8 @@ from unilab.envs.mdp.rewards import track_angular_velocity as track_angular_velo
 from unilab.envs.mdp.rewards import track_linear_velocity as track_linear_velocity
 from unilab.envs.mdp.rewards import upright as upright
 from unilab.envs.mdp.rewards import variable_posture as variable_posture
+from unilab.envs.mdp.tactile_observation import TactileScan as TactileScan
+from unilab.envs.mdp.tactile_observation import TactileSensorCfg as TactileSensorCfg
 from unilab.envs.mdp.terminations import bad_orientation as bad_orientation
 from unilab.envs.mdp.terminations import nan_detection as nan_detection
 from unilab.envs.mdp.terminations import (
@@ -115,6 +117,8 @@ __all__ = [
     "RayGridPatternCfg",
     "RayRingPatternCfg",
     "RayScan",
+    "TactileScan",
+    "TactileSensorCfg",
     "action_acc_l2",
     "action_rate_l2",
     "apply_body_impulse",

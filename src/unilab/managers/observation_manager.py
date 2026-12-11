@@ -181,7 +181,11 @@ class ObservationManager(ManagerBase):
             )
         self._generator = self._rng.generator if self._rng is not None else None
         self._reset_mask_buffer = ResetMaskBuffer(env.num_envs, torch.device(self._device))
-        super().__init__(env=env)
+        try:
+            super().__init__(env=env)
+        except BaseException:
+            self.close()
+            raise
 
         self._group_obs_dim: dict[str, tuple[int, ...] | list[tuple[int, ...]]] = dict()
         self._group_term_noise_carriers: dict[tuple[str, str], list[torch.Tensor]] = dict()
@@ -541,15 +545,15 @@ class ObservationManager(ManagerBase):
     ) -> dict[str, torch.Tensor | dict[str, torch.Tensor]]:
         """Compute observations for all groups.
 
-        Every computation returns full-width rows. With ``env_ids=None`` (the
-        per-step path), history and delay buffers advance for all envs and the
-        result is cached. With ``env_ids`` (the reset path, which requires
+        Every computation returns full-width rows and caches its result. With
+        ``env_ids=None`` (the per-step path), history and delay buffers advance
+        for all envs. With ``env_ids`` (the reset path, which requires
         ``update_history=True``), temporal terms backfill the selected rows with
         their post-reset frame and read out with ``peek``: the circular pointer,
         delay lag schedule, and lag RNG of every row are left untouched, so a
         partial reset does not advance non-reset rows' observation timelines.
-        The reset-path result is not cached (``reset()`` invalidated the cache;
-        the next per-step compute refreshes it).
+        Caching the full-width reset result lets repeated observation reads in
+        that same state reuse the sensor output without advancing it again.
         """
         if env_ids is not None and not update_history:
             raise ValueError("env_ids is only meaningful with update_history=True.")
@@ -579,15 +583,14 @@ class ObservationManager(ManagerBase):
         # within one compute() call, terms with the same func and params yield
         # the same raw output (the per-term pipeline never mutates func outputs
         # in place), so later groups reuse the first group's raw result.
-        share_cache: dict[tuple, torch.Tensor] = {}
+        share_cache: dict[Any, Any] = {}
         for group_name in self._group_obs_term_names:
             obs_buffer[group_name] = self.compute_group(
                 group_name, update_history, env_ids, share_cache=share_cache
             )
         groups_ms = time.perf_counter() - groups_started
         cache_started = time.perf_counter()
-        if env_ids is None:
-            self._obs_buffer = obs_buffer
+        self._obs_buffer = obs_buffer
         cache_ms = time.perf_counter() - cache_started
         if env_ids is None:
             # Exclude phases already published by nested compute_group calls.
@@ -605,7 +608,7 @@ class ObservationManager(ManagerBase):
         update_history: bool = False,
         env_ids: torch.Tensor | ResetSelection | None = None,
         *,
-        share_cache: dict[tuple, torch.Tensor] | None = None,
+        share_cache: dict[Any, Any] | None = None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         group_cfg = self.cfg[group_name]
         if group_cfg is None:
@@ -643,7 +646,17 @@ class ObservationManager(ManagerBase):
                 obs = share_cache[share_key]
             else:
                 dispatch_started = time.perf_counter()
-                obs = term_cfg.func(self._env, **term_cfg.params)
+                compute_with_cache = getattr(term_cfg.func, "compute_with_cache", None)
+                if callable(compute_with_cache):
+                    obs = compute_with_cache(
+                        self._env,
+                        share_cache=share_cache,
+                        update_history=update_history,
+                        env_ids=env_ids,
+                        **term_cfg.params,
+                    )
+                else:
+                    obs = term_cfg.func(self._env, **term_cfg.params)
                 dispatch_ms += time.perf_counter() - dispatch_started
                 if share_key is not None:
                     share_cache[share_key] = obs
@@ -899,15 +912,31 @@ class ObservationManager(ManagerBase):
             return values
         raise TypeError("ObservationManager results must be torch.Tensor carriers")
 
-    def _deferred_term_width(self, term_cfg: ObservationTermCfg) -> int:
-        """Resolve the fixed width of a term that binds after the read phase."""
+    def _deferred_term_shape(self, term_cfg: ObservationTermCfg) -> tuple[int, ...]:
+        """Resolve the shape of a term that binds after the read phase."""
+        shape = getattr(term_cfg.func, "observation_shape", None)
+        if shape is not None:
+            if (
+                isinstance(shape, (str, bytes))
+                or not isinstance(shape, Sequence)
+                or not shape
+                or any(
+                    isinstance(value, bool) or not isinstance(value, int) or value <= 0
+                    for value in shape
+                )
+            ):
+                raise TypeError(
+                    f"ObservationManager term '{term_cfg.func}' must declare a positive "
+                    "observation_shape sequence"
+                )
+            return (self.num_envs, *tuple(shape))
         width = getattr(term_cfg.func, "observation_width", None)
         if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
             raise TypeError(
                 f"ObservationManager term '{term_cfg.func}' with deferred read binding "
-                "must declare a positive integer observation_width"
+                "must declare a positive observation_shape or integer observation_width"
             )
-        return width
+        return (self.num_envs, width)
 
     def _prepare_terms(self) -> None:
         self._group_obs_term_names: dict[str, list[str]] = dict()
@@ -1022,7 +1051,7 @@ class ObservationManager(ManagerBase):
                         )
                     obs_dims = tuple(initial_obs.shape)
                 else:
-                    obs_dims = (self.num_envs, self._deferred_term_width(term_cfg))
+                    obs_dims = self._deferred_term_shape(term_cfg)
 
                 if term_cfg.scale is not None:
                     scale = torch.as_tensor(term_cfg.scale, dtype=torch.float32)

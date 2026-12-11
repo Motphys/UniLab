@@ -43,7 +43,7 @@ def test_selected_reset_passes_env_ids_and_invalidates_cache() -> None:
     assert reset_obs["policy"].shape == full_obs["policy"].shape
 
 
-def test_reset_path_compute_requires_update_history_and_stays_full_width() -> None:
+def test_reset_path_compute_requires_update_history_and_caches_full_width_result() -> None:
     env = FakeEnv(seed=3)
     manager = ObservationManager(
         {
@@ -62,12 +62,10 @@ def test_reset_path_compute_requires_update_history_and_stays_full_width() -> No
     manager.reset(ids)
     rows = manager.compute(update_history=True, env_ids=ids)
     # The reset path publishes full-width rows; the env merges them through
-    # the reset mask. The observation cache stays invalidated until the next
-    # per-step compute refreshes it.
+    # the reset mask. Repeated reads reuse this snapshot until the next step.
     assert rows["policy"].shape == full["policy"].shape
-    assert manager._obs_buffer is None
-    manager.compute(update_history=True)
-    assert manager._obs_buffer is not None
+    assert manager._obs_buffer is rows
+    assert manager.compute(update_history=False) is rows
 
 
 @pytest.mark.parametrize(

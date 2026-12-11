@@ -288,3 +288,60 @@ carrier。
   - 张量原生 anchor 相对动作姿态（6 维旋转表示），由打包场景 body
     读取提供。
 ```
+
+## 触觉扫描（`unilab.envs.mdp.tactile_observation`）
+
+`TactileSensorCfg` 声明 UniTac provider、实体上的安装 site、检测目标、型号参数
+和所选输出字段。每个 `func=mdp.TactileScan` 的 `ObservationTermCfg` 选择一个字段。
+多个 actor、critic 或其他观测组使用同一传感器配置时，共享一次 materialize、同一
+接触数据批次和传感器推进。触觉字段由 ObservationManager 的观测计算阶段驱动；部分
+reset 只刷新选中的环境行。
+
+`compute(update_history=True)` 表示新的观测事件；即使物理状态未变化，也会让每个共享
+传感器推进一次。`compute(update_history=False)` 命中缓存或调用 `env.get_observations()`
+只读取当前结果，不推进传感器。部分 reset 会使缓存失效，只重置并重新计算选中行，其他
+环境行的传感器时序状态保持不变。
+
+输出字段只在 `TactileSensorCfg.outputs` 中声明；`model_config` 只放 provider 专属的
+模型参数。传感器张量设备继承环境张量设备。若物理后端使用 CPU、传感器需要 CUDA，
+将环境的 `collector_tensor_device` 设为 CUDA。`attachment_sites` 定义传感器坐标系；
+可选的 `contact_body_names` 为每个 site 指定提供已声明接触传感器的 body，该 body
+可以不同于 site 所属 body。
+
+碰撞场景在后端物化和 startup events 之后绑定。设置 `sync_geometry=True` 后，UniLab
+会在绑定及 reset 边界读取后端几何。Sharpa 原位更新射线几何并保留未 reset 环境的触觉
+历史；HydroShear 只在全量 reset 时重建静态几何。若部分 reset 改变 HydroShear 几何，
+系统会明确报错，因为重建会清除未 reset 环境的历史。
+
+该观测项通过现有打包 `SceneTensorReadPlan` 读取 body 位姿和已声明的 body-pair
+接触传感器。接触传感器按有序 body 名称解析；场景必须定义当前后端所需的接触配置。
+UniLab 不会创建或猜测接触传感器。使用触觉观测前需安装所选 UniTac provider；未配置
+`TactileScan` 的任务不会加载触觉 provider。
+
+```python
+from unilab.envs import mdp
+from unilab.managers.observation_manager import ObservationTermCfg
+
+tactile = mdp.TactileSensorCfg(
+    sensor_type="sharpa",
+    entity_name="hand",
+    attachment_sites=("thumb_pad", "index_pad"),
+    target_bodies=("object",),
+    outputs=("tactile_forces", "distance_along_normal"),
+    model_config={"map_types": ("TH", "TH")},
+)
+
+force = ObservationTermCfg(
+    func=mdp.TactileScan,
+    params={"tactile_sensor": tactile, "field": "tactile_forces"},
+)
+image = ObservationTermCfg(
+    func=mdp.TactileScan,
+    params={"tactile_sensor": tactile, "field": "distance_along_normal"},
+)
+```
+
+`target_geom_names` 可进一步缩小碰撞检测目标。依赖接触数据的输出要求每个有序
+安装 body 与目标 body 对都在场景中声明接触传感器。字段形状及物理元数据来自
+`TactileSensor.describe_outputs`；图像字段会转换为 Manager 要求的 `float32`
+观测载体，同时保留原始数值和维度。

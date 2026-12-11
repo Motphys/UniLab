@@ -13,6 +13,26 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Added / 新增
+
+- Added the Manager observation term `TactileScan` and `TactileSensorCfg` for
+  UniTac providers. The term binds declared sites and authored body-pair
+  contacts through the existing scene read plan, shares one sensor runtime
+  across observation groups and exposes selected output fields with their
+  declared tensor shapes. Added the
+  shared scene-pose reader used by ray and collision-based tactile observations.
+- Bind tactile collision scenes after backend materialization and startup
+  events. Add opt-in reset-boundary geometry synchronization; preserve Sharpa
+  history during in-place updates and fail closed on partial HydroShear rebuilds.
+- 新增 Manager 观测项 `TactileScan` 与 `TactileSensorCfg`，用于接入 UniTac
+  provider。该观测项通过现有场景读取计划绑定声明的 site 和已配置 body-pair
+  接触传感器，在多个观测组间共享同一传感器运行时，并按声明张量形状发布所选输出字段。
+  射线与基于碰撞场景的触觉观测共用场景位姿读取器。
+- 触觉碰撞场景在后端物化和 startup events 后绑定。新增可选的 reset 边界几何同步；
+  Sharpa 原位同步时保留历史，HydroShear 部分 reset 需要重建时明确报错。
+
 ## 1.6.7 (2026-12-11)
 
 ### Removed / 移除

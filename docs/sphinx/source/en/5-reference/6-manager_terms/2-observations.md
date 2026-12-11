@@ -306,3 +306,72 @@ device-resident carriers.
   - Tensor-native anchor-relative motion orientation as 6-D rotation, served
     by the packed scene body read.
 ```
+
+## Tactile scans (`unilab.envs.mdp.tactile_observation`)
+
+`TactileSensorCfg` declares a UniTac provider, an entity's attachment sites,
+target bodies, provider options, and selected output fields. Each
+`ObservationTermCfg` with `func=mdp.TactileScan` selects one field. Terms that
+reuse the same sensor config share one materialized sensor, contact batch, and
+advance across actor, critic, and other observation groups. Tactile fields
+update when the ObservationManager computes observations; a selected reset
+refreshes only those environment rows.
+
+`compute(update_history=True)` starts a new observation event and advances each
+shared sensor once, including when the physics state has not changed. A cache
+hit from `compute(update_history=False)` or `env.get_observations()` reads the
+current result without advancing. A partial reset invalidates that result,
+resets and recomputes only the selected rows, and leaves other rows' sensor
+history unchanged.
+
+Declare output selection only in `TactileSensorCfg.outputs`; `model_config`
+holds provider-specific model parameters. Sensor tensors inherit the
+environment tensor device. To run a CUDA sensor with a CPU physics backend,
+set the environment's `collector_tensor_device` to CUDA. `attachment_sites`
+define sensor frames; `contact_body_names` optionally names the bodies whose
+authored contact sensors feed each frame, which may differ from the frame's
+owning body.
+
+Collision scenes bind after backend materialization and startup events. Set
+`sync_geometry=True` to read backend geometry at bind and reset boundaries.
+Sharpa updates its ray geometry in place, preserving unreset tactile history;
+HydroShear rebuilds its static geometry only for a full reset. A partial reset
+that changes HydroShear geometry fails explicitly because rebuilding would
+clear history for unreset environments.
+
+The term uses the existing packed `SceneTensorReadPlan` for body poses and
+authored body-pair contact sensors. Contact sensors are resolved by ordered
+body names; the scene must define the backend-specific contact profile required
+by the selected backend. UniLab does not create or infer contact sensors.
+Install the selected UniTac provider package to use tactile terms; tasks that
+do not configure `TactileScan` do not load a provider.
+
+```python
+from unilab.envs import mdp
+from unilab.managers.observation_manager import ObservationTermCfg
+
+tactile = mdp.TactileSensorCfg(
+    sensor_type="sharpa",
+    entity_name="hand",
+    attachment_sites=("thumb_pad", "index_pad"),
+    target_bodies=("object",),
+    outputs=("tactile_forces", "distance_along_normal"),
+    model_config={"map_types": ("TH", "TH")},
+)
+
+force = ObservationTermCfg(
+    func=mdp.TactileScan,
+    params={"tactile_sensor": tactile, "field": "tactile_forces"},
+)
+image = ObservationTermCfg(
+    func=mdp.TactileScan,
+    params={"tactile_sensor": tactile, "field": "distance_along_normal"},
+)
+```
+
+`target_geom_names` can narrow the collision target set. Contact-dependent
+outputs require authored contact sensors for each ordered attachment-body and
+target-body pair. Provider field shapes and physical metadata come from
+`TactileSensor.describe_outputs`; image fields are converted to the Manager's
+required `float32` observation carrier while retaining their original numeric
+values and dimensions.

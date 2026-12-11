@@ -146,12 +146,12 @@ class _SceneTensorBackend:
 
     def bind_body_pair_contact_views(self, names, device=None) -> BodyPairContactBatch:
         requested = tuple(names)
-        self.body_pair_binds.append((requested, torch.device(device)))
+        target = torch.device("cpu" if device is None else device)
+        self.body_pair_binds.append((requested, target))
         if not self.body_pair_capability:
             raise NotImplementedError(
                 "fake-scene-tensor does not support batched body-pair contacts"
             )
-        target = torch.device(device) if device is not None else torch.device("cpu")
         slots = len(requested)
         return BodyPairContactBatch(
             sensor_names=requested,
@@ -374,9 +374,10 @@ def test_scene_plan_cold_binds_and_explicitly_refreshes_body_pair_contacts(
 
     assert backend.body_pair_binds == [(names, torch.device("cpu"))]
     assert backend.body_pair_refreshes == 0
+    assert plan.body_pair_contact_device("robot") == torch.device("cpu")
     with pytest.raises(RuntimeError, match="body-pair contact reads must be refreshed"):
         plan.body_pair_contact_view("robot", names)
-    with pytest.raises(ValueError, match="were not compiled"):
+    with pytest.raises(RuntimeError, match="body-pair contact reads must be refreshed"):
         plan.body_pair_contact_view("robot", names[::-1])
 
     plan.refresh()
@@ -392,6 +393,11 @@ def test_scene_plan_cold_binds_and_explicitly_refreshes_body_pair_contacts(
     assert backend.body_pair_refresh_names == [names]
     assert backend.sensor_view_calls == 1  # one compiled ordinary sensor, once
 
+    reordered = plan.body_pair_contact_view("robot", names[::-1])
+    assert reordered.sensor_names == names[::-1]
+    torch.testing.assert_close(reordered.active, view.active.flip(1))
+    torch.testing.assert_close(reordered.count, view.count.flip(1))
+
     plan.refresh_selected()
     assert backend.body_pair_refreshes == 2
     plan.invalidate()
@@ -399,7 +405,7 @@ def test_scene_plan_cold_binds_and_explicitly_refreshes_body_pair_contacts(
         plan.body_pair_contact_view("robot", names)
 
 
-def test_scene_plan_requires_one_consistent_entity_contact_request() -> None:
+def test_scene_plan_merges_entity_contact_requests_in_first_seen_order() -> None:
     backend = _SceneTensorBackend(device_resident=True)
     backend.set_body_pair_capability(True)
     scene = _scene(backend)
@@ -407,14 +413,10 @@ def test_scene_plan_requires_one_consistent_entity_contact_request() -> None:
     second = SceneBodyPairContactReadSpec(entity="robot", sensor_names=("b_pair", "a_pair"))
     disjoint = SceneBodyPairContactReadSpec(entity="robot", sensor_names=("c_pair",))
 
-    with pytest.raises(ValueError, match="must be identical across Manager terms"):
-        scene.compile_tensor_reads("cpu", _specs()[:1], (first, second))
-    with pytest.raises(ValueError, match="must be identical across Manager terms"):
-        scene.compile_tensor_reads("cpu", _specs()[:1], (first, disjoint))
-
-    same = SceneBodyPairContactReadSpec(entity="robot", sensor_names=("a_pair", "b_pair"))
-    scene.compile_tensor_reads("cpu", _specs()[:1], (first, same))
-    assert backend.body_pair_binds == [(("a_pair", "b_pair"), torch.device("cpu"))]
+    plan = scene.compile_tensor_reads("cpu", _specs()[:1], (first, second, disjoint))
+    expected = ("a_pair", "b_pair", "c_pair")
+    assert backend.body_pair_binds == [(expected, torch.device("cpu"))]
+    assert plan.body_pair_contact_names["robot"] == expected
 
 
 def test_scene_plan_body_pair_contacts_fail_closed_and_validate_contract() -> None:
@@ -537,7 +539,7 @@ def test_scene_plan_pose_reads_fall_back_to_canonical_sensors_on_older_host_cont
     assert plan.packet_names == ("track_pos_w_hip", "track_quat_w_hip")
     assert backend.io_specs == []
     plan.refresh()
-    pose = plan.ray_pose_view("robot")
+    pose = plan.body_pose_view("robot")
     assert pose.body_names == ("hip",)
     torch.testing.assert_close(pose.pos_w[:, 0], backend.sensors["track_pos_w_hip"])
     torch.testing.assert_close(pose.quat_w[:, 0], backend.sensors["track_quat_w_hip"])
@@ -990,7 +992,7 @@ def test_scene_plan_pose_reads_use_packed_pose_blocks_without_velocities(
     assert plan.packet_body_axis("body_pos_w") == ("hip",)
     plan.refresh()
 
-    pose = plan.ray_pose_view("robot")
+    pose = plan.body_pose_view("robot")
     assert pose.body_names == ("hip",)
     assert pose.pos_w.shape == (2, 1, 3)
     assert pose.quat_w.shape == (2, 1, 4)
@@ -1025,7 +1027,7 @@ def test_scene_plan_ray_pose_view_preserves_row_strided_packet_slices(
     backend.body_blocks["body_pos_w"] = storage[:, 3:6]
     backend.body_blocks["body_quat_w"] = storage[:, 7:11]
     plan.refresh()
-    pose = plan.ray_pose_view("robot")
+    pose = plan.body_pose_view("robot")
 
     assert not pose.pos_w.is_contiguous()
     assert not pose.quat_w.is_contiguous()
@@ -1059,10 +1061,10 @@ def test_scene_plan_validates_body_field_requests_and_pose_reads(
         (SceneTensorReadSpec(entity="robot", body_names=("hip",), body_fields=("pos_w",)),),
     )
     with pytest.raises(RuntimeError, match="must be refreshed"):
-        plan.ray_pose_view("robot")
+        plan.body_pose_view("robot")
     plan.refresh()
     with pytest.raises(ValueError, match=r"fields \['quat_w'\] were not compiled"):
-        plan.ray_pose_view("robot")
+        plan.body_pose_view("robot")
     plan.close()
 
 

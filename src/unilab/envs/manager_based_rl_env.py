@@ -518,37 +518,75 @@ class ManagerBasedRlEnv(TorchEnv):
         # carrier's device now so the packed reset transaction uses that same
         # device after materialize.
         self._reset_state.declare_packed_reset_device(self.device)
-        self._load_managers()
-        self._mapped_obs_dims = self._validate_observation_mapping()
-        self._validate_substep_capabilities()
-        self._configure_action_control()
-        self.set_autoreset(cfg.auto_reset)
+        try:
+            self._load_managers()
+            self._mapped_obs_dims = self._validate_observation_mapping()
+            self._validate_substep_capabilities()
+            self._configure_action_control()
+            self.set_autoreset(cfg.auto_reset)
 
-        self._materialize_backend()
-        materialized_capabilities = self._backend.get_tensor_capabilities()
-        if not (
-            materialized_capabilities.packed_reset
-            and materialized_capabilities.device_reset_randomization
-        ):
-            raise NotImplementedError(
-                "backend does not declare the packed_reset capability required "
-                "by the packed reset contract: SimBackend.bind_packed_reset"
-            )
-        self._reset_state.declare_packed_reset_device(self.device)
-        if "startup" in self.event_manager.available_modes:
-            # Startup model-field DR uses the same public set_state transaction
-            # as reset DR. Materialize the backend first: adapters may make the
-            # packed reset boundary and model pools available only there.
-            # This remains a cold-path commit before read-plan binding/reset.
-            with self._reset_state.scoped_startup(self._all_env_rows):
-                self.event_manager.apply(
-                    mode="startup",
-                    env_ids=self._all_env_rows if self.event_manager.uses_startup_rows else None,
+            self._materialize_backend()
+            materialized_capabilities = self._backend.get_tensor_capabilities()
+            if not (
+                materialized_capabilities.packed_reset
+                and materialized_capabilities.device_reset_randomization
+            ):
+                raise NotImplementedError(
+                    "backend does not declare the packed_reset capability required "
+                    "by the packed reset contract: SimBackend.bind_packed_reset"
                 )
-        self._compile_tensor_read_plan()
-        self.observation_manager.bind_read_phase()
-        self.command_manager.bind_read_phase()
-        self._validate_manager_tensor_runtime()
+            self._reset_state.declare_packed_reset_device(self.device)
+            if "startup" in self.event_manager.available_modes:
+                # Startup model-field DR uses the same public set_state transaction
+                # as reset DR. Materialize the backend first: adapters may make the
+                # packed reset boundary and model pools available only there.
+                # This remains a cold-path commit before read-plan binding/reset.
+                with self._reset_state.scoped_startup(self._all_env_rows):
+                    self.event_manager.apply(
+                        mode="startup",
+                        env_ids=(
+                            self._all_env_rows if self.event_manager.uses_startup_rows else None
+                        ),
+                    )
+            self._compile_tensor_read_plan()
+            self.observation_manager.bind_read_phase()
+            self.command_manager.bind_read_phase()
+            self._validate_manager_tensor_runtime()
+        except BaseException as exc:
+            self._cleanup_failed_initialization(exc)
+            raise
+
+    def _cleanup_failed_initialization(self, error: BaseException) -> None:
+        """Release observation-owned tactile resources after constructor failure."""
+        cleanup_errors: list[Exception] = []
+        observation_manager = getattr(self, "observation_manager", None)
+        close_manager = getattr(observation_manager, "close", None)
+        if callable(close_manager):
+            try:
+                close_manager()
+            except Exception as exc:
+                cleanup_errors.append(exc)
+
+        for runtime in getattr(self, "_tactile_scan_runtimes", {}).values():
+            try:
+                runtime.close()
+            except Exception as exc:
+                cleanup_errors.append(exc)
+
+        scene = getattr(self, "scene", None)
+        read_plan = getattr(scene, "read_plan", None)
+        if read_plan is not None:
+            try:
+                read_plan.close()
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            scene.read_plan = None
+        add_note = getattr(error, "add_note", None)
+        if cleanup_errors and callable(add_note):
+            add_note(
+                "Constructor cleanup errors: "
+                + "; ".join(f"{type(exc).__name__}: {exc}" for exc in cleanup_errors)
+            )
 
     def _compile_tensor_read_plan(self) -> None:
         """Compile the scene's only packed tensor read phase."""
@@ -665,9 +703,11 @@ class ManagerBasedRlEnv(TorchEnv):
                         )
                     )
                 term = term_cfg.func
-                if getattr(term, "ray_pattern", None) is not None:
-                    # Ray terms already declared a pose-only body request above.
-                    # They must not also add the legacy four-field body-state set.
+                if getattr(term, "ray_pattern", None) is not None or getattr(
+                    term, "requires_full_scene_pose", False
+                ):
+                    # Ray and tactile geometry terms declare pose-only body reads
+                    # above; they must not add the legacy four-field body-state set.
                     continue
                 body_names = term_cfg.params.get("tensor_body_names")
                 if body_names is None:
@@ -691,20 +731,32 @@ class ManagerBasedRlEnv(TorchEnv):
                         "ManagerBasedRlEnv observation tensor read declaration "
                         f"'{name}' requires an entity_name parameter"
                     )
-                specs.append(SceneTensorReadSpec(entity=entity_name, body_names=tuple(body_names)))
+                body_fields = getattr(term, "tensor_body_fields", None)
+                specs.append(
+                    SceneTensorReadSpec(
+                        entity=entity_name,
+                        body_names=tuple(body_names),
+                        body_fields=(
+                            ("pos_w", "quat_w", "lin_vel_w", "ang_vel_w")
+                            if body_fields is None
+                            else tuple(body_fields)
+                        ),
+                    )
+                )
         return specs
 
     def _observation_ray_read_specs(self) -> list[SceneTensorReadSpec]:
-        """Collect pose-only blocks needed by tensor ray observations."""
+        """Collect pose-only blocks needed by ray and full-scene pose terms."""
         specs: list[SceneTensorReadSpec] = []
         requested_entities: set[str] = set()
         for group_name, terms in self.observation_manager.active_terms.items():
             for name in terms:
                 term_cfg = self.observation_manager.get_term_cfg(group_name, name)
                 ray_pattern = getattr(term_cfg.func, "ray_pattern", None)
-                if ray_pattern is None:
+                requires_scene_pose = getattr(term_cfg.func, "requires_full_scene_pose", False)
+                if ray_pattern is None and not requires_scene_pose:
                     continue
-                if not isinstance(ray_pattern, mdp.RayPatternCfg):
+                if ray_pattern is not None and not isinstance(ray_pattern, mdp.RayPatternCfg):
                     raise TypeError(
                         "ManagerBasedRlEnv ray declaration for observation term "
                         f"'{group_name}/{name}' must be RayPatternCfg; got "
