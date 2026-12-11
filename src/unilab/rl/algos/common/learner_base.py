@@ -356,6 +356,8 @@ class WholeCycleLearnerMixin(LearnerBaseMixin):
     _update_cycle_graph_cache_key: tuple[object, ...] | None
     _update_cycle_static_batch: dict[str, torch.Tensor] | None
     _update_cycle_graph_metric_values: torch.Tensor | None
+    _gradient_graph_hooks: tuple[Callable[[], None], ...] | None
+    _gradient_loss_flag: torch.Tensor
 
     @property
     def use_update_cycle(self) -> bool:
@@ -389,8 +391,70 @@ class WholeCycleLearnerMixin(LearnerBaseMixin):
         target_frequency: int,
         policy_before_critic: bool,
     ) -> tuple[object, ...]:
-        del large_batch, updates_per_step, policy_frequency, target_frequency, policy_before_critic
-        raise NotImplementedError
+        shapes = tuple((key, tuple(value.shape), value.dtype) for key, value in large_batch.items())
+        return (
+            updates_per_step,
+            policy_frequency,
+            target_frequency,
+            policy_before_critic,
+            shapes,
+        )
+
+    @staticmethod
+    def _read_metric_tensors(
+        names: tuple[str, ...],
+        tensors: tuple[torch.Tensor, ...],
+    ) -> dict[str, float]:
+        """Read metric tensors in one host transfer; read other values one by one."""
+        if not all(isinstance(tensor, torch.Tensor) for tensor in tensors):
+            return {name: float(tensor.item()) for name, tensor in zip(names, tensors, strict=True)}
+        values = torch.stack([tensor.detach().reshape(()) for tensor in tensors]).cpu().tolist()
+        return {name: float(value) for name, value in zip(names, values, strict=True)}
+
+    def _reset_update_cycle_graph(self) -> None:
+        """Invalidate captured storage after checkpoint or DP state changes."""
+        self._update_cycle_graph = None
+        self._update_cycle_graph_cache_key = None
+        self._update_cycle_static_batch = None
+        self._update_cycle_graph_metric_values = None
+        self._pending_actor_metric_values = None
+        self._pending_cycle_critic_metric_values = None
+        self._pending_cycle_metric_values = None
+
+    def set_gradient_graph_hooks(
+        self,
+        begin_capture: Callable[[], None],
+        end_capture: Callable[[], None],
+        before_replay: Callable[[], None],
+    ) -> None:
+        """Register instrumentation at the graph lifecycle boundaries.
+
+        Changing the hooks invalidates any captured whole-cycle graph.
+        """
+        hooks = (begin_capture, end_capture, before_replay)
+        if hooks != self._gradient_graph_hooks:
+            self._reset_update_cycle_graph()
+        self._gradient_graph_hooks = hooks
+
+    def _sync_loss_gradients(self, parameters: Iterable[torch.Tensor], loss: torch.Tensor) -> None:
+        """Piggyback loss validity on the existing CUDA gradient collective.
+
+        The sentinel is not an optimizer parameter or checkpoint field. Its
+        stable gradient address is reused by graph replay. Compatibility-tier
+        and GradScaler paths retain their existing synchronization behavior.
+        """
+        if (
+            self._gradient_sync is None
+            or self._device_type != "cuda"
+            or self._host_finite_checks
+            or self.scaler is not None
+        ):
+            self._sync_gradients(parameters)
+            return
+        sentinel = self._gradient_loss_flag
+        assert sentinel.grad is not None
+        sentinel.grad.copy_(torch.logical_not(torch.isfinite(loss.detach()).all()))
+        self._sync_gradients((*parameters, sentinel))
 
     def _whole_cycle_optimizers(self) -> tuple[optim.Optimizer, ...]:
         raise NotImplementedError
