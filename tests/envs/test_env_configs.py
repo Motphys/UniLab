@@ -317,8 +317,10 @@ def test_g1_motion_manager_ppo_resets_only_active_mask_in_one_owner_commit() -> 
         env.reset_buf.copy_(torch.tensor([True, False], device=env.device))
 
         assert torch.equal(env.reset_buf, torch.tensor([True, False], device=env.device))
-        env._reset_state.declare_packed_reset_device(env.device)
-        with env._reset_state.scoped_device_owner_tensor(env.reset_buf):
+        # The step owner opens one transaction for every row (046d84f7): reset
+        # rows keep their frame, and a clip wrap on any other row commits
+        # inside the same owner transaction.
+        with env._prepare_command_update():
             env.command_manager.compute(dt=0.0)
         env.command_manager.post_compute()
 
@@ -368,6 +370,15 @@ def test_g1_motion_manager_sac_clip_end_is_truncation() -> None:
         env.close()
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "unisim-core 2.9.3 mjwarp rejects a device-resident interval plan until the backend "
+        "has published its host cache after the previous tensor step, and awaiting the "
+        "public step receipt does not clear that flag; the read-phase interval event "
+        "therefore raises before its plan is applied (unilabsim/unisim#621)"
+    ),
+)
 def test_sac_g1_motion_mjwarp_dr_runtime_applies_reset_and_interval_dr() -> None:
     ensure_registries()
     _require_mjwarp_runtime()
@@ -968,7 +979,9 @@ def test_flashsac_motion_reset_publishes_call_graph_counts() -> None:
         state = env.step(torch.zeros((4, 29), dtype=torch.float32, device=env.device))
         env._compute_truncated = original_compute
         timing = state.info["timing"]
-        assert timing["reset_done_event_term_count"] == 0.0
+        # base_com, encoder_bias and foot_friction are the owner's reset-mode
+        # event terms (push_robot is interval mode and disabled on mjwarp).
+        assert timing["reset_done_event_term_count"] == 3.0
         assert timing["reset_done_command_term_count"] == 1.0
         assert timing["reset_done_manager_reset_count"] == 7.0
         assert timing["reset_done_observation_term_count"] == 19.0
