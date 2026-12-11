@@ -2570,7 +2570,6 @@ class Entity:
         self._finite_validation_recorder: Callable[[torch.Tensor], None] | None = None
         self._interval_operand_device_value: torch.device | None = None
         self._interval_root_body_ids_value: torch.Tensor | None = None
-        self._body_tensor_layouts: dict[tuple[str, ...], np.ndarray] = {}
         self._reset_state = reset_state
         self._reset_root_layout: RootStateLayout | None = None
         self._reset_root_layout_error: str | None = None
@@ -2913,28 +2912,6 @@ class Entity:
             result[field] = selected
         return EntityTensorStateView(**result)
 
-    def _require_tensor_sensors(
-        self, capability: str, device: str | torch.device
-    ) -> tuple[TensorLifecycleCapabilities, torch.device]:
-        resolved_device = torch.device(device)
-        capabilities = self._backend.get_tensor_capabilities()
-        if capabilities.execution not in {
-            TensorExecution.HOST_BRIDGE,
-            TensorExecution.DEVICE_RESIDENT,
-        }:
-            raise self._capability_error(
-                capability, f"tensor execution is {capabilities.execution}"
-            )
-        if not capabilities.sensor_views:
-            raise self._capability_error(capability, "named sensor views are unavailable")
-        if not torch_device_matches(capabilities.torch_devices, resolved_device):
-            raise ValueError(
-                f"Entity '{self.name}' tensor {capability} device {resolved_device} is "
-                f"unsupported on backend '{self._backend_type}'; "
-                f"accepted={capabilities.torch_devices}"
-            )
-        return capabilities, resolved_device
-
     @staticmethod
     def _validate_tensor_sensor(
         value: Any,
@@ -2979,151 +2956,6 @@ class Entity:
         if finite and not bool(torch.isfinite(value).all()):
             raise ValueError(f"Entity '{entity_name}' tensor sensor '{sensor_name}' has NaN or Inf")
         return value
-
-    def _sensor_tensor_view(
-        self,
-        sensor_name: str,
-        *,
-        capability: str,
-        device: torch.device,
-        expected_width: int | None,
-        context: str,
-    ) -> torch.Tensor:
-        try:
-            raw = self._backend.get_sensor_view(sensor_name, device=device)
-        except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
-            raise type(exc)(
-                f"Entity '{self.name}' {capability} '{context}' tensor sensor "
-                f"'{sensor_name}' read on backend '{self._backend_type}': {exc}"
-            ) from exc
-        return self._validate_tensor_sensor(
-            raw,
-            entity_name=self.name,
-            backend_type=self._backend_type,
-            sensor_name=sensor_name,
-            expected_width=expected_width,
-            num_envs=self._backend.num_envs,
-            device=device,
-        )
-
-    def sensor_tensor_views(
-        self,
-        device: str | torch.device,
-        names: Sequence[str],
-    ) -> EntityTensorSensorViews:
-        """Read explicit named backend sensors as validated Torch tensors.
-
-        Requests are explicit strings (not patterns), so callers resolve regex
-        selectors on their own cold path. This narrow direct path is for
-        single-name diagnostic or device-resident reads. Host-bridge Manager
-        execution must aggregate the same names into one packed read plan; it
-        must not call this method per term.
-        """
-        if isinstance(names, (str, bytes)):
-            raise TypeError(
-                f"Entity '{self.name}' tensor sensor names must be a sequence of strings"
-            )
-        sensor_names = tuple(names)
-        if not sensor_names:
-            raise ValueError(f"Entity '{self.name}' tensor sensor request is empty")
-        if any(not isinstance(name, str) or not name for name in sensor_names):
-            raise TypeError(f"Entity '{self.name}' tensor sensor names must be non-empty strings")
-        if len(set(sensor_names)) != len(sensor_names):
-            raise ValueError(
-                f"Entity '{self.name}' tensor sensor names must be unique: {sensor_names}"
-            )
-        capabilities, resolved_device = self._require_tensor_sensors("sensor views", device)
-        if capabilities.execution is TensorExecution.HOST_BRIDGE and len(sensor_names) > 1:
-            raise NotImplementedError(
-                f"Entity '{self.name}' multi-name host-bridge sensor reads require a "
-                "scene-owned packed host-bridge plan; direct per-name reads would "
-                "create scattered H2D transfers"
-            )
-        values = {
-            name: self._sensor_tensor_view(
-                name,
-                capability="sensor views",
-                device=resolved_device,
-                expected_width=None,
-                context="request",
-            )
-            for name in sensor_names
-        }
-        return EntityTensorSensorViews(names=sensor_names, values=values)
-
-    def body_tensor_view(
-        self,
-        device: str | torch.device,
-        body_names: Sequence[str] | None = None,
-    ) -> EntityTensorBodyStateView:
-        """Read explicit entity bodies as validated world-frame Torch state.
-
-        Body tensor reads consume the canonical backend ``track_*`` sensor
-        contract through the public ``SimBackend`` boundary. The direct API is
-        available for device-resident adapters with stable live views. CPU
-        host-bridge execution must aggregate the canonical names into one packed
-        scene plan before Manager term use.
-        """
-        if self._body_names is None:
-            raise self._capability_error(
-                "body tensor state", "body_names were not declared in EntityCfg"
-            )
-        declared = self._body_names
-        if body_names is None:
-            requested = declared
-        elif isinstance(body_names, (str, bytes)):
-            raise TypeError(f"Entity '{self.name}' tensor body names must be a sequence of strings")
-        else:
-            requested = tuple(body_names)
-            if any(not isinstance(name, str) or not name for name in requested):
-                raise TypeError(f"Entity '{self.name}' tensor body names must be non-empty strings")
-            if len(set(requested)) != len(requested):
-                raise ValueError(
-                    f"Entity '{self.name}' tensor body names must be unique: {requested}"
-                )
-            missing = [name for name in requested if name not in set(declared)]
-            if missing:
-                raise ValueError(
-                    f"Entity '{self.name}' tensor body names {missing} are not declared; "
-                    f"available={list(declared)}"
-                )
-        if not requested:
-            raise ValueError(f"Entity '{self.name}' tensor body request selected no bodies")
-
-        layout = self._body_tensor_layouts.get(requested)
-        if layout is None:
-            layout = self._resolve_ids("body tensor state", requested, self._backend.get_body_ids)
-            self._body_tensor_layouts[requested] = layout
-
-        capabilities, resolved_device = self._require_tensor_sensors("body tensor state", device)
-        if capabilities.execution is TensorExecution.HOST_BRIDGE:
-            raise NotImplementedError(
-                f"Entity '{self.name}' host-bridge body tensor reads require a "
-                "scene-owned packed host-bridge plan; direct per-field/per-body reads "
-                "would create scattered H2D transfers"
-            )
-        del layout
-
-        fields: dict[str, torch.Tensor] = {}
-        for field, prefix in _TENSOR_BODY_SENSOR_FIELDS:
-            stacked = [
-                self._sensor_tensor_view(
-                    prefix + body_name,
-                    capability="body tensor state",
-                    device=resolved_device,
-                    expected_width=_TENSOR_SENSOR_WIDTHS[field],
-                    context=f"body '{body_name}' {field}",
-                )
-                for body_name in requested
-            ]
-            fields[field] = torch.stack(stacked, dim=1)
-        return EntityTensorBodyStateView(
-            body_names=requested,
-            pos_w=fields["pos_w"],
-            quat_w=fields["quat_w"],
-            lin_vel_w=fields["lin_vel_w"],
-            ang_vel_w=fields["ang_vel_w"],
-        )
 
     def _resolve_ids(self, capability: str, names: tuple[str, ...], resolver) -> np.ndarray:
         try:
@@ -3705,7 +3537,8 @@ class Entity:
                 "joint position target",
                 "joint-to-actuator metadata was not materialized",
             )
-        local_joint_ids = self._normalize_local_joint_ids(
+        local_joint_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="joint position target",
         )
@@ -3832,7 +3665,7 @@ class Entity:
             raise self._capability_error(
                 capability, "joint-to-actuator metadata was not materialized"
             )
-        local_joint_ids = self._normalize_local_joint_ids(joint_ids, capability=capability)
+        local_joint_ids = self._normalize_local_ids("joint", joint_ids, capability=capability)
         actuator_ids = joint_to_actuator[local_joint_ids]
         if np.any(actuator_ids < 0):
             passive_names = [
@@ -3882,7 +3715,7 @@ class Entity:
                 "body-state copy",
                 "body_names were not declared in EntityCfg",
             )
-        local_ids = self._normalize_local_body_ids(body_ids, capability="body-state copy")
+        local_ids = self._normalize_local_ids("body", body_ids, capability="body-state copy")
         if local_ids.size == 0:
             raise ValueError(f"Entity '{self.name}' body-state copy selected no bodies")
         assert self._body_names is not None
@@ -4013,7 +3846,8 @@ class Entity:
                 "reset actuator-gain write",
                 "actuator_names were not declared in EntityCfg",
             )
-        local_ids = self._normalize_local_actuator_ids(
+        local_ids = self._normalize_local_ids(
+            "actuator",
             actuator_ids,
             capability="reset actuator-gain write",
         )
@@ -4043,7 +3877,8 @@ class Entity:
                 "reset actuator-gain write",
                 "actuator metadata or the env-owned reset transaction was not materialized",
             )
-        local_ids = self._normalize_local_actuator_ids(
+        local_ids = self._normalize_local_ids(
+            "actuator",
             actuator_ids,
             capability="reset actuator-gain write",
         )
@@ -4071,7 +3906,8 @@ class Entity:
                 "reset actuator-gain write",
                 "actuator metadata or the env-owned reset transaction was not materialized",
             )
-        local_ids = self._normalize_local_actuator_ids(
+        local_ids = self._normalize_local_ids(
+            "actuator",
             actuator_ids,
             capability="reset actuator-gain write",
         )
@@ -4299,10 +4135,10 @@ class Entity:
         if kind == "geom":
             if self._geom_ids is None:
                 raise self._capability_error(term_name, "geom names were not declared")
-            local_ids = self._normalize_local_geom_ids(ids, capability=term_name)
+            local_ids = self._normalize_local_ids("geom", ids, capability=term_name)
             model_ids = self._geom_ids[local_ids]
         else:
-            local_ids = self._normalize_local_joint_ids(ids, capability=term_name)
+            local_ids = self._normalize_local_ids("joint", ids, capability=term_name)
             model_ids = self._materialize_joint_model_dof_ids()[local_ids]
         if local_ids.size == 0:
             raise ValueError(f"Entity '{self.name}' {term_name} selected no {kind}s")
@@ -4358,7 +4194,8 @@ class Entity:
                 "EntityScene was materialized without an env-owned reset transaction",
             )
         model_dof_ids = self._materialize_joint_model_dof_ids()
-        local_ids = self._normalize_local_joint_ids(
+        local_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="reset joint-armature write",
         )
@@ -4385,7 +4222,8 @@ class Entity:
                 "EntityScene was materialized without an env-owned reset transaction",
             )
         model_dof_ids = self._materialize_joint_model_dof_ids()
-        local_ids = self._normalize_local_joint_ids(
+        local_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="reset joint-armature write",
         )
@@ -4417,7 +4255,8 @@ class Entity:
                 "EntityScene was materialized without an env-owned reset transaction",
             )
         model_dof_ids = self._materialize_joint_model_dof_ids()
-        local_ids = self._normalize_local_joint_ids(
+        local_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="reset joint-armature write",
         )
@@ -4441,7 +4280,8 @@ class Entity:
                 "reset geom-friction write",
                 "geom metadata or the env-owned reset transaction was not materialized",
             )
-        local_ids = self._normalize_local_geom_ids(
+        local_ids = self._normalize_local_ids(
+            "geom",
             geom_ids,
             capability="reset geom-friction write",
         )
@@ -4467,7 +4307,8 @@ class Entity:
                 "reset geom-friction write",
                 "geom metadata or the env-owned reset transaction was not materialized",
             )
-        local_ids = self._normalize_local_geom_ids(
+        local_ids = self._normalize_local_ids(
+            "geom",
             geom_ids,
             capability="reset geom-friction write",
         )
@@ -4498,7 +4339,8 @@ class Entity:
                 "reset geom-friction write",
                 "geom metadata or the env-owned reset transaction was not materialized",
             )
-        local_ids = self._normalize_local_geom_ids(
+        local_ids = self._normalize_local_ids(
+            "geom",
             geom_ids,
             capability="reset geom-friction write",
         )
@@ -4880,7 +4722,7 @@ class Entity:
                 "interval body wrench",
                 "body_names were not declared in EntityCfg",
             )
-        local_ids = self._normalize_local_body_ids(body_ids, capability="interval body wrench")
+        local_ids = self._normalize_local_ids("body", body_ids, capability="interval body wrench")
         if local_ids.size == 0:
             raise ValueError(f"Entity '{self.name}' interval body wrench selected no bodies")
         try:
@@ -5100,7 +4942,8 @@ class Entity:
                 "reset joint-state write",
                 "joint_names were not declared in EntityCfg",
             )
-        local_joint_ids = self._normalize_local_joint_ids(
+        local_joint_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="reset joint-state write",
         )
@@ -5146,7 +4989,8 @@ class Entity:
             )
         if self._physical_entity is not None:
             raise NotImplementedError("mask reset does not support mapped entity joint writes")
-        local_joint_ids = self._normalize_local_joint_ids(
+        local_joint_ids = self._normalize_local_ids(
+            "joint",
             joint_ids,
             capability="reset joint-state write",
         )
@@ -5211,7 +5055,7 @@ class Entity:
                 capability,
                 "body_names were not declared in EntityCfg",
             )
-        local_ids = self._normalize_local_body_ids(body_ids, capability=capability)
+        local_ids = self._normalize_local_ids("body", body_ids, capability=capability)
         if local_ids.size == 0:
             raise ValueError(f"Entity '{self.name}' {capability} selected no bodies")
         return self._reset_state, local_ids, self._body_ids[local_ids]
@@ -5250,135 +5094,46 @@ class Entity:
         self._joint_model_dof_ids = resolved
         return resolved
 
-    def _normalize_local_body_ids(
+    def _normalize_local_ids(
         self,
-        body_ids: np.ndarray | Sequence[int] | slice | None,
+        kind: str,
+        values: np.ndarray | Sequence[int] | torch.Tensor | slice | None,
         *,
         capability: str,
     ) -> np.ndarray:
-        if body_ids is None:
-            ids = np.arange(self.num_bodies, dtype=np.intp)
-        elif isinstance(body_ids, slice):
-            ids = np.arange(self.num_bodies, dtype=np.intp)[body_ids]
+        """Validate local indices of one kind: body, joint, geom, or actuator.
+
+        Only the requested kind's count is read: an entity without that
+        namespace declared raises its capability error, as before.
+        """
+        plural = {"body": "bodies", "joint": "joints", "geom": "geoms", "actuator": "actuators"}[
+            kind
+        ]
+        count = getattr(self, f"num_{plural}")
+        if values is None:
+            ids = np.arange(count, dtype=np.intp)
+        elif isinstance(values, slice):
+            ids = np.arange(count, dtype=np.intp)[values]
         else:
-            raw = np.asarray(body_ids)
+            raw = np.asarray(values)
             if (
                 raw.ndim != 1
                 or not np.issubdtype(raw.dtype, np.integer)
                 or np.issubdtype(raw.dtype, np.bool_)
             ):
                 raise TypeError(
-                    f"Entity '{self.name}' {capability} body_ids must be a 1-D integer "
+                    f"Entity '{self.name}' {capability} {kind}_ids must be a 1-D integer "
                     "array or slice"
                 )
             ids = np.asarray(raw, dtype=np.intp)
-        if np.any(ids < 0) or np.any(ids >= self.num_bodies):
+        if np.any(ids < 0) or np.any(ids >= count):
             raise IndexError(
-                f"Entity '{self.name}' {capability} body_ids out of range for "
-                f"{self.num_bodies} bodies: {ids.tolist()}"
+                f"Entity '{self.name}' {capability} {kind}_ids out of range for "
+                f"{count} {plural}: {ids.tolist()}"
             )
         if np.unique(ids).size != ids.size:
             raise ValueError(
-                f"Entity '{self.name}' {capability} body_ids contain duplicates: {ids.tolist()}"
-            )
-        return ids
-
-    def _normalize_local_joint_ids(
-        self,
-        joint_ids: np.ndarray | Sequence[int] | torch.Tensor | slice | None,
-        *,
-        capability: str,
-    ) -> np.ndarray:
-        if joint_ids is None:
-            ids = np.arange(self.num_joints, dtype=np.intp)
-        elif isinstance(joint_ids, slice):
-            ids = np.arange(self.num_joints, dtype=np.intp)[joint_ids]
-        else:
-            raw = np.asarray(joint_ids)
-            if (
-                raw.ndim != 1
-                or not np.issubdtype(raw.dtype, np.integer)
-                or np.issubdtype(raw.dtype, np.bool_)
-            ):
-                raise TypeError(
-                    f"Entity '{self.name}' {capability} joint_ids must be a 1-D integer "
-                    "array or slice"
-                )
-            ids = np.asarray(raw, dtype=np.intp)
-        if np.any(ids < 0) or np.any(ids >= self.num_joints):
-            raise IndexError(
-                f"Entity '{self.name}' {capability} joint_ids out of range for "
-                f"{self.num_joints} joints: {ids.tolist()}"
-            )
-        if np.unique(ids).size != ids.size:
-            raise ValueError(
-                f"Entity '{self.name}' {capability} joint_ids contain duplicates: {ids.tolist()}"
-            )
-        return ids
-
-    def _normalize_local_geom_ids(
-        self,
-        geom_ids: np.ndarray | Sequence[int] | torch.Tensor | slice | None,
-        *,
-        capability: str,
-    ) -> np.ndarray:
-        if geom_ids is None:
-            ids = np.arange(self.num_geoms, dtype=np.intp)
-        elif isinstance(geom_ids, slice):
-            ids = np.arange(self.num_geoms, dtype=np.intp)[geom_ids]
-        else:
-            raw = np.asarray(geom_ids)
-            if (
-                raw.ndim != 1
-                or not np.issubdtype(raw.dtype, np.integer)
-                or np.issubdtype(raw.dtype, np.bool_)
-            ):
-                raise TypeError(
-                    f"Entity '{self.name}' {capability} geom_ids must be a 1-D integer "
-                    "array or slice"
-                )
-            ids = np.asarray(raw, dtype=np.intp)
-        if np.any(ids < 0) or np.any(ids >= self.num_geoms):
-            raise IndexError(
-                f"Entity '{self.name}' {capability} geom_ids out of range for "
-                f"{self.num_geoms} geoms: {ids.tolist()}"
-            )
-        if np.unique(ids).size != ids.size:
-            raise ValueError(
-                f"Entity '{self.name}' {capability} geom_ids contain duplicates: {ids.tolist()}"
-            )
-        return ids
-
-    def _normalize_local_actuator_ids(
-        self,
-        actuator_ids: np.ndarray | Sequence[int] | slice | None,
-        *,
-        capability: str,
-    ) -> np.ndarray:
-        if actuator_ids is None:
-            ids = np.arange(self.num_actuators, dtype=np.intp)
-        elif isinstance(actuator_ids, slice):
-            ids = np.arange(self.num_actuators, dtype=np.intp)[actuator_ids]
-        else:
-            raw = np.asarray(actuator_ids)
-            if (
-                raw.ndim != 1
-                or not np.issubdtype(raw.dtype, np.integer)
-                or np.issubdtype(raw.dtype, np.bool_)
-            ):
-                raise TypeError(
-                    f"Entity '{self.name}' {capability} actuator_ids must be a 1-D "
-                    "integer array or slice"
-                )
-            ids = np.asarray(raw, dtype=np.intp)
-        if np.any(ids < 0) or np.any(ids >= self.num_actuators):
-            raise IndexError(
-                f"Entity '{self.name}' {capability} actuator_ids out of range for "
-                f"{self.num_actuators} actuators: {ids.tolist()}"
-            )
-        if np.unique(ids).size != ids.size:
-            raise ValueError(
-                f"Entity '{self.name}' {capability} actuator_ids contain duplicates: {ids.tolist()}"
+                f"Entity '{self.name}' {capability} {kind}_ids contain duplicates: {ids.tolist()}"
             )
         return ids
 

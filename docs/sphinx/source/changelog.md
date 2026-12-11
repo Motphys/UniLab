@@ -13,6 +13,33 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Removed / 移除
+
+- Removed the entity-level `Entity.body_tensor_view` and
+  `Entity.sensor_tensor_views`. They duplicated the scene read plan's methods of
+  the same name and had no caller inside UniLab; Manager terms read body state
+  and named sensors through `scene.read_plan.body_tensor_view` and
+  `scene.read_plan.sensor_tensor_views`, which are unchanged.
+  `Entity.joint_tensor_view` is unchanged. Also removed the unused
+  `unilab.training.setup_logger` re-export and the unused
+  `unilab.training.tensor_runtime.resolve_inference_slot_capacity` /
+  `resolve_collector_metrics_interval`; `training.inference_slot_capacity` and
+  `training.collector_metrics_interval` are still resolved by
+  `resolve_runtime_settings`
+  ([#2710](https://github.com/unilabsim/UniLab/issues/2710)).
+- 移除 Entity 级的 `Entity.body_tensor_view` 与 `Entity.sensor_tensor_views`。
+  它们与 scene read plan 上的同名方法重复，UniLab 内没有调用方；Manager term
+  通过 `scene.read_plan.body_tensor_view` 和
+  `scene.read_plan.sensor_tensor_views` 读取 body 状态与命名传感器，这两个方法
+  不变。`Entity.joint_tensor_view` 不变。同时移除无人使用的
+  `unilab.training.setup_logger` 再导出，以及无人使用的
+  `unilab.training.tensor_runtime.resolve_inference_slot_capacity` /
+  `resolve_collector_metrics_interval`；`training.inference_slot_capacity` 与
+  `training.collector_metrics_interval` 仍由 `resolve_runtime_settings` 解析
+  （[#2710](https://github.com/unilabsim/UniLab/issues/2710)）。
+
 ## 1.6.7 (2026-12-11)
 
 ### Removed / 移除
