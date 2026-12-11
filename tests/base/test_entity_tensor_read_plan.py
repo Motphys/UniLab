@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from types import MethodType, SimpleNamespace
+from types import MappingProxyType, MethodType, SimpleNamespace
 from typing import cast
 
 import numpy as np
@@ -25,7 +25,9 @@ from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 from unilab.base.entity import (
     EntityCfg,
     EntityScene,
+    EntitySiteFrames,
     SceneBodyPairContactReadSpec,
+    SceneTensorReadPlan,
     SceneTensorReadSpec,
 )
 
@@ -1134,3 +1136,83 @@ def test_scene_plan_fails_closed_on_missing_entities_names_and_capabilities() ->
     )
     with pytest.raises(NotImplementedError, match="in-process packed host bridge"):
         _scene(scattered).compile_tensor_reads("cpu", _specs())
+
+
+def test_site_state_reads_owning_bodies_from_each_packet_fields_own_axis() -> None:
+    """A pose-only body request keeps an entity out of the narrower velocity axes.
+
+    Camera images declare ``(pos_w, quat_w)`` only for every entity with bodies,
+    so ``robot/hand`` sits at a different row (or none) in the velocity packets
+    than in the pose packets. The site state must select each field's rows on
+    that field's axis instead of reusing the pose rows everywhere.
+    """
+    frames = EntitySiteFrames(
+        site_names=("gripper",),
+        body_names=("hand",),
+        pos=torch.tensor([[0.0, 0.0, 0.1]]),
+        quat=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
+        static=torch.tensor([False]),
+    )
+    owner = SimpleNamespace(
+        data=SimpleNamespace(site_frames=lambda device: frames, _arm_site_state=lambda: None)
+    )
+    plan = SceneTensorReadPlan.__new__(SceneTensorReadPlan)
+    plan._entities = {"robot": owner}
+    plan._device = torch.device("cpu")
+    plan._packet_body_blocks = True
+    plan._packet_body_axes = MappingProxyType(
+        {
+            "body_pos_w": ("box/box", "robot/link1", "robot/hand"),
+            "body_quat_w": ("box/box", "robot/link1", "robot/hand"),
+            "body_lin_vel_w": ("box/box", "robot/hand"),
+            "body_ang_vel_w": ("box/box", "robot/hand"),
+        }
+    )
+    layout = plan._compile_site_layout("robot", ("gripper",), packet_body_blocks=True)
+    assert layout.parents == ("hand",)
+
+    def block(rows: int, width: int, values: tuple[float, ...]) -> torch.Tensor:
+        """Return one packed packet field of ``(num_envs, rows * width)``."""
+        return torch.tensor([values] * 2, dtype=torch.float32).reshape(2, rows * width)
+
+    plan._packet = MappingProxyType(
+        {
+            "body_pos_w": block(3, 3, (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)),
+            "body_quat_w": block(3, 4, tuple(float(value) for value in range(12))),
+            "body_lin_vel_w": block(2, 3, (10.0, 11.0, 12.0, 13.0, 14.0, 15.0)),
+            "body_ang_vel_w": block(2, 3, (20.0, 21.0, 22.0, 23.0, 24.0, 25.0)),
+        }
+    )
+    fields = plan._site_parent_fields(layout)
+
+    torch.testing.assert_close(fields["pos_w"], torch.tensor([[[7.0, 8.0, 9.0]]] * 2))
+    torch.testing.assert_close(fields["quat_w"], torch.tensor([[[8.0, 9.0, 10.0, 11.0]]] * 2))
+    torch.testing.assert_close(fields["lin_vel_w"], torch.tensor([[[13.0, 14.0, 15.0]]] * 2))
+    torch.testing.assert_close(fields["ang_vel_w"], torch.tensor([[[23.0, 24.0, 25.0]]] * 2))
+
+
+def test_site_layout_refuses_owning_bodies_missing_from_a_packet_field() -> None:
+    frames = EntitySiteFrames(
+        site_names=("gripper",),
+        body_names=("hand",),
+        pos=torch.zeros((1, 3)),
+        quat=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
+        static=torch.tensor([False]),
+    )
+    owner = SimpleNamespace(
+        data=SimpleNamespace(site_frames=lambda device: frames, _arm_site_state=lambda: None)
+    )
+    plan = SceneTensorReadPlan.__new__(SceneTensorReadPlan)
+    plan._entities = {"robot": owner}
+    plan._device = torch.device("cpu")
+    plan._packet_body_axes = MappingProxyType(
+        {
+            "body_pos_w": ("robot/hand",),
+            "body_quat_w": ("robot/hand",),
+            "body_lin_vel_w": ("box/box",),
+            "body_ang_vel_w": ("robot/hand",),
+        }
+    )
+
+    with pytest.raises(ValueError, match="'body_lin_vel_w'"):
+        plan._compile_site_layout("robot", ("gripper",), packet_body_blocks=True)

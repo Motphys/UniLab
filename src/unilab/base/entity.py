@@ -401,7 +401,13 @@ class _SitePhaseLayout:
     frames: EntitySiteFrames
     parents: tuple[str, ...]
     rows: torch.Tensor
-    axis_rows: torch.Tensor | None
+    axis_rows: tuple[torch.Tensor, ...]
+    """Rows of ``parents`` in each body packet field's own axis, in ``_TENSOR_BODY_FIELD_ORDER``.
+
+    Empty when no owning body moves. The packet axes differ per field: a
+    pose-only body request keeps an entity out of the velocity packets.
+    """
+
     static: torch.Tensor | None
 
 
@@ -684,19 +690,18 @@ class SceneTensorReadPlan:
                 if not is_static
             )
         )
-        axis_rows = None
+        axis_rows: tuple[torch.Tensor, ...] = ()
         if parents and packet_body_blocks:
-            axis = self._packet_body_axes[_TENSOR_BODY_PACKET_FIELDS["pos_w"]]
-            positions = {name: index for index, name in enumerate(axis)}
             qualified = [_packet_body_name(entity_name, name) for name in parents]
-            missing = [name for name in qualified if name not in positions]
-            if missing:
-                raise ValueError(
-                    f"Entity '{entity_name}' site owning bodies {missing} were not compiled "
-                    f"into the packed body read; compiled={list(axis)}"
+            # A pose-only body request (camera images) leaves an entity out of
+            # the velocity packet axes, so every field has its own row set.
+            axis_rows = tuple(
+                self._site_parent_axis_rows(
+                    entity_name, qualified, self._packet_body_axes[packet_name], packet_name
                 )
-            axis_rows = torch.tensor(
-                [positions[name] for name in qualified], dtype=torch.int64, device=self._device
+                for packet_name in (
+                    _TENSOR_BODY_PACKET_FIELDS[field] for field in _TENSOR_BODY_FIELD_ORDER
+                )
             )
         return _SitePhaseLayout(
             frames=frames,
@@ -711,6 +716,21 @@ class SceneTensorReadPlan:
             ),
             axis_rows=axis_rows,
             static=frames.static.unsqueeze(1) if any(static) else None,
+        )
+
+    def _site_parent_axis_rows(
+        self, entity_name: str, qualified: list[str], axis: tuple[str, ...], packet_name: str
+    ) -> torch.Tensor:
+        """Return the rows of qualified site owning bodies in one packet field's body axis."""
+        positions = {name: index for index, name in enumerate(axis)}
+        missing = [name for name in qualified if name not in positions]
+        if missing:
+            raise ValueError(
+                f"Entity '{entity_name}' site owning bodies {missing} were not compiled "
+                f"into the packed body read '{packet_name}'; compiled={list(axis)}"
+            )
+        return torch.tensor(
+            [positions[name] for name in qualified], dtype=torch.int64, device=self._device
         )
 
     def _current_packet_value(self, name: str) -> torch.Tensor | None:
@@ -842,13 +862,13 @@ class SceneTensorReadPlan:
         """Gather the owning bodies' four link-state blocks from the phase packet."""
         if self._packet_body_blocks:
             fields: dict[str, torch.Tensor] = {}
-            for field in _TENSOR_BODY_FIELD_ORDER:
+            for field, rows in zip(_TENSOR_BODY_FIELD_ORDER, layout.axis_rows, strict=True):
                 packet_name = _TENSOR_BODY_PACKET_FIELDS[field]
                 axis = self._packet_body_axes[packet_name]
                 block = self._packet[packet_name].unflatten(
                     1, (len(axis), _TENSOR_SENSOR_WIDTHS[field])
                 )
-                fields[field] = block.index_select(1, cast(torch.Tensor, layout.axis_rows))
+                fields[field] = block.index_select(1, rows)
             return fields
         return {
             field: torch.stack([self._packet[prefix + name] for name in layout.parents], dim=1)
