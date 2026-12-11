@@ -242,6 +242,26 @@ def test_deferred_command_metrics_drain_without_reset_on_boundary(fake_env: Fake
     assert command.publish_pending_reset_metrics() == {}
 
 
+def test_deferred_command_metrics_allocated_in_rollout_drain_outside_it(
+    fake_env: FakeEnv,
+) -> None:
+    """Pending sums first allocated under ``torch.inference_mode()`` drain at close (#2700)."""
+    setattr(fake_env, "defer_finite_validation", True)
+    command = DummyCommand(DummyCommandCfg(resampling_time_range=(1.0, 1.0)), fake_env)
+    setattr(fake_env, "step_counter", 1)
+
+    # rsl_rl wraps the rollout in inference mode, so the first runtime reset
+    # allocates the pending accumulator inside that context.
+    with torch.inference_mode():
+        assert command.reset(torch.tensor([1], dtype=torch.int64)) == {}
+    assert not command._pending_metric_sums["error"].is_inference()
+
+    # env.close() drains at a host boundary outside inference mode.
+    extras = command.publish_pending_reset_metrics()
+    assert extras["error"] == pytest.approx(1.0)
+    assert command.publish_pending_reset_metrics() == {}
+
+
 def test_command_reset_rejects_out_of_range_env_ids(fake_env: FakeEnv) -> None:
     manager = CommandManager({"goal": DummyCommandCfg(resampling_time_range=(1.0, 1.0))}, fake_env)
     with pytest.raises(ValueError, match="CommandManager.reset"):
