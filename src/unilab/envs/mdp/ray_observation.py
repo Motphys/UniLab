@@ -453,9 +453,9 @@ class RayScan(ManagerTermBase):
                         f"RayScan caster '{self.ray_pattern.caster}' does not support "
                         "tensor hit points"
                     )
-                if self.ray_pattern.sync_geometry and not (
-                    capabilities.supports_geometry_sync
-                    and capabilities.supports_tensor_geometry_sync
+                if (
+                    self.ray_pattern.sync_geometry
+                    and not capabilities.supports_tensor_geometry_sync
                 ):
                     raise NotImplementedError(
                         f"RayScan caster '{self.ray_pattern.caster}' does not support "
