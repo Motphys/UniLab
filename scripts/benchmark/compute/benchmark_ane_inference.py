@@ -31,6 +31,8 @@ from scripts.benchmark.core import (
     bench_callable,
     mlp_param_count,
     print_mlp_table,
+    safe_envs_per_sec,
+    save_mlp_plots,
     trimmed_mean,
 )
 from unilab.utils.device import get_device_info_dict, get_device_info_line
@@ -45,14 +47,6 @@ else:
 import numpy as np
 import torch
 
-try:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-except Exception:
-    plt = None
-
 # Model config aligned with locomotion tasks (Go1/Go2/G1 style policy)
 DEFAULT_OBS_DIM = 48
 DEFAULT_ACTION_DIM = 12
@@ -61,14 +55,6 @@ DEFAULT_ENV_NUM_POW_MIN = 8
 DEFAULT_ENV_NUM_POW_MAX = 15
 
 _OBS_CLIP_LOW, _OBS_CLIP_HIGH = -3.0, 3.0
-_MIN_MEAN_SEC = 1e-12
-
-
-def _safe_envs_per_sec(env_num: int, mean_sec: float) -> float:
-    if mean_sec is None or mean_sec <= 0 or env_num <= 0:
-        return 0.0
-    mean_sec = max(mean_sec, _MIN_MEAN_SEC)
-    return env_num / mean_sec
 
 
 # 测 5 次，去掉最小、最大各 1 个，对中间 3 个取平均
@@ -169,81 +155,8 @@ def run_ane(
         std_sec=std_sec,
         min_sec=min(elapsed),
         max_sec=max(elapsed),
-        envs_per_sec=_safe_envs_per_sec(env_num, mean_sec),
+        envs_per_sec=safe_envs_per_sec(env_num, mean_sec),
     )
-
-
-def save_plots(
-    records: List[MLPBenchRecord],
-    plot_dir: Path,
-    file_prefix: str,
-) -> List[str]:
-    if plt is None or not records:
-        return []
-    plot_dir.mkdir(parents=True, exist_ok=True)
-    saved: List[str] = []
-
-    backends = sorted({r.backend for r in records})
-    env_nums = sorted({r.env_num for r in records})
-
-    _min_time_ms = 1e-9
-    _min_throughput = 1e-6
-
-    # 1) Mean time (ms) vs env_num
-    fig1, ax1 = plt.subplots(figsize=(10, 6))
-    for backend in backends:
-        subset = sorted(
-            [r for r in records if r.backend == backend],
-            key=lambda x: x.env_num,
-        )
-        if not subset:
-            continue
-        x = [r.env_num for r in subset]
-        y = [max(_min_time_ms, r.mean_sec * 1000.0) for r in subset]
-        ax1.plot(x, y, marker="o", label=backend)
-    ax1.set_title(f"MLP inference time (ms) vs env_num\n{get_device_info_line()}")
-    ax1.set_xlabel("env_num")
-    ax1.set_ylabel("Mean time (ms)")
-    ax1.set_xscale("log", base=2)
-    ax1.set_yscale("log")
-    ax1.set_xticks(env_nums)
-    ax1.set_xticklabels([str(v) for v in env_nums])
-    ax1.grid(True, alpha=0.3)
-    ax1.legend()
-    fig1.tight_layout()
-    out1 = plot_dir / f"{file_prefix}_time_ms.png"
-    fig1.savefig(out1, dpi=150)
-    plt.close(fig1)
-    saved.append(str(out1.resolve()))
-
-    # 2) Throughput (envs/s) vs env_num
-    fig2, ax2 = plt.subplots(figsize=(10, 6))
-    for backend in backends:
-        subset = sorted(
-            [r for r in records if r.backend == backend],
-            key=lambda x: x.env_num,
-        )
-        if not subset:
-            continue
-        x = [r.env_num for r in subset]
-        y = [max(_min_throughput, r.envs_per_sec) for r in subset]
-        ax2.plot(x, y, marker="o", label=backend)
-    ax2.set_title(f"MLP inference throughput (envs/s) vs env_num\n{get_device_info_line()}")
-    ax2.set_xlabel("env_num")
-    ax2.set_ylabel("Envs per second")
-    ax2.set_xscale("log", base=2)
-    ax2.set_yscale("log")
-    ax2.set_xticks(env_nums)
-    ax2.set_xticklabels([str(v) for v in env_nums])
-    ax2.grid(True, alpha=0.3)
-    ax2.legend()
-    fig2.tight_layout()
-    out2 = plot_dir / f"{file_prefix}_throughput.png"
-    fig2.savefig(out2, dpi=150)
-    plt.close(fig2)
-    saved.append(str(out2.resolve()))
-
-    return saved
 
 
 def main() -> None:
@@ -402,7 +315,12 @@ def main() -> None:
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     plot_dir = Path(args.plot_dir) if args.plot_dir else out_path.resolve().parent
-    plot_files = save_plots(all_records, plot_dir=plot_dir, file_prefix=out_path.stem)
+    plot_files = save_mlp_plots(
+        all_records,
+        plot_dir=plot_dir,
+        file_prefix=out_path.stem,
+        device_info=get_device_info_line(),
+    )
 
     n_params = mlp_param_count(args.obs_dim, args.action_dim, hidden_dims)
     payload = {
