@@ -22,7 +22,7 @@ repo facts.
 - RL internal layering guard: `tests/test_library_import_boundary.py`
 - Sim2Sim snapshot/validation: `src/unilab/utils/sim2sim.py`
 - Training helpers: `src/unilab/training/run.py`
-- Config schema: `src/unilab/structured_configs.py`
+- Owner YAMLs: `src/unilab/conf/`
 - Developer standard: {doc}`1-architecture/1-overview`
 - High-risk areas: see the repo-root `AGENTS.md`.
 

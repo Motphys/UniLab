@@ -93,6 +93,22 @@ def build_playback_config(args: Any, *, num_envs: int = 1) -> PlaybackConfig:
     )
 
 
+def policy_playback_config(cfg: DictConfig) -> PlaybackConfig:
+    """Build the flat-observation policy playback request shared by the PPO and APPO entries."""
+    return PlaybackConfig(
+        task=str(cfg.training.task_name),
+        load_run=str(cfg.algo.load_run),
+        checkpoint=normalize_checkpoint_value(
+            OmegaConf.select(cfg, "algo.checkpoint", default=None)
+        ),
+        action_mode="policy",
+        policy_obs_mode="flat",
+        algo_log_name=str(cfg.algo.algo_log_name),
+        log_root=None,
+        num_envs=cfg.training.play_env_num,
+    )
+
+
 @dataclass
 class PlaybackControls:
     """Viewer-independent playback control state."""

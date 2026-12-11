@@ -13,7 +13,7 @@ binary.
 
 ## Prerequisites
 
-- Python `>=3.10,<3.14` and `uv`.
+- Python `>=3.11,<3.14` and `uv`.
 - Linux: a C++20 toolchain and development packages:
 
   ```bash

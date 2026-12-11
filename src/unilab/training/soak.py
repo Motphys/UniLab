@@ -55,13 +55,6 @@ class SoakFailureError(RuntimeError):
     """Raised when a supervised soak violates a fail-closed condition."""
 
 
-def _read_int(path: Path) -> int | None:
-    try:
-        return int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
-
-
 def _proc_dir(pid: int) -> Path:
     return Path("/proc") / str(pid)
 

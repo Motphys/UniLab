@@ -8,7 +8,7 @@
 
 IsaacGym (NVIDIA Preview 4) is an end-of-life GPU physics simulator from NVIDIA
 that only supports Python 3.6-3.8. The UniLab main environment requires
-Python >= 3.10, so IsaacGym cannot be installed into it; it is used through an
+Python >= 3.11, so IsaacGym cannot be installed into it; it is used through an
 external, standalone Python 3.8 environment located purely via environment
 variables, with no machine-local paths written into the repository.
 

@@ -172,6 +172,23 @@ def is_viser_play_render_mode(play_render_mode: str | None) -> bool:
     return play_render_mode is not None and str(play_render_mode).strip().lower() == "viser"
 
 
+def run_viser_playback_if_selected(session: Any, cfg: DictConfig, *, entrypoint: str) -> bool:
+    """Run browser-based viser playback when the configured render mode selects it.
+
+    ``viser`` renders through the shared MuJoCo playback shell instead of a
+    backend-native renderer and records no video. The call blocks until Ctrl+C.
+    Returns ``True`` when playback ran, so the caller skips its own render path.
+    The viser scene module is imported lazily: it binds the optional ``mujoco``
+    package, which non-MuJoCo-shell training environments do not install.
+    """
+    if not is_viser_play_render_mode(getattr(cfg.training, "play_render_mode", "auto")):
+        return False
+    from unilab.visualization.viser_playback import run_viser_playback_from_cfg
+
+    run_viser_playback_from_cfg(session, cfg, entrypoint=entrypoint)
+    return True
+
+
 def should_run_playback(*, play_only: bool, no_play: bool, play_render_mode: str | None) -> bool:
     """Return whether train/eval should enter playback for the configured mode."""
     if is_viser_play_render_mode(play_render_mode):
