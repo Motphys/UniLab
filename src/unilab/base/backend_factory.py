@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import unisim
 from unisim.backend.base import SimBackend, TensorExecution, validate_torch_device
-from unisim.support import get_tensor_platform_profiles
+from unisim.capabilities.inventory import get_tensor_platform_profiles
 
 from unilab.assets.hub import ensure_robot_assets_for_paths, resolve_superdex_robot_asset
 from unilab.base.process_device import bind_genesis_process_device, unisim_adapter_name

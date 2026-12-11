@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from omegaconf import OmegaConf
-from unisim.entities import EntityVariantBinding, SceneEntitySpec
+from unisim.scene.entities import EntityVariantBinding, SceneEntitySpec
 
 from tests.envs.test_multi_entity_consumer import build_fixture_cfg
 from unilab.base import backend_factory
