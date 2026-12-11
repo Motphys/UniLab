@@ -14,11 +14,18 @@ from unilab.base.contracts.env import (
     SupportsAlgoCapabilitiesProtocol,
     SupportsBackendDiagnosticsProtocol,
     SupportsCompletionReceiptsProtocol,
+    SupportsObsImageSpecProtocol,
     get_algo_capabilities,
     get_backend_runtime_diagnostics,
+    get_obs_image_spec,
     get_produces_completion_receipts,
 )
-from unilab.base.contracts.observations import get_obs_dims, split_obs_dict
+from unilab.base.contracts.observations import (
+    ImageTermLayout,
+    get_obs_dims,
+    image_from_flat,
+    split_obs_dict,
+)
 from unilab.base.contracts.probe import EnvContractProbe, probe_env_contract
 
 __all__ = [
@@ -29,13 +36,17 @@ __all__ = [
     "EnvPlayCapabilitiesProtocol",
     "EnvProtocol",
     "EnvStateProtocol",
+    "ImageTermLayout",
     "SupportsAlgoCapabilitiesProtocol",
     "SupportsBackendDiagnosticsProtocol",
     "SupportsCompletionReceiptsProtocol",
+    "SupportsObsImageSpecProtocol",
     "get_algo_capabilities",
     "get_backend_runtime_diagnostics",
     "get_obs_dims",
+    "get_obs_image_spec",
     "get_produces_completion_receipts",
+    "image_from_flat",
     "probe_env_contract",
     "split_obs_dict",
 ]

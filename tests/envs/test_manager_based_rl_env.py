@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -25,19 +27,22 @@ from unisim.backend.base import (
     TrackedBodyStateViews,
 )
 from unisim.dr.types import DomainRandomizationCapabilities
+from unisim.errors import OptionalDependencyError
 
 import unilab.envs.manager_based_rl_env as manager_env_module
 from unilab.assets import ASSETS_ROOT_PATH
 from unilab.base.backend_factory import create_backend, env_backend_kwargs
 from unilab.base.backend_timing import UPDATE_STATE_DETAIL_TIMING_KEYS
 from unilab.base.base import EnvPlayCapabilities
+from unilab.base.config_materialization import apply_cfg_overrides
 from unilab.base.contracts.env import (
     EnvAlgoCapabilities,
     EnvPlayCapabilitiesProtocol,
     EnvProtocol,
     EnvStateProtocol,
 )
-from unilab.base.entity import EntityCfg
+from unilab.base.contracts.observations import ImageTermLayout
+from unilab.base.entity import EntityCfg, SceneTensorReadSpec
 from unilab.base.scene import SceneCfg
 from unilab.base.torch_env import TorchEnv, TorchEnvState
 from unilab.envs import (
@@ -1850,6 +1855,405 @@ def test_mujoco_tensor_ray_observation_uses_public_rich_query_contract(
         valid_env.close()
         near_backend.close()
         valid_backend.close()
+
+
+# --------------------------------------------------------------------------
+# Batch camera image observation (UniSim batch-render contract)
+# --------------------------------------------------------------------------
+
+_CAMERA_SIZE = (8, 6)  # width, height of the test camera
+
+# A sphere on a high-gear slide joint under a fixed top-down camera.
+_CAMERA_SCENE_XML = (
+    "<mujoco><worldbody><geom name='ground' type='plane' size='0 0 0.1'/>"
+    "<camera name='top' pos='0 0 2'/>"
+    "<body name='base' pos='0 0 1'><joint name='joint' type='slide' axis='1 0 0'/>"
+    "<geom name='robot_sphere' type='sphere' size='0.1'/></body>"
+    "</worldbody><actuator><motor name='motor' joint='joint' gear='50' "
+    "ctrlrange='-1 1'/></actuator></mujoco>"
+)
+
+# The same scene with a textured floor.
+_TEXTURED_CAMERA_SCENE_XML = _CAMERA_SCENE_XML.replace(
+    "<worldbody>",
+    "<worldbody><geom name='floor' type='plane' size='1 1 0.1' pos='0 0 0.01' "
+    "material='grid' contype='0' conaffinity='0'/>",
+).replace(
+    "<mujoco>",
+    "<mujoco><asset><texture name='grid' type='2d' builtin='checker' "
+    "rgb1='0.9 0.1 0.1' rgb2='0.1 0.9 0.1' width='64' height='64'/>"
+    "<material name='grid' texture='grid' texrepeat='4 4'/></asset>",
+)
+
+
+def _camera_term(*, params: dict[str, Any] | None = None, **cfg_fields: Any) -> ObservationTermCfg:
+    values: dict[str, Any] = {
+        "camera": "top",
+        "renderer": "fake",
+        "width": _CAMERA_SIZE[0],
+        "height": _CAMERA_SIZE[1],
+    }
+    values.update(params or {})
+    return ObservationTermCfg(func=mdp.CameraImage, params=values, **cfg_fields)
+
+
+def _build_camera_env(
+    tmp_path: Path,
+    *,
+    policy_terms: dict[str, ObservationTermCfg],
+    critic_terms: dict[str, ObservationTermCfg] | None = None,
+    scene_xml: str = _CAMERA_SCENE_XML,
+) -> tuple[ManagerBasedRlEnv, SimBackend]:
+    """A sphere on a high-gear slide joint under a fixed top-down camera."""
+    model = tmp_path / "camera-image.xml"
+    model.write_text(scene_xml)
+    scene = SceneCfg(
+        model_file=str(model),
+        entities={
+            "robot": EntityCfg(
+                root_body_name="base",
+                body_names=("base",),
+                joint_names=("joint",),
+                actuator_names=("motor",),
+            )
+        },
+    )
+    groups = {"policy": ObservationGroupCfg(terms=policy_terms)}
+    if critic_terms is not None:
+        groups["critic"] = ObservationGroupCfg(terms=critic_terms)
+    cfg = ManagerBasedRlEnvCfg(
+        scene=scene,
+        sim_dt=0.01,
+        ctrl_dt=0.02,
+        # Long episodes: the random initial episode stagger must not time a
+        # row out while a test follows its frames across steps.
+        max_episode_seconds=60.0,
+        # Host-bridge camera test on the eager selected-row path.
+        autoreset_cuda_graph=False,
+        observations=groups,
+        actions={"effort": mdp.JointEffortActionCfg(entity_name="robot", actuator_names=(".*",))},
+        events={"default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")},
+        rewards={"alive": RewardTermCfg(func=mdp.is_alive, weight=1.0)},
+        terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
+        policy_observation_group="policy",
+        critic_observation_group="critic" if critic_terms is not None else None,
+    )
+    backend = create_backend(
+        "mujoco", scene, 2, cfg.sim_dt, base_name="base", add_body_sensors=True
+    )
+    try:
+        return ManagerBasedRlEnv(cfg, backend, 2), backend
+    except BaseException:
+        backend.close()
+        raise
+
+
+def _stacked_frames(frames: list[torch.Tensor]) -> torch.Tensor:
+    """Stack flattened frames oldest first into ``(batch, frames, 6, 8, 3)``."""
+    return torch.stack([frame.reshape(2, 6, 8, 3) for frame in frames], dim=1)
+
+
+def _reference_frames(env: ManagerBasedRlEnv, backend: SimBackend, *, depth: bool) -> torch.Tensor:
+    """Render the current read-plan pose with a fresh reference renderer."""
+    import unisim
+
+    scene = backend.get_render_scene_description()
+    (camera,) = backend.get_render_cameras(("top",), width=_CAMERA_SIZE[0], height=_CAMERA_SIZE[1])
+    renderer = unisim.create_batch_renderer(
+        "fake",
+        num_envs=env.num_envs,
+        num_cameras=1,
+        width=_CAMERA_SIZE[0],
+        height=_CAMERA_SIZE[1],
+    )
+    renderer.materialize(scene)
+    renderer.bind_pose_layout(scene.body_names)
+    renderer.bind_cameras((camera,))
+    pose = env.scene.read_plan.ray_pose_view("robot", ("base",))
+    renderer.update_pose_tensor(unisim.PoseTensorView(scene.body_names, pose.pos_w, pose.quat_w))
+    try:
+        rgbd = renderer.render_tensor().rgbd.float()
+    finally:
+        renderer.close()
+    return rgbd[:, 0, :, :, : 4 if depth else 3]
+
+
+def test_mujoco_camera_image_observation_publishes_flat_images(tmp_path: Path) -> None:
+    env, backend = _build_camera_env(
+        tmp_path,
+        policy_terms={
+            "joints": ObservationTermCfg(func=mdp.joint_pos_rel),
+            "rgb": _camera_term(params={"depth": True}),
+        },
+    )
+    try:
+        assert env.obs_groups_spec == {"obs": 1 + 6 * 8 * 4}
+        assert env.obs_image_spec == {
+            "obs": (ImageTermLayout(name="rgb", offset=1, shape=(4, 6, 8)),)
+        }
+        assert env.observation_manager.group_image_layouts["policy"] == env.obs_image_spec["obs"]
+        obs = env.init_state().obs["obs"]
+
+        assert obs.shape == (2, 1 + 6 * 8 * 4)
+        assert obs.dtype == torch.float32
+        assert obs.device == env.device
+        assert bool(torch.isfinite(obs).all())
+        image = obs[:, 1:].reshape(2, 6, 8, 4)
+        assert float(image[..., :3].min()) >= 0.0
+        assert float(image[..., :3].max()) <= 1.0
+        # The sphere top hangs 0.9 metres below the camera and the ground 2 metres.
+        assert float(image[:, 3, 3:5, 3].max()) < 1.0
+        torch.testing.assert_close(image[:, 0, 0, 3], torch.full((2,), 2.0), atol=2e-3, rtol=0.0)
+        # The term publishes exactly the read-plan pose and copies the renderer output.
+        torch.testing.assert_close(
+            image, _reference_frames(env, backend, depth=True), atol=0, rtol=0
+        )
+    finally:
+        env.close()
+        backend.close()
+
+
+def test_mujoco_camera_image_observation_tracks_steps_and_partial_reset(
+    tmp_path: Path,
+) -> None:
+    env, backend = _build_camera_env(tmp_path, policy_terms={"rgb": _camera_term()})
+    try:
+        first = env.init_state().obs["obs"].clone()
+        last = first
+        for _ in range(12):
+            last = env.step(torch.ones((2, 1), dtype=torch.float32)).obs["obs"]
+            torch.testing.assert_close(
+                last.reshape(2, 6, 8, 3),
+                _reference_frames(env, backend, depth=False),
+                atol=0,
+                rtol=0,
+            )
+        # The slide moved the sphere: the image follows the pose across steps.
+        assert not torch.equal(first, last)
+
+        obs, _ = env.reset(torch.tensor([1], dtype=torch.int64))
+        torch.testing.assert_close(
+            obs["obs"].reshape(2, 6, 8, 3),
+            _reference_frames(env, backend, depth=False),
+            atol=0,
+            rtol=0,
+        )
+        assert torch.equal(obs["obs"][0], last[0])
+        torch.testing.assert_close(obs["obs"][1], first[1], atol=2e-3, rtol=0.0)
+    finally:
+        env.close()
+        backend.close()
+
+
+def test_mujoco_camera_image_history_stacks_frames_oldest_first(tmp_path: Path) -> None:
+    env, backend = _build_camera_env(
+        tmp_path,
+        policy_terms={"stack": _camera_term(history_length=3)},
+        critic_terms={"rgb": _camera_term()},
+    )
+    try:
+        assert env.obs_groups_spec == {"obs": 3 * 6 * 8 * 3, "critic": 6 * 8 * 3}
+        assert env.obs_image_spec == {
+            "obs": (ImageTermLayout(name="stack", offset=0, shape=(3, 6, 8), history_length=3),),
+            "critic": (ImageTermLayout(name="rgb", offset=0, shape=(3, 6, 8)),),
+        }
+        state = env.init_state()
+        frames = [state.obs["critic"]]
+        # A new row backfills its whole history with the first frame.
+        history = [frames[0]] * 3
+        torch.testing.assert_close(
+            state.obs["obs"].reshape(2, 3, 6, 8, 3),
+            _stacked_frames(history),
+            atol=0,
+            rtol=0,
+        )
+        for _ in range(4):
+            state = env.step(torch.ones((2, 1), dtype=torch.float32))
+            frames.append(state.obs["critic"])
+            history = [*history[1:], frames[-1]]
+            torch.testing.assert_close(
+                state.obs["obs"].reshape(2, 3, 6, 8, 3),
+                _stacked_frames(history),
+                atol=0,
+                rtol=0,
+            )
+        assert not torch.equal(frames[0], frames[-1])
+
+        # A selected-row reset backfills the reset rows and keeps the others.
+        before = state.obs["obs"].clone()
+        obs, _ = env.reset(torch.tensor([1], dtype=torch.int64))
+        stacked = obs["obs"].reshape(2, 3, 6, 8, 3)
+        torch.testing.assert_close(
+            stacked[1], obs["critic"][1].reshape(1, 6, 8, 3).expand(3, 6, 8, 3), atol=0, rtol=0
+        )
+        assert torch.equal(obs["obs"][0], before[0])
+        assert torch.equal(obs["critic"][0], frames[-1][0])
+    finally:
+        env.close()
+        backend.close()
+
+
+def test_camera_image_term_materializes_from_owner_yaml_references(tmp_path: Path) -> None:
+    """A task owner YAML declares the camera term by dotted name like any other term."""
+    model = tmp_path / "camera-owner.xml"
+    model.write_text(_CAMERA_SCENE_XML)
+    override: dict[str, Any] = {
+        "scene": {
+            "model_file": str(model),
+            "entities": {
+                "robot": {
+                    "root_body_name": "base",
+                    "body_names": ["base"],
+                    "joint_names": ["joint"],
+                    "actuator_names": ["motor"],
+                }
+            },
+        },
+        "sim_dt": 0.01,
+        "ctrl_dt": 0.02,
+        "max_episode_seconds": 60.0,
+        "autoreset_cuda_graph": False,
+        "observations": {
+            "policy": {
+                "terms": {
+                    "joints": {"func": "unilab.envs.mdp.joint_pos_rel"},
+                    "rgb": {
+                        "func": "unilab.envs.mdp.CameraImage",
+                        "params": {
+                            "camera": "top",
+                            "renderer": "fake",
+                            "width": _CAMERA_SIZE[0],
+                            "height": _CAMERA_SIZE[1],
+                            "depth": True,
+                        },
+                        "history_length": 2,
+                    },
+                }
+            }
+        },
+        "actions": {
+            "effort": {
+                "_target_": "unilab.envs.mdp.JointEffortActionCfg",
+                "entity_name": "robot",
+                "actuator_names": [".*"],
+            }
+        },
+        "events": {"default": {"func": "unilab.envs.mdp.reset_scene_to_default", "mode": "reset"}},
+        "rewards": {"alive": {"func": "unilab.envs.mdp.is_alive", "weight": 1.0}},
+        "terminations": {"time_out": {"func": "unilab.envs.mdp.time_out", "time_out": True}},
+        "policy_observation_group": "policy",
+    }
+    cfg = ManagerBasedRlEnvCfg()
+    apply_cfg_overrides(cfg, override)
+    term_cfg = cfg.observations["policy"].terms["rgb"]
+    assert isinstance(term_cfg.func, type(mdp.CameraImage))
+    assert term_cfg.history_length == 2
+
+    backend = create_backend(
+        "mujoco", cfg.scene, 2, cfg.sim_dt, base_name="base", add_body_sensors=True
+    )
+    try:
+        env = ManagerBasedRlEnv(cfg, backend, 2)
+    except BaseException:
+        backend.close()
+        raise
+    try:
+        assert env.obs_groups_spec == {"obs": 1 + 2 * 6 * 8 * 4}
+        assert env.obs_image_spec == {
+            "obs": (ImageTermLayout(name="rgb", offset=1, shape=(4, 6, 8), history_length=2),)
+        }
+        obs = env.init_state().obs["obs"]
+        assert obs.shape == (2, 1 + 2 * 6 * 8 * 4)
+        assert float(obs[:, 1:].min()) >= 0.0
+        assert float(obs[:, 1:].max()) <= 2.0
+    finally:
+        env.close()
+        backend.close()
+
+
+def test_mujoco_camera_image_fails_closed_on_textures_unless_flattened(tmp_path: Path) -> None:
+    with pytest.raises(NotImplementedError, match="textures='base_color'"):
+        _build_camera_env(
+            tmp_path,
+            policy_terms={"rgb": _camera_term()},
+            scene_xml=_TEXTURED_CAMERA_SCENE_XML,
+        )
+
+    env, backend = _build_camera_env(
+        tmp_path,
+        policy_terms={"rgb": _camera_term(params={"textures": "base_color"})},
+        scene_xml=_TEXTURED_CAMERA_SCENE_XML,
+    )
+    try:
+        image = env.init_state().obs["obs"].reshape(2, 6, 8, 3)
+        assert float(image.min()) >= 0.0
+        assert float(image.max()) <= 1.0
+        # The texture is flattened to the material colour: the floor renders
+        # white, brighter than the gray sphere at the centre of the view.
+        assert float(image[:, 0, 0].min()) > float(image[:, 3, 3:5].max())
+    finally:
+        env.close()
+        backend.close()
+
+
+def test_mujoco_camera_image_observation_fails_closed(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="read-phase binding failed"):
+        _build_camera_env(
+            tmp_path, policy_terms={"rgb": _camera_term(params={"camera": "missing"})}
+        )
+
+    plugin = importlib.util.find_spec("uniraster")
+    expected = NotImplementedError if plugin is not None else OptionalDependencyError
+    with pytest.raises(expected, match="uniraster"):
+        _build_camera_env(
+            tmp_path, policy_terms={"rgb": _camera_term(params={"renderer": "uniraster"})}
+        )
+
+
+def test_full_scene_pose_terms_request_pose_only_entity_reads() -> None:
+    class _Plain:
+        pass
+
+    class _PoseConsumer:
+        reads_full_scene_pose = True
+
+    class _NoBodies:
+        @property
+        def body_names(self) -> tuple[str, ...]:
+            raise NotImplementedError
+
+    terms = {
+        "policy": ["plain", "ray", "camera", "consumer"],
+        "critic": ["plain_critic"],
+    }
+    cfgs = {
+        ("policy", "plain"): SimpleNamespace(func=_Plain()),
+        ("policy", "ray"): SimpleNamespace(func=mdp.RayScan),
+        ("policy", "camera"): SimpleNamespace(func=mdp.CameraImage),
+        ("policy", "consumer"): SimpleNamespace(func=_PoseConsumer()),
+        ("critic", "plain_critic"): SimpleNamespace(func=_Plain()),
+    }
+    env = SimpleNamespace(
+        observation_manager=SimpleNamespace(
+            active_terms=terms, get_term_cfg=lambda group, name: cfgs[(group, name)]
+        ),
+        scene=SimpleNamespace(
+            entities={
+                "ball": SimpleNamespace(body_names=()),
+                "lid": _NoBodies(),
+                "robot": SimpleNamespace(body_names=("base", "wrist")),
+            }
+        ),
+    )
+
+    specs = ManagerBasedRlEnv._observation_pose_read_specs(env)
+
+    # Every perception term shares one pose-only request per entity with bodies.
+    assert specs == [
+        SceneTensorReadSpec(
+            entity="robot", body_names=("base", "wrist"), body_fields=("pos_w", "quat_w")
+        )
+    ]
 
 
 def _make_state_env(

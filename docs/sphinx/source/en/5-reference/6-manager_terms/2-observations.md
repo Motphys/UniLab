@@ -178,6 +178,79 @@ Pattern configs (all frozen dataclasses; angles in radians unless noted):
   - Unit ray directions for a pinhole camera in an explicit local frame.
 ```
 
+## Camera images (`unilab.envs.mdp.camera_observation`)
+
+Source: `src/unilab/envs/mdp/camera_observation.py`. `CameraImage` renders one
+fixed camera for every environment through the UniSim batch camera-render
+contract and publishes the flattened image inside its observation group. The
+camera and the visual scene come from the public `SimBackend` render
+projection, the renderer plugin is named by `renderer`, and the poses of the
+rendered bodies are refreshed from the Manager packed read plan on every read.
+Coverage lives in `tests/envs/mdp/test_camera_observation.py` and
+`tests/envs/test_manager_based_rl_env.py`.
+
+```{list-table}
+:header-rows: 1
+:widths: 15 27 33 25
+
+* - Term
+  - Function / class
+  - Parameters
+  - Semantics
+* - `CameraImage`
+  - `unilab.envs.mdp.camera_observation.CameraImage` (class)
+  - `camera: str` (required); `width: int = 64`; `height: int = 64`;
+    `depth: bool = False`; `far: float = 50.0`; `textures: str = "reject"`;
+    `renderer: str = "uniraster"`; `renderer_options: dict = {}`
+  - `height * width * channels` values: a row-major image with RGB in
+    `[0, 1]`, plus z-depth in metres as the last channel when `depth` is set.
+```
+
+**Layout.** The term returns `float32` of shape
+`(num_envs, height * width * channels)` on the env device. One row is one
+row-major `(height, width, channels)` image; channels are RGB, then depth.
+`depth` is a flag rather than a sibling term because the renderer returns depth
+alongside RGB, so one term keeps one renderer per camera. `history_length > 1`
+stacks frames oldest first inside the same flat vector, which keeps the
+two-dimensional group shape of `obs_groups_spec`.
+
+`ManagerBasedRlEnv.obs_image_spec` (or `unilab.base.contracts.get_obs_image_spec`)
+maps every published group to its image terms as
+`ImageTermLayout(name, offset, shape, history_length)` tuples, where `shape`
+is the channel-first `(channels, height, width)` of one frame.
+`unilab.base.contracts.image_from_flat` turns one layout of the flat group into
+a `(batch, channels, height, width)` tensor; a frame stack becomes
+`(batch, history_length * channels, height, width)` with the oldest frame
+first. An env without image terms publishes an empty mapping.
+
+**Renderers.** The renderer must support the tensor pose/render/output profile
+of the env device; a mismatch fails closed at read-phase binding.
+
+| Env device | `renderer` | Requires |
+| --- | --- | --- |
+| CPU | `"fake"` | Nothing. UniSim reference renderer, for CPU runs and tests. |
+| CUDA | `"uniraster"` (default) | The optional `uniraster` package. |
+
+A declared plugin whose package is not installed raises `OptionalDependencyError`
+naming the package. `renderer_options` are forwarded to the renderer factory
+and may not override `num_envs`, `num_cameras`, `width` or `height`.
+
+**Fail-closed cases.** A backend without the render projection (only `mujoco`
+and `mjwarp` declare it), an unknown camera, a scene without the Manager packed
+read plan, a dynamic body that no scene entity lists in its `body_names`, and a
+scene that references a texture while `textures="reject"` (the default). Set
+`textures="base_color"` to flatten every texture to its material colour.
+
+**Current limits of `uniraster`.** Use environment-fixed cameras only (a camera
+mounted on a body away from the origin renders a wrong background), and expect
+neither textures nor transparency.
+
+**Policies.** `unilab.rl.RslRlVecEnvAdapter` publishes every image term as its
+own `(batch, channels, height, width)` entry named `<entry>/<term>` (for
+example `policy/rgb`) when the configured actor or critic class derives from
+`rsl_rl.models.CNNModel`; `MLPModel` policies keep reading the flattened
+pixels. See {doc}`PPO </en/2-user_guide/2-algorithms/1-ppo>`.
+
 ## Locomotion — shared terms
 
 `quadruped_gait_phase` is defined in

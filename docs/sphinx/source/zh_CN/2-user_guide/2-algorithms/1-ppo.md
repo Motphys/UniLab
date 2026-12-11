@@ -83,6 +83,53 @@ RSL-RL 启动后不会同步 observation normalizer buffer 或环境 curriculum 
 声明。launcher 设置 NCCL 兼容默认值 `NCCL_P2P_DISABLE=1`、
 `NCCL_SHM_DISABLE=1`，用户显式环境变量优先。
 
+## 相机观测
+
+任务通过 `mdp.CameraImage` 把相机图像加入 observation group（参数与渲染器
+选择见 {doc}`observation term </zh_CN/5-reference/6-manager_terms/2-observations>`）：
+
+```yaml
+env:
+  observations:
+    policy:
+      terms:
+        rgb:
+          func: unilab.envs.mdp.CameraImage
+          params:
+            camera: wrist
+            width: 64
+            height: 64
+            renderer: uniraster
+```
+
+图像保持展平，留在 `(num_envs, dim)` 的 observation group 内。要以图像形式
+消费它，需要把 actor（或 critic）的模型类设为 `rsl_rl.models.CNNModel`，并在
+`algo.obs_groups` 中列出图像条目：
+
+```yaml
+algo:
+  obs_groups:
+    actor: [policy, policy/rgb]
+    critic: [policy, policy/rgb]
+  actor:
+    class_name: rsl_rl.models.CNNModel
+    cnn_cfg: {output_channels: [32], kernel_size: [3], stride: [2], padding: zeros}
+  critic:
+    class_name: rsl_rl.models.CNNModel
+    cnn_cfg: {output_channels: [32], kernel_size: [3], stride: [2], padding: zeros}
+```
+
+`unilab.rl.RslRlVecEnvAdapter` 把每个图像 term 发布为独立的
+`(batch, channels, height, width)` 条目，命名为 `<entry>/<term>`，其中
+`<entry>` 为 `actor`、`policy` 或 `critic`；对应的列会从 group 向量中移除。
+`history_length > 1` 时条目形状为
+`(batch, history_length * channels, height, width)`，最旧帧在前。`MLPModel`
+actor 或 critic 仍读取展平后的像素，因此现有任务不受影响。训练与
+`uv run eval` 会根据配置的模型类自动推导，无需其他设置。
+
+渲染器跟随 env 设备：CPU 上为 `fake`，CUDA 上为 `uniraster`（默认值；需要
+可选包 `uniraster`）。
+
 ## 配置参考
 
 默认值以 `src/unilab/conf/ppo/config.yaml` 为准；所有字段都可以在命令行上 override：
