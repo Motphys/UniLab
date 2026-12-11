@@ -11,9 +11,12 @@ register; it is the audit boundary for the production registry.
 __unilab_registry_modules__ = (
     "unilab.tasks.locomotion.go2",
     "unilab.tasks.locomotion.g1",
+    "unilab.tasks.manipulation.franka",
     "unilab.tasks.motion_tracking.g1",
 )
 
-PRODUCTION_TASK_NAMES = frozenset({"Go2JoystickFlat", "G1WalkFlat", "G1MotionTracking"})
+PRODUCTION_TASK_NAMES = frozenset(
+    {"Go2JoystickFlat", "G1WalkFlat", "G1MotionTracking", "FrankaPickCubeVision"}
+)
 
 __all__ = ["PRODUCTION_TASK_NAMES", "__unilab_registry_modules__"]

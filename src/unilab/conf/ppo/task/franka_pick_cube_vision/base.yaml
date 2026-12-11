@@ -1,0 +1,184 @@
+# @package _global_
+# Canonical Franka Panda pick-cube Manager-Based task declaration (on-policy
+# owners). It ports MuJoCo Playground's PandaPickCubeCartesian (vision=True):
+# a box is placed on a line in front of the hand and must be lifted to the
+# target height by moving the hand in the y-z plane. Backend owner leaves
+# inherit this file and only override backend/algo tuning.
+#
+# The stage-1 proof trains from proprioceptive state. The `policy` group is
+# swapped for the camera image at the vision stage; the task terms are shared.
+algo:
+  # Upstream vision recipe (brax_vision_ppo_config): 1024 envs, unroll 10,
+  # 8 minibatches, 8 updates per batch, lr 1e-3, entropy 0.01, gamma 0.97,
+  # clip 0.3, 10M env steps. 10M / (1024 envs * 10 steps) = 977 iterations.
+  num_envs: 1024
+  max_iterations: 977
+  num_steps_per_env: 10
+  save_interval: 50
+  seed: 1
+  obs_groups:
+    actor:
+      - actor
+    critic:
+      - critic
+  actor:
+    class_name: rsl_rl.models.MLPModel
+    hidden_dims: [128, 128, 128]
+    activation: elu
+    obs_normalization: true
+  critic:
+    class_name: rsl_rl.models.MLPModel
+    hidden_dims: [128, 128, 128]
+    activation: elu
+    obs_normalization: true
+  algorithm:
+    learning_rate: 1.0e-3
+    schedule: fixed
+    entropy_coef: 0.01
+    clip_param: 0.3
+    gamma: 0.97
+    lam: 0.95
+    num_learning_epochs: 8
+    num_mini_batches: 8
+    max_grad_norm: 1.0
+
+env:
+  scene:
+    model_file: src/unilab/assets/robots/franka/scene_pick_cube.xml
+    default_keyframe_name: low_home
+    entities:
+      robot:
+        root_body_name: link0
+        joint_names:
+          - joint1
+          - joint2
+          - joint3
+          - joint4
+          - joint5
+          - joint6
+          - joint7
+          - finger_joint1
+          - finger_joint2
+        actuator_names:
+          - actuator1
+          - actuator2
+          - actuator3
+          - actuator4
+          - actuator5
+          - actuator6
+          - actuator7
+          - actuator8
+        site_names: [gripper]
+      box:
+        root_body_name: box
+        body_names: [box]
+  # 200 control steps of 50 ms (10 physics substeps each).
+  sim_dt: 0.005
+  ctrl_dt: 0.05
+  max_episode_seconds: 10.0
+  # The upstream reward is not scaled by the control period.
+  scale_rewards_by_dt: false
+  observations:
+    policy:
+      terms:
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        actions:
+          func: unilab.envs.mdp.last_action
+          params: {action_name: arm}
+    critic:
+      terms:
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        actions:
+          func: unilab.envs.mdp.last_action
+          params: {action_name: arm}
+        # Privileged: the value function sees the box, the policy does not.
+        box_state:
+          func: unilab.tasks.manipulation.franka.manager_terms.BoxState
+          params:
+            gripper_site: gripper
+            arm_joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+            box_init_x_offset: -0.03
+            target_height: 0.20
+  actions:
+    arm:
+      _target_: unilab.tasks.manipulation.franka.manager_terms.CartesianIncrementActionCfg
+      entity_name: robot
+      arm_joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+      gripper_joint_name: finger_joint1
+      actuator_names:
+        - actuator1
+        - actuator2
+        - actuator3
+        - actuator4
+        - actuator5
+        - actuator6
+        - actuator7
+        - actuator8
+      action_scale: 0.005
+      gripper_rate: 0.02
+      tip_position_min: [0.25, -0.32, 0.02]
+      tip_position_max: [0.77, 0.32, 0.5]
+      reset_term: reset_scene
+      bootstrap_keyframe: picked
+  events:
+    # Restores the default keyframe, randomizes the box on its init line and
+    # starts 5% of the episodes from the `picked` keyframe.
+    reset_scene:
+      func: unilab.tasks.manipulation.franka.manager_terms.PickSceneReset
+      mode: reset
+      params:
+        robot_entity: robot
+        box_entity: box
+        arm_joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+        box_init_x_offset: -0.03
+        y_range: [-0.05, 0.05]
+        height: 0.0
+        bootstrap_probability: 0.05
+        bootstrap_keyframe: picked
+  terminations:
+    time_out:
+      func: unilab.envs.mdp.time_out
+      time_out: true
+    # Vision-mode success: only the box height has to reach the target.
+    success:
+      func: unilab.tasks.manipulation.franka.manager_terms.BoxAtTarget
+      params: {target_height: 0.20, success_threshold: 0.05}
+    out_of_bounds:
+      func: unilab.tasks.manipulation.franka.manager_terms.BoxOutOfBounds
+      params: {limit: 1.0}
+  policy_observation_group: policy
+  critic_observation_group: critic
+
+reward:
+  # Progress-only credit on the upstream potential: gripper_box 4.0,
+  # box_target 8.0 (gated by reaching the box), no_floor_collision 0.25,
+  # lifted +0.5 and success +2.0. box_target is the distance of the box to
+  # the fixed target (box line x, 0, target height); success only checks the
+  # height (vision mode). arm_joint_names and box_init_x_offset must match
+  # reset_scene so the target sits above the box init line.
+  pick_progress:
+    func: unilab.tasks.manipulation.franka.manager_terms.PickProgressReward
+    weight: 1.0
+    params:
+      gripper_site: gripper
+      arm_joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+      box_init_x_offset: -0.03
+      floor_contact_sensors:
+        - left_finger_pad_floor_found
+        - right_finger_pad_floor_found
+        - hand_capsule_floor_found
+      gripper_box_weight: 4.0
+      box_target_weight: 8.0
+      no_floor_collision_weight: 0.25
+      reach_distance: 0.012
+      lifted_height: 0.05
+      lifted_reward: 0.5
+      target_height: 0.20
+      success_threshold: 0.05
+      success_reward: 2.0

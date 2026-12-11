@@ -1,0 +1,15 @@
+# @package _global_
+# mjwarp owner for the unified host contract adapter. The task terms are
+# backend-neutral packed tensor reads and masked reset writes. Offline record
+# reuses MuJoCo rendering; interactive eval routes through the MuJoCo viewer.
+defaults:
+  - /task/franka_pick_cube_vision/base
+  - _self_
+
+training:
+  task_name: FrankaPickCubeVision
+  sim_backend: mjwarp
+  play_render_mode: record
+env:
+  mjwarp_nconmax: 128
+  mjwarp_njmax: 256

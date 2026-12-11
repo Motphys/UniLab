@@ -1,0 +1,74 @@
+<!--
+  Franka Panda pick-cube scene with the training camera.
+  Derived from google-deepmind/mujoco_playground @ 6f0fd18,
+  rss2025/mujoco_playground/_src/manipulation/franka_emika_panda/xmls/
+  mjx_single_cube_camera.xml and sensor.xml. Copyright 2026 Google LLC.
+  Apache-2.0. Modified by UniLab:
+    - the robot include and the task sensors are inlined in this one fragment;
+    - the MJX-only max_contact_points numeric is dropped (mjwarp capacities are
+      owner config: env.mjwarp_nconmax / env.mjwarp_njmax);
+    - the checker groundplane texture is a flat-colour material, because the
+      camera-image observation projects geoms without textures;
+    - the ten off_white materials used only by the sim2real domain randomizer
+      are dropped;
+    - the mocap target is a static marker in hidden geom group 4. The target
+      position is a task constant (x_plane, 0, 0.20) and mjwarp tensor resets
+      do not support mocap models.
+-->
+<mujoco model="franka pick cube scene">
+  <include file="franka.xml"/>
+
+  <statistic center="0.3 0 0.4" extent="1"/>
+
+  <option timestep="0.005" iterations="5" ls_iterations="8" integrator="implicitfast">
+    <flag eulerdamp="disable"/>
+  </option>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="120" elevation="-20"/>
+    <scale contactwidth="0.075" contactheight="0.025" forcewidth="0.05" com="0.05" framewidth="0.01" framelength="0.2"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <material name="groundplane" rgba="0.15 0.25 0.35 1" reflectance="0.2"/>
+  </asset>
+
+  <worldbody>
+    <!-- Tracking light of the upstream robot model; tracks the model centre of mass. -->
+    <light name="top" pos="0 0 2" mode="trackcom"/>
+    <!-- Matching the Realsense D435. Fixed world camera: the policy observation view. -->
+    <camera fovy="42" name="front" pos="1.176 0.001 0.483" xyaxes="0.006 1.000 -0.000 -0.720 0.004 0.694"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" contype="1"/>
+    <!-- White strip marking the box init line; never collides. -->
+    <geom name="init_space" size="0.02 1 0.01" type="plane" pos="0.631 0 0.001" rgba="1 1 1 1" contype="0" conaffinity="0"/>
+    <body name="box" pos="1 0 0.03">
+      <freejoint name="box_joint"/>
+      <geom type="box" name="box" size="0.02 0.02 0.03" condim="3"
+       friction="1 .03 .003" rgba="1 0 0 1" contype="2" conaffinity="1" solref="0.01 1"/>
+    </body>
+    <!-- Goal marker at the target height. Group 4 keeps it out of the default
+         view and out of the camera-image observation (geom groups 0-2). -->
+    <body name="target" pos="0.631 0 0.20">
+      <geom type="box" name="target" size="0.02 0.02 0.03" rgba="1 0 0 0.2" group="4" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <contact name="left_finger_pad_floor_found" geom1="left_finger_pad" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="right_finger_pad_floor_found" geom1="right_finger_pad" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="hand_capsule_floor_found" geom1="hand_capsule" geom2="floor" reduce="mindist" num="1" data="found"/>
+  </sensor>
+
+  <keyframe>
+    <key name="low_home"
+      qpos="-0.00002 0.47804 -0.00055 -1.81309 -0.00161 2.34597 0.78501 0.04000 0.04000 0.70000 0.00000 0.03000 1.00000 0.00000 0.00000 0.00000"
+      ctrl="-0.00002 0.47804 -0.00055 -1.81309 -0.00161 2.34597 0.78501 0.04000"/>
+    <!-- Exploration bootstrap: the box held between the fingers. -->
+    <key name="picked"
+      qpos="0.0481 0.5604 -0.0417 -1.8459 0.0342 2.3654 0.7852 0.0198 0.0200 0.6368 0.0064 0.1179 1.0000 0.0001 -0.0010 -0.0063"
+      ctrl="0.0481 0.5604 -0.0417 -1.8459 0.0342 2.3654 0.7852 0.0000"/>
+  </keyframe>
+</mujoco>
