@@ -1,16 +1,19 @@
 # @package _global_
-# Canonical Franka Panda pick-cube Manager-Based task declaration (on-policy
-# owners). It ports MuJoCo Playground's PandaPickCubeCartesian (vision=True):
+# State-based baseline of the Franka Panda pick-cube task (on-policy owners).
+# The task terms port MuJoCo Playground's PandaPickCubeCartesian (vision=True):
 # a box is placed on a line in front of the hand and must be lifted to the
 # target height by moving the hand in the y-z plane. Backend owner leaves
 # inherit this file and only override backend/algo tuning.
 #
-# The stage-1 proof trains from proprioceptive state. The `policy` group is
-# swapped for the camera image at the vision stage; the task terms are shared.
+# This baseline observes proprioceptive state plus the last action; the box
+# state is privileged and reaches the value function only. The pixels-only
+# counterpart that matches the upstream vision recipe is
+# franka_pick_cube_vision.
 algo:
-  # Upstream vision recipe (brax_vision_ppo_config): 1024 envs, unroll 10,
-  # 8 minibatches, 8 updates per batch, lr 1e-3, entropy 0.01, gamma 0.97,
-  # clip 0.3, 10M env steps. 10M / (1024 envs * 10 steps) = 977 iterations.
+  # PPO settings of the upstream vision recipe (brax_vision_ppo_config): 1024
+  # envs, unroll 10, 8 minibatches, 8 updates per batch, lr 1e-3, entropy
+  # 0.01, gamma 0.97, clip 0.3, 10M env steps. 10M / (1024 envs * 10 steps) =
+  # 977 iterations.
   num_envs: 1024
   max_iterations: 977
   num_steps_per_env: 10

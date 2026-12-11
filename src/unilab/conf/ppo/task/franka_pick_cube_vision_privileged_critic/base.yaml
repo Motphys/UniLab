@@ -1,0 +1,40 @@
+# @package _global_
+# Variant of the pixels-only pick-cube task with an asymmetric actor-critic.
+# The deployed policy is unchanged (it reads the `front` camera image only),
+# while the value function is an MLP over the proprioceptive state and the
+# privileged box state of the franka_pick_cube_state baseline. Everything else
+# comes from franka_pick_cube_vision/base.
+defaults:
+  - /task/franka_pick_cube_vision/base
+  - _self_
+
+algo:
+  obs_groups:
+    critic:
+      - critic
+  critic:
+    class_name: rsl_rl.models.MLPModel
+    hidden_dims: [128, 128, 128]
+    activation: elu
+    obs_normalization: true
+
+env:
+  observations:
+    # Privileged: the box state reaches the value function, never the policy.
+    critic:
+      terms:
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        actions:
+          func: unilab.envs.mdp.last_action
+          params: {action_name: arm}
+        box_state:
+          func: unilab.tasks.manipulation.franka.manager_terms.BoxState
+          params:
+            gripper_site: gripper
+            arm_joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+            box_init_x_offset: -0.03
+            target_height: 0.20
+  critic_observation_group: critic

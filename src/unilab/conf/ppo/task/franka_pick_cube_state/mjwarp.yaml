@@ -3,11 +3,11 @@
 # backend-neutral packed tensor reads and masked reset writes. Offline record
 # reuses MuJoCo rendering; interactive eval routes through the MuJoCo viewer.
 defaults:
-  - /task/franka_pick_cube_vision/base
+  - /task/franka_pick_cube_state/base
   - _self_
 
 training:
-  task_name: FrankaPickCubeVision
+  task_name: FrankaPickCubeState
   sim_backend: mjwarp
   play_render_mode: record
 env:

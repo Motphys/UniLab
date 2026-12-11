@@ -16,7 +16,13 @@ __unilab_registry_modules__ = (
 )
 
 PRODUCTION_TASK_NAMES = frozenset(
-    {"Go2JoystickFlat", "G1WalkFlat", "G1MotionTracking", "FrankaPickCubeVision"}
+    {
+        "Go2JoystickFlat",
+        "G1WalkFlat",
+        "G1MotionTracking",
+        "FrankaPickCubeVision",
+        "FrankaPickCubeState",
+    }
 )
 
 __all__ = ["PRODUCTION_TASK_NAMES", "__unilab_registry_modules__"]

@@ -1,8 +1,16 @@
-"""Hydra owner contract of the Franka pick-cube task.
+"""Hydra owner contracts of the Franka pick-cube tasks.
 
-The task ports MuJoCo Playground's ``PandaPickCubeCartesian`` (``vision=True``).
+The tasks port MuJoCo Playground's ``PandaPickCubeCartesian`` (``vision=True``).
+Three owner sets share one scene and one set of task terms:
+
+* ``franka_pick_cube_vision``: pixels-only policy and value function (upstream
+  vision recipe);
+* ``franka_pick_cube_vision_privileged_critic``: the same pixels-only policy
+  with an MLP value function over privileged state;
+* ``franka_pick_cube_state``: the state-based baseline.
+
 These tests pin the owner YAMLs to that upstream contract and check that the
-scene declares everything the owner names. They need no simulator runtime.
+scene declares everything the owners name. They need no simulator runtime.
 """
 
 from __future__ import annotations
@@ -19,14 +27,27 @@ from omegaconf import DictConfig, OmegaConf
 ROOT_DIR = Path(__file__).parents[2]
 CONF_DIR = ROOT_DIR / "src" / "unilab" / "conf"
 FRANKA_DIR = ROOT_DIR / "src" / "unilab" / "assets" / "robots" / "franka"
-TASK = "franka_pick_cube_vision"
 TERMS = "unilab.tasks.manipulation.franka.manager_terms"
+PIXEL_MODEL = "unilab.tasks.manipulation.franka.pixel_models.PixelModel"
 ARM_JOINTS = [f"joint{index}" for index in range(1, 8)]
+ROBOT_BODY_NAMES = [
+    "link0",
+    *[f"link{index}" for index in range(1, 8)],
+    "hand",
+    "left_finger",
+    "right_finger",
+]
 FLOOR_SENSORS = [
     "left_finger_pad_floor_found",
     "right_finger_pad_floor_found",
     "hand_capsule_floor_found",
 ]
+OWNER_TASKS = {
+    "franka_pick_cube_vision": "FrankaPickCubeVision",
+    "franka_pick_cube_vision_privileged_critic": "FrankaPickCubeVision",
+    "franka_pick_cube_state": "FrankaPickCubeState",
+}
+PIXEL_ONLY_ACTOR_OWNERS = tuple(list(OWNER_TASKS)[:2])
 
 
 def _compose_ppo(task: str) -> DictConfig:
@@ -39,41 +60,124 @@ def _plain(value: Any) -> Any:
     return OmegaConf.to_container(value, resolve=True)
 
 
-def test_base_owner_pins_the_upstream_task_contract() -> None:
-    cfg = _compose_ppo(f"{TASK}/base")
-    env = cfg.env
+def _actor_terms(cfg: DictConfig) -> dict[str, Any]:
+    """Return the observation terms the actor reads, by ``algo.obs_groups.actor``.
 
-    assert env.scene.model_file == "src/unilab/assets/robots/franka/scene_pick_cube.xml"
-    assert env.scene.default_keyframe_name == "low_home"
-    # 50 ms control period over ten 5 ms substeps, 200 steps per episode.
-    assert env.sim_dt == pytest.approx(0.005)
-    assert env.ctrl_dt == pytest.approx(0.05)
-    assert env.max_episode_seconds == pytest.approx(10.0)
-    assert env.scale_rewards_by_dt is False
+    ``actor`` is the whole policy group vector; ``actor/<term>`` is one image
+    term of that group. Both name terms of ``env.policy_observation_group``.
+    """
+    group = cfg.env.observations[cfg.env.policy_observation_group].terms
+    terms: dict[str, Any] = {}
+    for entry in cfg.algo.obs_groups.actor:
+        if entry == "actor":
+            terms.update({name: _plain(term) for name, term in group.items()})
+        elif entry.startswith("actor/"):
+            name = entry.removeprefix("actor/")
+            assert name in group, f"actor image entry '{entry}' is not a policy term"
+            terms[name] = _plain(group[name])
+        else:
+            raise AssertionError(f"unexpected actor observation entry '{entry}'")
+    return terms
 
-    robot = env.scene.entities.robot
-    assert robot.root_body_name == "link0"
-    assert list(robot.joint_names) == [*ARM_JOINTS, "finger_joint1", "finger_joint2"]
-    assert list(robot.actuator_names) == [f"actuator{index}" for index in range(1, 9)]
-    assert list(robot.site_names) == ["gripper"]
-    assert env.scene.entities.box.root_body_name == "box"
-    assert list(env.scene.entities.box.body_names) == ["box"]
+
+@pytest.mark.parametrize("owner", tuple(OWNER_TASKS))
+def test_box_state_reaches_only_a_privileged_critic_group(owner: str) -> None:
+    """No observation the policy reads may carry the box state."""
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+
+    for name, term in _actor_terms(cfg).items():
+        assert not term["func"].endswith("BoxState"), f"{owner}: policy term '{name}' is box state"
+
+    critic_group = OmegaConf.select(cfg.env, "critic_observation_group")
+    box_state_groups = {
+        group_name
+        for group_name, group in cfg.env.observations.items()
+        if any(term.func.endswith("BoxState") for term in group.terms.values())
+    }
+    assert box_state_groups <= ({critic_group} if critic_group is not None else set())
+    assert "critic" not in cfg.algo.obs_groups.actor
 
 
-def test_policy_observation_excludes_the_privileged_box_state() -> None:
-    """The policy group is proprioceptive only; the box state is critic-only."""
-    cfg = _compose_ppo(f"{TASK}/base")
+@pytest.mark.parametrize("owner", PIXEL_ONLY_ACTOR_OWNERS)
+def test_policy_observation_is_the_camera_image_only(owner: str) -> None:
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+    observations = cfg.env.observations
+
+    assert cfg.env.policy_observation_group == "policy"
+    assert list(observations.policy.terms) == ["rgb"]
+    assert observations.policy.terms.rgb.func == "unilab.envs.mdp.CameraImage"
+    assert _plain(observations.policy.terms.rgb.params) == {
+        "camera": "front",
+        "width": 64,
+        "height": 64,
+    }
+    assert _actor_terms(cfg) == _plain(observations.policy.terms)
+    assert list(cfg.algo.obs_groups.actor) == ["actor/rgb"]
+    # No proprioception reaches the policy: no vector entry is listed.
+    assert "actor" not in cfg.algo.obs_groups.actor
+
+
+def test_vision_models_match_the_upstream_network_recipe() -> None:
+    algo = _compose_ppo("franka_pick_cube_vision/mjwarp").algo
+
+    # The value function reads the same pixels as the policy, through its own
+    # encoder: upstream passes no value state key.
+    assert list(algo.obs_groups.critic) == ["policy/rgb"]
+    for model in (algo.actor, algo.critic):
+        assert model.class_name == PIXEL_MODEL
+        assert list(model.hidden_dims) == [128, 128, 128]
+        assert model.activation == "swish"
+        assert model.obs_normalization is False
+    assert algo.actor.output_init_gain == pytest.approx(0.2)
+    assert "output_init_gain" not in algo.critic
+    assert algo.actor.distribution_cfg.class_name.endswith("GaussianDistribution")
+
+
+@pytest.mark.parametrize("owner", PIXEL_ONLY_ACTOR_OWNERS)
+def test_vision_owners_declare_every_moving_body_for_the_camera_pose_read(owner: str) -> None:
+    """The camera image refreshes render-scene bodies from the packed read plan."""
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+    declared: set[str] = set()
+    for entity in cfg.env.scene.entities.values():
+        declared.update(entity.body_names)
+
+    for body in ROBOT_BODY_NAMES[1:]:
+        assert body in declared, f"{owner}: robot body '{body}' is not declared"
+    assert "box" in declared
+
+
+def test_privileged_critic_variant_keeps_the_pixels_only_policy() -> None:
+    cfg = _compose_ppo("franka_pick_cube_vision_privileged_critic/mjwarp")
+    vision = _compose_ppo("franka_pick_cube_vision/mjwarp")
+    observations = cfg.env.observations
+
+    assert cfg.algo.actor == vision.algo.actor
+    assert cfg.algo.obs_groups.actor == vision.algo.obs_groups.actor
+    assert observations.policy == vision.env.observations.policy
+    assert cfg.env.critic_observation_group == "critic"
+    assert list(observations.critic.terms) == ["joint_pos", "joint_vel", "actions", "box_state"]
+    assert observations.critic.terms.box_state.func == f"{TERMS}.BoxState"
+    assert _plain(observations.critic.terms.box_state.params) == {
+        "gripper_site": "gripper",
+        "arm_joint_names": ARM_JOINTS,
+        "box_init_x_offset": -0.03,
+        "target_height": 0.20,
+    }
+    assert list(cfg.algo.obs_groups.critic) == ["critic"]
+    assert cfg.algo.critic.class_name == "rsl_rl.models.MLPModel"
+    assert list(cfg.algo.critic.hidden_dims) == [128, 128, 128]
+    assert cfg.algo.critic.obs_normalization is True
+
+
+def test_state_baseline_observes_proprioception_with_a_privileged_critic() -> None:
+    cfg = _compose_ppo("franka_pick_cube_state/mjwarp")
     observations = cfg.env.observations
 
     assert list(observations.policy.terms) == ["joint_pos", "joint_vel", "actions"]
     assert observations.policy.terms.actions.params == {"action_name": "arm"}
     assert list(observations.critic.terms) == ["joint_pos", "joint_vel", "actions", "box_state"]
-    assert _plain(observations.critic.terms.joint_pos) == _plain(
-        observations.policy.terms.joint_pos
-    )
-    assert _plain(observations.critic.terms.joint_vel) == _plain(
-        observations.policy.terms.joint_vel
-    )
+    for term in ("joint_pos", "joint_vel", "actions"):
+        assert _plain(observations.critic.terms[term]) == _plain(observations.policy.terms[term])
     assert observations.critic.terms.box_state.func == f"{TERMS}.BoxState"
     assert _plain(observations.critic.terms.box_state.params) == {
         "gripper_site": "gripper",
@@ -83,13 +187,15 @@ def test_policy_observation_excludes_the_privileged_box_state() -> None:
     }
     assert cfg.env.policy_observation_group == "policy"
     assert cfg.env.critic_observation_group == "critic"
-    # 9 joint positions + 9 joint velocities + 3 actions.
     assert list(cfg.algo.obs_groups.actor) == ["actor"]
     assert list(cfg.algo.obs_groups.critic) == ["critic"]
+    assert cfg.algo.actor.class_name == "rsl_rl.models.MLPModel"
+    assert cfg.algo.actor.obs_normalization is True
 
 
-def test_action_event_reward_and_terminations_match_upstream() -> None:
-    cfg = _compose_ppo(f"{TASK}/base")
+@pytest.mark.parametrize("owner", tuple(OWNER_TASKS))
+def test_action_event_reward_and_terminations_match_upstream(owner: str) -> None:
+    cfg = _compose_ppo(f"{owner}/base")
     env = cfg.env
 
     action = env.actions.arm
@@ -138,20 +244,66 @@ def test_action_event_reward_and_terminations_match_upstream() -> None:
     assert reward.params.target_height == env.terminations.success.params.target_height
     assert reward.params.success_threshold == env.terminations.success.params.success_threshold
     assert reward.params.success_reward == pytest.approx(2.0)
-    # The fixed target sits above the box init line: reward and observation
-    # derive it from the same joint names and offset as the reset.
-    box_state = env.observations.critic.terms.box_state.params
-    for target_params in (reward.params, box_state):
-        assert list(target_params.arm_joint_names) == list(reset.params.arm_joint_names)
-        assert target_params.box_init_x_offset == reset.params.box_init_x_offset
-        assert target_params.target_height == env.terminations.success.params.target_height
+    # The fixed target sits above the box init line: reward and the privileged
+    # observation derive it from the same joint names and offset as the reset.
+    target_params = [reward.params]
+    for group in env.observations.values():
+        if "box_state" in group.terms:
+            target_params.append(group.terms.box_state.params)
+    for params in target_params:
+        assert list(params.arm_joint_names) == list(reset.params.arm_joint_names)
+        assert params.box_init_x_offset == reset.params.box_init_x_offset
+        assert params.target_height == env.terminations.success.params.target_height
 
 
-def test_mjwarp_leaf_only_selects_the_backend() -> None:
-    base = _compose_ppo(f"{TASK}/base")
-    cfg = _compose_ppo(f"{TASK}/mjwarp")
+def test_scene_entities_match_upstream() -> None:
+    cfg = _compose_ppo("franka_pick_cube_vision/base")
+    env = cfg.env
 
-    assert cfg.training.task_name == "FrankaPickCubeVision"
+    assert env.scene.model_file == "src/unilab/assets/robots/franka/scene_pick_cube.xml"
+    assert env.scene.default_keyframe_name == "low_home"
+    # 50 ms control period over ten 5 ms substeps, 200 steps per episode.
+    assert env.sim_dt == pytest.approx(0.005)
+    assert env.ctrl_dt == pytest.approx(0.05)
+    assert env.max_episode_seconds == pytest.approx(10.0)
+    assert env.scale_rewards_by_dt is False
+
+    robot = env.scene.entities.robot
+    assert robot.root_body_name == "link0"
+    assert list(robot.joint_names) == [*ARM_JOINTS, "finger_joint1", "finger_joint2"]
+    assert list(robot.actuator_names) == [f"actuator{index}" for index in range(1, 9)]
+    assert list(robot.site_names) == ["gripper"]
+    assert list(robot.body_names) == ROBOT_BODY_NAMES
+    assert env.scene.entities.box.root_body_name == "box"
+    assert list(env.scene.entities.box.body_names) == ["box"]
+
+
+def test_all_owners_share_one_scene_and_task_terms() -> None:
+    """Only the observations, the models and the task name may differ."""
+    owners = {owner: _compose_ppo(f"{owner}/mjwarp") for owner in OWNER_TASKS}
+
+    def shared(cfg: DictConfig) -> dict[str, Any]:
+        env = _plain(cfg.env)
+        for key in ("observations", "critic_observation_group"):
+            env.pop(key, None)
+        # Only the pixels-only owners need the robot bodies on the read plan.
+        for entity in env["scene"]["entities"].values():
+            if entity.get("root_body_name") == "link0":
+                entity.pop("body_names", None)
+        return {"env": env, "reward": _plain(cfg.reward), "algorithm": _plain(cfg.algo.algorithm)}
+
+    reference = shared(owners["franka_pick_cube_vision"])
+    for owner, cfg in owners.items():
+        assert shared(cfg) == reference, owner
+    assert {cfg.training.task_name for cfg in owners.values()} == set(OWNER_TASKS.values())
+
+
+@pytest.mark.parametrize(("owner", "task_name"), tuple(OWNER_TASKS.items()))
+def test_mjwarp_leaf_only_selects_the_backend(owner: str, task_name: str) -> None:
+    base = _compose_ppo(f"{owner}/base")
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+
+    assert cfg.training.task_name == task_name
     assert cfg.training.sim_backend == "mjwarp"
     # mjwarp has no online renderer; rollouts are rendered offline from the record.
     assert cfg.training.play_render_mode == "record"
@@ -165,8 +317,9 @@ def test_mjwarp_leaf_only_selects_the_backend() -> None:
     assert leaf_env == base_env
 
 
-def test_algo_follows_the_upstream_vision_recipe() -> None:
-    algo = _compose_ppo(f"{TASK}/base").algo
+@pytest.mark.parametrize("owner", tuple(OWNER_TASKS))
+def test_algo_follows_the_upstream_vision_recipe(owner: str) -> None:
+    algo = _compose_ppo(f"{owner}/base").algo
 
     assert algo.num_envs == 1024
     assert algo.num_steps_per_env == 10
@@ -184,7 +337,8 @@ def test_algo_follows_the_upstream_vision_recipe() -> None:
     assert algorithm.max_grad_norm == pytest.approx(1.0)
 
 
-def test_owner_materializes_into_the_manager_cfg() -> None:
+@pytest.mark.parametrize(("owner", "task_name"), tuple(OWNER_TASKS.items()))
+def test_owner_materializes_into_the_manager_cfg(owner: str, task_name: str) -> None:
     """The owner YAMLs resolve to the concrete task term classes."""
     pytest.importorskip("rsl_rl", reason="the PPO owner resolves the rsl-rl runner")
     from unilab.base import registry
@@ -194,9 +348,9 @@ def test_owner_materializes_into_the_manager_cfg() -> None:
     from unilab.tasks.manipulation.franka import manager_terms as terms
 
     registry.ensure_registries()
-    hydra_cfg = _compose_ppo(f"{TASK}/mjwarp")
+    hydra_cfg = _compose_ppo(f"{owner}/mjwarp")
     env_override = EnvConfigAdapter(hydra_cfg, root_dir=ROOT_DIR).build_task_env_cfg_override()
-    env_cfg = registry.materialize_env_config("FrankaPickCubeVision")
+    env_cfg = registry.materialize_env_config(task_name)
 
     assert isinstance(env_cfg, ManagerBasedRlEnvCfg)
     apply_cfg_overrides(env_cfg, env_override)
@@ -210,20 +364,49 @@ def test_owner_materializes_into_the_manager_cfg() -> None:
     assert env_cfg.rewards["pick_progress"].weight == pytest.approx(1.0)
     assert env_cfg.terminations["success"].func is terms.BoxAtTarget
     assert env_cfg.terminations["out_of_bounds"].func is terms.BoxOutOfBounds
-    assert "box_state" not in env_cfg.observations["policy"].terms
-    assert env_cfg.observations["critic"].terms["box_state"].func is terms.BoxState
     assert list(action.arm_joint_names) == list(reset.params["arm_joint_names"])
     assert action.bootstrap_keyframe == reset.params["bootstrap_keyframe"]
     reward = env_cfg.rewards["pick_progress"]
     assert list(reward.params["arm_joint_names"]) == list(reset.params["arm_joint_names"])
     assert reward.params["box_init_x_offset"] == reset.params["box_init_x_offset"]
+    for term in env_cfg.observations["policy"].terms.values():
+        assert term.func is not terms.BoxState
+    if env_cfg.critic_observation_group is None:
+        assert "critic" not in env_cfg.observations
+    else:
+        assert env_cfg.observations["critic"].terms["box_state"].func is terms.BoxState
+
+
+def test_registry_lists_the_pick_cube_tasks() -> None:
+    from unilab.base import registry
+    from unilab.tasks import PRODUCTION_TASK_NAMES
+
+    registry.ensure_registries()
+    assert set(OWNER_TASKS.values()) <= PRODUCTION_TASK_NAMES
+    for task_name in OWNER_TASKS.values():
+        assert registry.contains(task_name)
+
+
+def _movable_bodies(root: ET.Element) -> set[str]:
+    """Return bodies that move with a joint of their own or of an ancestor."""
+    movable: set[str] = set()
+
+    def visit(body: ET.Element, ancestor_moves: bool) -> None:
+        moves = ancestor_moves or any(child.tag in ("joint", "freejoint") for child in body)
+        if moves and body.get("name"):
+            movable.add(body.get("name", ""))
+        for child in body.findall("body"):
+            visit(child, moves)
+
+    visit(root.find("worldbody"), False)
+    return movable
 
 
 def test_scene_declares_everything_the_owner_names() -> None:
     """Names in the owner YAMLs exist in the scene and robot MJCF fragments."""
     scene = ET.parse(FRANKA_DIR / "scene_pick_cube.xml").getroot()
     robot = ET.parse(FRANKA_DIR / "franka.xml").getroot()
-    cfg = _compose_ppo(f"{TASK}/base").env
+    cfg = _compose_ppo("franka_pick_cube_vision/base").env
 
     def names(element: ET.Element, tag: str) -> set[str]:
         return {node.get("name") for node in element.iter(tag)}
@@ -259,3 +442,30 @@ def test_scene_keyframes_address_every_joint_and_actuator(key: str) -> None:
     # Seven arm joints, two fingers and the free box (position + quaternion).
     assert len(frame.get("qpos").split()) == 16
     assert len(frame.get("ctrl").split()) == 8
+
+
+def test_scene_bodies_the_owners_declare_cover_every_movable_body() -> None:
+    """The camera image fails closed when a render-scene body is on no entity."""
+    cfg = _compose_ppo("franka_pick_cube_vision/base")
+    declared: set[str] = set()
+    for entity in cfg.env.scene.entities.values():
+        declared.update(entity.body_names)
+
+    for fragment in ("scene_pick_cube.xml", "franka.xml"):
+        movable = _movable_bodies(ET.parse(FRANKA_DIR / fragment).getroot())
+        assert movable <= declared, f"{fragment}: undeclared movable bodies {movable - declared}"
+    assert _movable_bodies(ET.parse(FRANKA_DIR / "franka.xml").getroot()) == set(
+        ROBOT_BODY_NAMES[1:]
+    )
+
+
+def test_camera_view_needs_no_texture_and_hides_the_target_marker() -> None:
+    """Upstream renders without textures from geom groups 0-2 only."""
+    scene = ET.parse(FRANKA_DIR / "scene_pick_cube.xml").getroot()
+
+    textures = [node for node in scene.iter("texture")]
+    assert [node.get("type") for node in textures] == ["skybox"]
+    for material in scene.iter("material"):
+        assert material.get("texture") is None, "the camera image rejects textured materials"
+    target = next(geom for geom in scene.iter("geom") if geom.get("name") == "target")
+    assert int(target.get("group")) > 2

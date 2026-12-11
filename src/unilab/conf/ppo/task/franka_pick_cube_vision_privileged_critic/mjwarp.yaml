@@ -1,0 +1,14 @@
+# @package _global_
+# mjwarp owner of the privileged-critic variant: the franka_pick_cube_vision
+# task with the same backend tuning as its mjwarp owner.
+defaults:
+  - /task/franka_pick_cube_vision_privileged_critic/base
+  - _self_
+
+training:
+  task_name: FrankaPickCubeVision
+  sim_backend: mjwarp
+  play_render_mode: record
+env:
+  mjwarp_nconmax: 128
+  mjwarp_njmax: 256
