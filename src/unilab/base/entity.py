@@ -4291,6 +4291,8 @@ class Entity:
             self._geom_ids[local_ids],
             term_name=f"{term_name}:{self.name}",
         )
+        if not local_ids.flags.writeable:
+            local_ids = local_ids.copy()
         return torch.as_tensor(local_ids), defaults
 
     def write_geom_friction_to_sim(
