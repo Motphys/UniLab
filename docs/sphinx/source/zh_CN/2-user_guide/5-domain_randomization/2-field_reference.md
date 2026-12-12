@@ -25,7 +25,7 @@ DR term 运行在三个生命周期类别下（见 {doc}`0-index` 的生命周�
 `tests/base/test_sim_backend_smoke.py` 覆盖 Motrix gravity 与 interval push，
 `tests/base/test_motrix_backend_options.py` 覆盖其条件能力声明，
 `tests/base/test_genesis_backend.py` 证明 Genesis 不支持 gravity reset，
-`tests/base/test_mjwarp_dr.py` 覆盖 MJWarp gravity。有两条规则始终成立：
+`tests/base/test_mjwarp_capabilities.py` 覆盖 MJWarp gravity。有两条规则始终成立：
 
 1. 所选 backend 未声明支持的 term 在构造期 fail closed；不存在过滤或静默
    回退。

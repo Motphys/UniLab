@@ -69,6 +69,23 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `MigrationTarget`、`migration_record`、`migration_records`）；`PRODUCTION_TASK_NAMES`
   迁到 `unilab.tasks`（[#2712](https://github.com/unilabsim/UniLab/issues/2712)）。
 
+### Fixed / 修复
+
+- PPO training no longer crashes in `env.close()` with "Inplace update to
+  inference tensor outside InferenceMode is not allowed". The deferred command
+  reset-metric accumulators were first allocated inside rsl_rl's
+  `torch.inference_mode()` rollout and were therefore inference tensors, which
+  the host cannot zero when it drains them at close. They are now allocated as
+  regular tensors, so a finished run exits with code 0
+  ([#2700](https://github.com/Motphys/UniLab/issues/2700),
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)).
+- PPO 训练不再在 `env.close()` 处以 "Inplace update to inference tensor outside
+  InferenceMode is not allowed" 崩溃。延迟发布的 command reset 指标累加器此前首次
+  分配发生在 rsl_rl 的 `torch.inference_mode()` rollout 内，因此是 inference
+  tensor，host 在 close 时对其清零会失败。现在分配为普通 tensor，训练结束后以
+  退出码 0 正常结束
+  （[#2700](https://github.com/Motphys/UniLab/issues/2700)、
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 ### Changed / 变更
 
 - Updated the `unisim-core` pin from 2.9.3 to 2.10.0 in both dependency
