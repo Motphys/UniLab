@@ -119,9 +119,14 @@ superdex = [
     "unisim-core[superdex]==2.10.0 ; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 # Tensor ray perception is optional and is discovered through UniSim's public
-# caster factory. The PyPI distribution is `uniray`; the import namespace is
-# `uni_ray`.
-ray = ["uniray[warp]==0.1.1"]
+# caster factory. The PyPI distribution and the import namespace are both
+# `uniray`.
+ray = ["uniray[warp]==0.2.0"]
+# Batch camera rendering is optional. The PyPI distribution and the import
+# namespace are both `uniraster`. UniLab discovers it through its own factory,
+# because unisim-core lists the `uniraster` plugin identity as planned and its
+# public batch-renderer factory refuses it.
+render = ["uniraster==0.1.1"]
 # The merged RL/training stack (unilab.rl) needs these optional packages;
 # `pip install unilab` stays a lightweight env without them. Single extra on
 # purpose: APPO/SAC/FlashSAC/off-policy share these; only PPO (rsl-rl) is
