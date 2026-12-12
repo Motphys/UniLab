@@ -565,9 +565,15 @@ class _TactileRuntime:
         """Read a field from the most recent observation compute without advancing."""
         if name not in self.cfg.outputs:
             raise KeyError(f"tactile field {name!r} was not selected")
+        return self.read_current_outputs()[name]
+
+    def read_current_outputs(self) -> Mapping[str, torch.Tensor]:
+        """Return the last valid output mapping without advancing the sensor."""
+        if self.closed:
+            raise RuntimeError("tactile runtime is closed")
         if self._latest_outputs is None:
             raise RuntimeError("TactileScan has no current output; compute an observation first")
-        return self._latest_outputs[name]
+        return self._latest_outputs
 
     def _aggregate_contacts(self, contacts: Any, rows: torch.Tensor | None) -> None:
         source_count = contacts.count
@@ -620,10 +626,10 @@ class _TactileRuntime:
                 )
 
     def reset(self, env_ids: torch.Tensor | None = None) -> None:
+        self._latest_outputs = None
         if self.cfg.sync_geometry:
             self._sync_geometry_after_reset(env_ids)
         self.sensor.reset(env_ids)
-        self._latest_outputs = None
 
     def _sync_geometry_after_reset(self, env_ids: Any) -> None:
         if self._scene_description is None or self._collision is None:
@@ -738,7 +744,6 @@ class TactileScan(ManagerTermBase):
         tactile_sensor: TactileSensorCfg | None = None,
         field: str | None = None,
     ) -> torch.Tensor:
-        del update_history
         if env is not self._env:
             raise ValueError("TactileScan cannot be called with a different environment")
         if tactile_sensor is not None and _sensor_cfg(tactile_sensor) != self._runtime.cfg:
@@ -747,7 +752,11 @@ class TactileScan(ManagerTermBase):
             raise ValueError("TactileScan was bound to a different tactile field")
         cache_key = ("tactile_runtime", id(self._runtime))
         if cache_key not in share_cache:
-            share_cache[cache_key] = self._runtime.compute(env_ids)
+            share_cache[cache_key] = (
+                self._runtime.compute(env_ids)
+                if update_history
+                else self._runtime.read_current_outputs()
+            )
         return share_cache[cache_key][self.field_name]
 
     def reset(self, env_ids: torch.Tensor | None = None) -> None:

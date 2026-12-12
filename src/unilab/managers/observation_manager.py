@@ -545,15 +545,15 @@ class ObservationManager(ManagerBase):
     ) -> dict[str, torch.Tensor | dict[str, torch.Tensor]]:
         """Compute observations for all groups.
 
-        Every computation returns full-width rows and caches its result. With
-        ``env_ids=None`` (the per-step path), history and delay buffers advance
-        for all envs. With ``env_ids`` (the reset path, which requires
+        Every computation returns full-width rows. With ``env_ids=None`` (the
+        per-step path), the result is cached and history and delay buffers
+        advance for all envs. With ``env_ids`` (the reset path, which requires
         ``update_history=True``), temporal terms backfill the selected rows with
         their post-reset frame and read out with ``peek``: the circular pointer,
         delay lag schedule, and lag RNG of every row are left untouched, so a
         partial reset does not advance non-reset rows' observation timelines.
-        Caching the full-width reset result lets repeated observation reads in
-        that same state reuse the sensor output without advancing it again.
+        The reset-path result is not cached; the next read recomputes ordinary
+        terms while stateful observation terms may read their current output.
         """
         if env_ids is not None and not update_history:
             raise ValueError("env_ids is only meaningful with update_history=True.")
@@ -590,7 +590,8 @@ class ObservationManager(ManagerBase):
             )
         groups_ms = time.perf_counter() - groups_started
         cache_started = time.perf_counter()
-        self._obs_buffer = obs_buffer
+        if env_ids is None:
+            self._obs_buffer = obs_buffer
         cache_ms = time.perf_counter() - cache_started
         if env_ids is None:
             # Exclude phases already published by nested compute_group calls.

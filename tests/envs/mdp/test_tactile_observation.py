@@ -464,6 +464,8 @@ def test_hydroshear_geometry_rebuild_rejects_partial_reset_without_clearing_othe
     _env, backend, manager, created = _geometry_manager(monkeypatch, supports_sync=False)
     manager.bind_read_phase()
     manager.compute(update_history=True)
+    runtime = manager.get_term_cfg("policy", "depth").func._runtime
+    original_geometry = runtime._geometry_state
     backend.geom_sizes[1, 0] = 0.09
     with pytest.raises(NotImplementedError, match="only rebuild geometry at a full"):
         manager.reset(torch.tensor((1,), dtype=torch.int64))
@@ -471,6 +473,9 @@ def test_hydroshear_geometry_rebuild_rejects_partial_reset_without_clearing_othe
     assert not created[0].rebuild_calls
     assert not created[0].reset_calls
     torch.testing.assert_close(created[0].value, torch.ones_like(created[0].value))
+    assert runtime._geometry_state is original_geometry
+    with pytest.raises(RuntimeError, match="no current output"):
+        manager.compute(update_history=False)
     manager.close()
 
 
@@ -512,6 +517,11 @@ def test_observation_manager_shares_runtime_and_advance_across_groups(monkeypatc
     manager = ObservationManager(cfg, env)
     manager.bind_read_phase()
 
+    with pytest.raises(RuntimeError, match="no current output"):
+        manager.compute(update_history=False)
+    assert created[0].advance_calls == []
+    assert created[0].read_calls == 0
+
     output = manager.compute(update_history=True)
 
     assert len(created) == 1
@@ -535,12 +545,19 @@ def test_observation_manager_shares_runtime_and_advance_across_groups(monkeypatc
     manager.reset(rows)
     with pytest.raises(RuntimeError, match="no current output"):
         image_term.read_current()
+    with pytest.raises(RuntimeError, match="no current output"):
+        manager.compute(update_history=False)
+    assert created[0].advance_calls == [None]
     reset_output = manager.compute(update_history=True, env_ids=rows)
     torch.testing.assert_close(image_term.read_current(), created[0].image.float())
     assert torch.equal(created[0].advance_calls[-1], rows)
     assert created[0].read_calls == 2
     assert reset_output["actor"]["image"].shape == (env.num_envs, 1, 2, 3)
-    assert manager.compute(update_history=False) is reset_output
+    assert manager._obs_buffer is None
+    reset_reread = manager.compute(update_history=False)
+    assert reset_reread is not reset_output
+    assert manager._obs_buffer is reset_reread
+    assert manager.compute(update_history=False) is reset_reread
     assert created[0].read_calls == 2
     assert torch.equal(created[0].advance_calls[-1], rows)
     torch.testing.assert_close(
@@ -557,6 +574,8 @@ def test_observation_manager_shares_runtime_and_advance_across_groups(monkeypatc
     )
     manager.close()
     assert created[0].closed == 1
+    with pytest.raises(RuntimeError, match="closed"):
+        image_term.read_current()
 
 
 def test_observation_events_and_consecutive_partial_resets_preserve_other_rows(
@@ -564,6 +583,13 @@ def test_observation_events_and_consecutive_partial_resets_preserve_other_rows(
 ) -> None:
     env, created = _tactile_env(monkeypatch)
     env.common_step_counter = 0
+    ordinary_calls = 0
+
+    def ordinary_state(env: FakeEnv) -> torch.Tensor:
+        nonlocal ordinary_calls
+        ordinary_calls += 1
+        return env.obs.clone()
+
     sensor_cfg = _cfg()
     manager = ObservationManager(
         {
@@ -572,18 +598,21 @@ def test_observation_events_and_consecutive_partial_resets_preserve_other_rows(
                     "image": ObservationTermCfg(
                         func=TactileScan,
                         params={"tactile_sensor": sensor_cfg, "field": "image"},
-                    )
+                    ),
+                    "ordinary": ObservationTermCfg(func=ordinary_state),
                 },
                 concatenate_terms=False,
             )
         },
         env,
     )
+    constructor_calls = ordinary_calls
     manager.bind_read_phase()
 
     initial = manager.compute(update_history=True)
     sensor = created[0]
     assert sensor.advance_calls == [None]
+    assert ordinary_calls == constructor_calls + 1
     torch.testing.assert_close(sensor.image, torch.ones_like(sensor.image))
 
     cached = manager.compute(update_history=False)
@@ -592,33 +621,126 @@ def test_observation_events_and_consecutive_partial_resets_preserve_other_rows(
     state_cached = ManagerBasedRlEnv.get_observations(env)
     assert ManagerBasedRlEnv.get_observations(env) is state_cached
     assert sensor.advance_calls == [None]
+    assert ordinary_calls == constructor_calls + 1
 
     # Explicitly updating history is a new observation event, even if physics
     # has not advanced; a normal cached read above is not.
     second_event = manager.compute(update_history=True)
     assert sensor.advance_calls == [None, None]
+    assert ordinary_calls == constructor_calls + 2
     torch.testing.assert_close(sensor.image, torch.full_like(sensor.image, 2))
     env._state = SimpleNamespace(obs=second_event)
 
     first_rows = torch.tensor((1,), dtype=torch.int64)
     manager.reset(first_rows)
     first_reset = manager.compute(update_history=True, env_ids=first_rows)
+    assert manager._obs_buffer is None
     assert sensor.advance_calls[-1].tolist() == [1]
+    assert ordinary_calls == constructor_calls + 3
     torch.testing.assert_close(sensor.image[[1]], torch.ones_like(sensor.image[[1]]))
     torch.testing.assert_close(sensor.image[[0, 2, 3]], torch.full_like(sensor.image[[0, 2, 3]], 2))
-    assert manager.compute(update_history=False) is first_reset
+    first_reread = manager.compute(update_history=False)
+    assert first_reread is not first_reset
+    assert manager._obs_buffer is first_reread
+    assert ordinary_calls == constructor_calls + 4
+    assert manager.compute(update_history=False) is first_reread
+    assert ordinary_calls == constructor_calls + 4
+    assert sensor.advance_calls[-1].tolist() == [1]
 
     second_rows = torch.tensor((3,), dtype=torch.int64)
     manager.reset(second_rows)
     second_reset = manager.compute(update_history=True, env_ids=second_rows)
+    assert manager._obs_buffer is None
     assert sensor.advance_calls[-1].tolist() == [3]
+    assert ordinary_calls == constructor_calls + 5
     torch.testing.assert_close(sensor.image[[3]], torch.ones_like(sensor.image[[3]]))
     torch.testing.assert_close(sensor.image[[0, 2]], torch.full_like(sensor.image[[0, 2]], 2))
     torch.testing.assert_close(sensor.image[[1]], torch.ones_like(sensor.image[[1]]))
     assert env.common_step_counter == 0
-    assert manager.compute(update_history=False) is second_reset
+    second_reread = manager.compute(update_history=False)
+    assert second_reread is not second_reset
+    assert manager._obs_buffer is second_reread
+    assert ordinary_calls == constructor_calls + 6
+    assert manager.compute(update_history=False) is second_reread
+    assert ordinary_calls == constructor_calls + 6
     assert sensor.advance_calls == [None, None, first_rows, second_rows]
     manager.close()
+
+
+def test_independently_named_tactile_sensors_keep_separate_state_and_share_per_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env, created = _tactile_env(monkeypatch)
+    first_cfg = TactileSensorCfg(
+        sensor_type="fake",
+        entity_name="robot",
+        attachment_sites=("finger_pad",),
+        outputs=("image", "depth"),
+        name="first",
+    )
+    second_cfg = TactileSensorCfg(
+        sensor_type="fake",
+        entity_name="robot",
+        attachment_sites=("finger_pad",),
+        outputs=("image", "depth"),
+        name="second",
+    )
+    manager = ObservationManager(
+        {
+            "actor": ObservationGroupCfg(
+                terms={
+                    "first_image": ObservationTermCfg(
+                        func=TactileScan,
+                        params={"tactile_sensor": first_cfg, "field": "image"},
+                    ),
+                    "first_depth": ObservationTermCfg(
+                        func=TactileScan,
+                        params={"tactile_sensor": first_cfg, "field": "depth"},
+                    ),
+                    "second_image": ObservationTermCfg(
+                        func=TactileScan,
+                        params={"tactile_sensor": second_cfg, "field": "image"},
+                    ),
+                },
+                concatenate_terms=False,
+            ),
+            "critic": ObservationGroupCfg(
+                terms={
+                    "first_image": ObservationTermCfg(
+                        func=TactileScan,
+                        params={"tactile_sensor": first_cfg, "field": "image"},
+                    )
+                }
+            ),
+        },
+        env,
+    )
+    manager.bind_read_phase()
+
+    output = manager.compute(update_history=True)
+    assert len(created) == 2
+    assert created[0].advance_calls == [None]
+    assert created[1].advance_calls == [None]
+    torch.testing.assert_close(output["actor"]["first_image"], output["critic"])
+    torch.testing.assert_close(created[0].image, torch.ones_like(created[0].image))
+    torch.testing.assert_close(created[1].image, torch.ones_like(created[1].image))
+
+    created[0].image[0].fill_(7)
+    created[1].image[0].fill_(11)
+    rows = torch.tensor((2,), dtype=torch.int64)
+    manager.reset(rows)
+    reset_output = manager.compute(update_history=True, env_ids=rows)
+
+    assert torch.equal(created[0].advance_calls[-1], rows)
+    assert torch.equal(created[1].advance_calls[-1], rows)
+    torch.testing.assert_close(created[0].image[0], torch.full_like(created[0].image[0], 7))
+    torch.testing.assert_close(created[1].image[0], torch.full_like(created[1].image[0], 11))
+    torch.testing.assert_close(created[0].image[2], torch.ones_like(created[0].image[2]))
+    torch.testing.assert_close(created[1].image[2], torch.ones_like(created[1].image[2]))
+    torch.testing.assert_close(reset_output["actor"]["first_image"], reset_output["critic"])
+    assert manager._obs_buffer is None
+    manager.close()
+    assert [sensor.closed for sensor in created] == [1, 1]
 
 
 def test_observation_manager_closes_tactile_sensor_when_later_term_fails(monkeypatch) -> None:

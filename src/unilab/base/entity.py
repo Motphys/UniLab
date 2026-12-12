@@ -400,7 +400,7 @@ class _SitePhaseLayout:
     frames: EntitySiteFrames
     parents: tuple[str, ...]
     rows: torch.Tensor
-    axis_rows: torch.Tensor | None
+    axis_rows: Mapping[str, torch.Tensor] | None
     static: torch.Tensor | None
 
 
@@ -685,18 +685,22 @@ class SceneTensorReadPlan:
         )
         axis_rows = None
         if parents and packet_body_blocks:
-            axis = self._packet_body_axes[_TENSOR_BODY_PACKET_FIELDS["pos_w"]]
-            positions = {name: index for index, name in enumerate(axis)}
             qualified = [_packet_body_name(entity_name, name) for name in parents]
-            missing = [name for name in qualified if name not in positions]
-            if missing:
-                raise ValueError(
-                    f"Entity '{entity_name}' site owning bodies {missing} were not compiled "
-                    f"into the packed body read; compiled={list(axis)}"
+            axis_rows = {}
+            for field in _TENSOR_BODY_FIELD_ORDER:
+                axis = self._packet_body_axes[_TENSOR_BODY_PACKET_FIELDS[field]]
+                positions = {name: index for index, name in enumerate(axis)}
+                missing = [name for name in qualified if name not in positions]
+                if missing:
+                    raise ValueError(
+                        f"Entity '{entity_name}' site owning bodies {missing} were not compiled "
+                        f"into the packed {field} read; compiled={list(axis)}"
+                    )
+                axis_rows[field] = torch.tensor(
+                    [positions[name] for name in qualified],
+                    dtype=torch.int64,
+                    device=self._device,
                 )
-            axis_rows = torch.tensor(
-                [positions[name] for name in qualified], dtype=torch.int64, device=self._device
-            )
         return _SitePhaseLayout(
             frames=frames,
             parents=parents,
@@ -847,7 +851,9 @@ class SceneTensorReadPlan:
                 block = self._packet[packet_name].unflatten(
                     1, (len(axis), _TENSOR_SENSOR_WIDTHS[field])
                 )
-                fields[field] = block.index_select(1, cast(torch.Tensor, layout.axis_rows))
+                if layout.axis_rows is None:
+                    raise RuntimeError("Packed site body rows were not compiled")
+                fields[field] = block.index_select(1, layout.axis_rows[field])
             return fields
         return {
             field: torch.stack([self._packet[prefix + name] for name in layout.parents], dim=1)

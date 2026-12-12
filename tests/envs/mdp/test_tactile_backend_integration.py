@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 
@@ -14,7 +15,12 @@ from unilab.base.process_device import configure_backend_process_device
 from unilab.base.scene import SceneCfg
 from unilab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg, mdp
 from unilab.envs.mdp.tactile_observation import TactileScan, TactileSensorCfg
-from unilab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg
+from unilab.managers import (
+    EventTermCfg,
+    ObservationGroupCfg,
+    ObservationTermCfg,
+    SceneEntityCfg,
+)
 
 
 def _policy_state(env: ManagerBasedRlEnv) -> torch.Tensor:
@@ -68,6 +74,11 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
       <body name='contact_pad'>
         <geom name='box_geom' type='box' size='.05 .04 .03' mass='1'/>
       </body>
+      <body name='hinge_link' pos='.02 0 0'>
+        <joint name='hinge_joint' type='hinge' axis='0 1 0'/>
+        <inertial pos='0 0 0' mass='.001' diaginertia='.000001 .000001 .000001'/>
+        <site name='hinge_site'/>
+      </body>
     </body>
     <body name='untracked_body' pos='1 0 .25'>
       <geom name='untracked_geom' type='sphere' size='.02'/>
@@ -76,6 +87,8 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
   <sensor>
     <contact name='box_ground' body1='contact_pad' body2='ground'
       {contact_fields} reduce='none'/>
+    <gyro name='pad_gyro' site='pad_site'/>
+    <framepos name='pad_site_pos' objtype='site' objname='pad_site'/>
   </sensor>
 </mujoco>""",
         encoding="utf-8",
@@ -83,10 +96,25 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
     scene = SceneCfg(
         model_file=str(model_path),
         entities={
-            "robot": EntityCfg(root_body_name="box", body_names=("box", "contact_pad")),
+            "robot": EntityCfg(
+                root_body_name="box",
+                joint_names=("hinge_joint",),
+                body_names=(
+                    ("box",) if backend_name == "motrix" else ("box", "contact_pad", "hinge_link")
+                ),
+                site_names=(
+                    () if backend_name == "motrix" else ("pad_site", "hinge_site")
+                ),
+            ),
             "ground": EntityCfg(root_body_name="ground", body_names=("ground",)),
         },
         primary_entity="robot",
+    )
+    tracked_robot_body_names = (
+        ("box",) if backend_name == "motrix" else ("box", "contact_pad", "hinge_link")
+    )
+    selected_site_names = (
+        () if backend_name == "motrix" else ("pad_site", "hinge_site")
     )
     selected_outputs = (
         ("tactile_forces",)
@@ -135,7 +163,33 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         max_episode_seconds=10.0,
         observations={
             "policy": ObservationGroupCfg(
-                terms={"state": ObservationTermCfg(func=_policy_state)}
+                terms={
+                    "state": ObservationTermCfg(func=_policy_state),
+                    "pad_gyro": ObservationTermCfg(
+                        func=mdp.builtin_sensor,
+                        params={"sensor_name": "pad_gyro", "entity_name": "robot"},
+                    ),
+                    "pad_site_pos": ObservationTermCfg(
+                        func=mdp.builtin_sensor,
+                        params={"sensor_name": "pad_site_pos", "entity_name": "robot"},
+                    ),
+                    "joint_pos": ObservationTermCfg(
+                        func=mdp.joint_pos_rel,
+                        params={
+                            "asset_cfg": SceneEntityCfg(
+                                "robot", joint_names=("hinge_joint",)
+                            )
+                        },
+                    ),
+                    "joint_vel": ObservationTermCfg(
+                        func=mdp.joint_vel_rel,
+                        params={
+                            "asset_cfg": SceneEntityCfg(
+                                "robot", joint_names=("hinge_joint",)
+                            )
+                        },
+                    ),
+                }
             ),
             "tactile": ObservationGroupCfg(
                 terms=tactile_terms,
@@ -172,7 +226,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         assert plan is not None
         assert plan.body_pair_contact_names["robot"] == ("box_ground",)
         if not force_only:
-            assert plan.body_names["robot"] == ("box", "contact_pad")
+            assert plan.body_names["robot"] == tracked_robot_body_names
 
         env.init_state()
         runtime: Any = next(iter(env._tactile_scan_runtimes.values()))
@@ -194,6 +248,75 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         for _ in range(100):
             state = env.step(torch.zeros((3, 0), dtype=torch.float32, device=env.device))
         assert state is not None
+
+        # A fresh tactile update at the same physics phase must leave public
+        # state, body/site/joint views, native sensors, and contact data intact.
+        assert plan.ready
+        robot = env.scene["robot"]
+        public_state_before = {
+            name: value.clone()
+            for name, value in backend.get_state_views(("qpos", "qvel")).items()
+        }
+        body_names = tuple(
+            name
+            for name in ("box", "contact_pad", "hinge_link")
+            if name in plan.body_names.get("robot", ())
+        )
+        body_before_values = {}
+        if body_names:
+            body_before = plan.body_pose_view(robot, body_names)
+            body_before_values = {
+                "pos_w": body_before.pos_w.clone(),
+                "quat_w": body_before.quat_w.clone(),
+            }
+        site_before_values = {}
+        if selected_site_names:
+            site_before = plan.site_tensor_view(robot, selected_site_names)
+            site_before_values = {
+                name: getattr(site_before, name).clone()
+                for name in ("pos_w", "quat_w", "lin_vel_w", "ang_vel_w")
+            }
+        joint_before = plan.joint_tensor_view(robot)
+        joint_before_values = {
+            "joint_pos": joint_before.joint_pos.clone(),
+            "joint_vel": joint_before.joint_vel.clone(),
+        }
+        native_before = {
+            name: value.clone()
+            for name, value in plan.sensor_tensor_views(
+                robot, ("pad_gyro", "pad_site_pos")
+            ).values.items()
+        }
+        contact_before = plan.body_pair_contact_view(robot, ("box_ground",))
+        contact_before_values = {
+            name: getattr(contact_before, name).clone()
+            for name in ("active", "count", "position_w", "force_w")
+        }
+        env.observation_manager.compute(update_history=True)
+        for name, value in public_state_before.items():
+            torch.testing.assert_close(
+                backend.get_state_views((name,))[name], value, rtol=0, atol=0
+            )
+        body_after = plan.body_pose_view(robot, body_names) if body_names else None
+        site_after = (
+            plan.site_tensor_view(robot, selected_site_names) if selected_site_names else None
+        )
+        joint_after = plan.joint_tensor_view(robot)
+        native_after = plan.sensor_tensor_views(robot, tuple(native_before)).values
+        contact_after = plan.body_pair_contact_view(robot, ("box_ground",))
+        for name, value in body_before_values.items():
+            assert body_after is not None
+            torch.testing.assert_close(getattr(body_after, name), value, rtol=0, atol=0)
+        for name, value in site_before_values.items():
+            assert site_after is not None
+            torch.testing.assert_close(getattr(site_after, name), value, rtol=0, atol=0)
+        for name, value in joint_before_values.items():
+            torch.testing.assert_close(getattr(joint_after, name), value, rtol=0, atol=0)
+        for name, value in native_before.items():
+            torch.testing.assert_close(native_after[name], value, rtol=0, atol=0)
+        for name, value in contact_before_values.items():
+            torch.testing.assert_close(getattr(contact_after, name), value, rtol=0, atol=0)
+
         outputs = env.observation_manager.compute(update_history=False)["tactile"]
         forces = outputs["forces"]
         assert forces.shape == (3, 1, 3)
@@ -254,6 +377,198 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
             output_after_reset["tactile_forces"][1, 0],
             runtime._contact_input.force_w[1, 0],
         )
+    finally:
+        if env is not None:
+            env.close()
+        else:
+            backend.close()
+
+
+@pytest.mark.parametrize(("backend_name", "backend_device"), [("mujoco", "cpu"), ("mjwarp", "cuda:0")])
+def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
+    backend_name: str, backend_device: str, tmp_path: Path
+) -> None:
+    pytest.importorskip("unitac")
+    pytest.importorskip("uniray")
+    pytest.importorskip("mujoco")
+    if backend_name == "mjwarp":
+        pytest.importorskip("mujoco_warp")
+        if not torch.cuda.is_available():
+            pytest.skip("MJWarp requires an available CUDA device")
+    else:
+        pytest.importorskip("mjbatch")
+
+    model_path = tmp_path / f"shared-geometry-{backend_name}.xml"
+    model_path.write_text(
+        """<mujoco model='shared-geometry'>
+  <option timestep='.005' gravity='0 0 0'/>
+  <worldbody>
+    <body name='sensor_mount' pos='.075 0 .5'><site name='pad_site'/></body>
+    <body name='object' pos='0 0 .2'>
+      <freejoint name='object_free'/>
+      <geom name='object_geom' type='box' size='.04 .04 .04'/>
+    </body>
+    <body name='other' pos='-1 0 .2'>
+      <geom name='other_geom' type='sphere' size='.02'/>
+    </body>
+  </worldbody>
+</mujoco>""",
+        encoding="utf-8",
+    )
+    scene = SceneCfg(
+        model_file=str(model_path),
+        entities={
+            "sensor": EntityCfg(
+                root_body_name="sensor_mount",
+                body_names=("sensor_mount",),
+                site_names=("pad_site",),
+            ),
+            "object": EntityCfg(
+                root_body_name="object",
+                body_names=("object",),
+                geom_names=("object_geom",),
+            ),
+            "other": EntityCfg(root_body_name="other", body_names=("other",)),
+        },
+        primary_entity="object",
+    )
+    target_half_x = {"value": 0.04}
+
+    def randomize_target_geometry(env: ManagerBasedRlEnv, env_ids: torch.Tensor) -> None:
+        values = torch.tensor(
+            (target_half_x["value"], 0.04, 0.04), dtype=torch.float32, device=env.device
+        ).reshape(1, 1, 3)
+        values = values.expand(env_ids.numel(), 1, 3).contiguous()
+        env.scene["object"].write_geom_size_to_sim(
+            values, geom_ids=(0,), env_ids=env_ids, term_name="target_geometry"
+        )
+
+    tactile_cfg = TactileSensorCfg(
+        sensor_type="sharpa",
+        entity_name="sensor",
+        attachment_sites=("pad_site",),
+        target_bodies=("object",),
+        target_geom_names=("object_geom",),
+        outputs=("distance_along_normal",),
+        model_config={"map_types": ("4F",), "resolution_step": 9},
+        sync_geometry=True,
+    )
+    ray_cfg = mdp.RayPatternCfg(
+        entity_name="sensor",
+        attachment_site_name="pad_site",
+        pattern=mdp.RayGridPatternCfg(
+            size=(0.001, 0.001),
+            resolution=0.001,
+            direction=(0.0, 0.0, -1.0),
+        ),
+        max_distance=0.5,
+        sync_geometry=True,
+        allowed_geom_names=("object_geom",),
+        alignment="world",
+    )
+    cfg = ManagerBasedRlEnvCfg(
+        scene=scene,
+        sim_dt=0.005,
+        ctrl_dt=0.005,
+        max_episode_seconds=2.0,
+        collector_tensor_device=backend_device,
+        observations={
+            "policy": ObservationGroupCfg(terms={"state": ObservationTermCfg(func=_policy_state)}),
+            "sensors": ObservationGroupCfg(
+                terms={
+                    "rays": ObservationTermCfg(
+                        func=mdp.RayScan, params={"ray_pattern": ray_cfg}
+                    ),
+                    "tactile_depth": ObservationTermCfg(
+                        func=TactileScan,
+                        params={
+                            "tactile_sensor": tactile_cfg,
+                            "field": "distance_along_normal",
+                        },
+                    ),
+                },
+                concatenate_terms=False,
+            ),
+        },
+        actions={},
+        events={
+            "reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset"),
+            "randomize_target_geometry": EventTermCfg(
+                func=randomize_target_geometry, mode="reset"
+            ),
+        },
+        rewards={},
+        terminations={},
+        policy_observation_group="policy",
+        auto_reset=False,
+    )
+
+    configure_backend_process_device(backend_name, backend_device)
+    backend = create_backend(
+        backend_name, scene, 3, cfg.sim_dt, base_name="object", add_body_sensors=True
+    )
+    env: ManagerBasedRlEnv | None = None
+    try:
+        full_collision = backend.get_ray_collision_description()
+        collision_sizes_before = full_collision.scene.geom_sizes.copy()
+        env = ManagerBasedRlEnv(cfg, backend, 3)
+        env.scene["object"].bind_geom_size_write(
+            geom_ids=(0,), term_name="target_geometry"
+        )
+        env.init_state()
+        runtime: Any = next(iter(env._tactile_scan_runtimes.values()))
+        ray_term = env.observation_manager.get_term_cfg("sensors", "rays").func
+        assert set(full_collision.geom_names) == {"object_geom", "other_geom"}
+        assert runtime._scene_description.collision.geom_names == ("object_geom",)
+        assert not np.shares_memory(
+            runtime._scene_description.collision.scene.geom_sizes,
+            full_collision.scene.geom_sizes,
+        )
+
+        initial = env.observation_manager.compute(update_history=False)["sensors"]
+        assert torch.all(initial["rays"] >= 0.5 - 1.0e-5)
+        raw_sizes_before = full_collision.scene.geom_sizes.copy()
+        tactile_before_reset = runtime.read_current("distance_along_normal").clone()
+        target_half_x["value"] = 0.10
+        reset_ids = torch.tensor((1,), dtype=torch.int64, device=env.device)
+        env.reset(env_ids=reset_ids)
+
+        updated = env.observation_manager.compute(update_history=False)["sensors"]
+        torch.testing.assert_close(
+            updated["rays"][1],
+            torch.full_like(updated["rays"][1], 0.26),
+            rtol=0,
+            atol=1.0e-6,
+        )
+        torch.testing.assert_close(
+            updated["rays"][[0, 2]],
+            torch.full_like(updated["rays"][[0, 2]], 0.5),
+            rtol=0,
+            atol=1.0e-6,
+        )
+        state = backend.get_ray_geometry_state()
+        state_index = state.geom_names.index("object_geom")
+        np.testing.assert_allclose(
+            state.geom_sizes[1, state_index, 0], 0.10, rtol=0, atol=1e-7
+        )
+        np.testing.assert_allclose(
+            state.geom_sizes[[0, 2], state_index, 0], 0.04, rtol=0, atol=1e-7
+        )
+        np.testing.assert_array_equal(full_collision.scene.geom_sizes, collision_sizes_before)
+        np.testing.assert_array_equal(full_collision.scene.geom_sizes, raw_sizes_before)
+        assert runtime._geometry_state is not None
+        np.testing.assert_allclose(
+            runtime._geometry_state.geom_sizes[1, 0, 0], 0.10, rtol=0, atol=1e-7
+        )
+        np.testing.assert_allclose(
+            runtime._geometry_state.geom_sizes[[0, 2], 0, 0], 0.04, rtol=0, atol=1e-7
+        )
+        assert runtime._scene_description.collision.geom_names == ("object_geom",)
+        torch.testing.assert_close(
+            runtime.read_current("distance_along_normal")[[0, 2]],
+            tactile_before_reset[[0, 2]],
+        )
+        assert ray_term.ray_pattern.allowed_geom_names == ("object_geom",)
     finally:
         if env is not None:
             env.close()
