@@ -12,11 +12,11 @@ import numpy as np
 import pytest
 import torch
 from unisim.errors import UnsupportedCapabilityError
-from unisim.ray_query import (
+from unisim.perception.descriptors import SiteFrameDescription
+from unisim.perception.ray_query import (
     RayCollisionDescription,
     RayGeometryState,
     RaySceneDescription,
-    RaySiteFrameDescription,
     RayTraceOutputs,
 )
 
@@ -43,6 +43,13 @@ class _Block:
 
 @dataclass
 class _Capabilities:
+    """Capability set of the tensor-only unisim ray-query contract.
+
+    Mirrors the ``RayCasterCapabilities`` fields ``RayScan`` negotiates; it
+    deliberately lacks the host flags removed with the host path, so a stale
+    read surfaces as ``AttributeError``.
+    """
+
     supports_tensor_pose_sync: bool = True
     supports_tensor_rays: bool = True
     supports_device_output: bool = True
@@ -52,7 +59,6 @@ class _Capabilities:
     supports_static_filter: bool = True
     supports_tensor_normal: bool = True
     supports_hit_point: bool = True
-    supports_geometry_sync: bool = True
     supports_tensor_geometry_sync: bool = True
 
 
@@ -188,12 +194,12 @@ class _Backend:
         names = tuple(self.scene.body_names)
         return np.asarray([names.index(name) for name in body_names], dtype=np.int64)
 
-    def get_ray_site_frames(self, site_names) -> tuple[RaySiteFrameDescription, ...]:
+    def get_ray_site_frames(self, site_names) -> tuple[SiteFrameDescription, ...]:
         names = tuple(site_names)
         if names != ("foot",):
             raise KeyError(names)
         return (
-            RaySiteFrameDescription(
+            SiteFrameDescription(
                 site_name="foot",
                 body_name="base",
                 pos=np.array([0.1, 0.2, 0.3]),

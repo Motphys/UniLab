@@ -113,7 +113,7 @@ Pairing contract (issue #2483, ADR-0019): with a CUDA learner on a non-ROCm Torc
 
 - Registry bootstrap: `src/unilab/envs/**` decorators via `unilab.base.registry.ensure_registries()`.
 - Owner backend identity: `training.sim_backend` in `src/unilab/conf/{ppo,appo,sac,flashsac}/task/**`.
-- Platform/capability source: `unisim.support.get_tensor_platform_profiles()`.
+- Platform/capability source: `unisim.capabilities.inventory.get_tensor_platform_profiles()`.
 - Unsupported platform/device requests are guarded before backend construction in `src/unilab/base/backend_factory.py`.
 - Generic compose coverage: `tests/config/test_config_system.py::test_supported_task_composes`.
 <!-- END GENERATED SUPPORT MATRIX -->

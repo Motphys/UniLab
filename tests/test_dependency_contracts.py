@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import unisim.support as support_module
+import unisim.capabilities.inventory as support_module
 from unisim.backend.base import TensorLifecycleCapabilities
-from unisim.support import get_tensor_platform_profiles
+from unisim.capabilities.inventory import get_tensor_platform_profiles
 
 
 def test_unisim_tensor_platform_boundaries_have_runtime_parity_guard() -> None:

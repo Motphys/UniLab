@@ -14,9 +14,9 @@ from scripts.tools.support_matrix import (
     _load_task_owner,
     build_support_rows,
 )
-from unisim.adapters import ADAPTER_SPECS
 from unisim.capabilities import SupportLevel
-from unisim.support import get_tensor_platform_profiles
+from unisim.capabilities.inventory import get_tensor_platform_profiles
+from unisim.manifest import ADAPTER_SPECS
 
 from unilab.base.process_device import unilab_backend_name, unisim_adapter_name
 
