@@ -71,6 +71,11 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
+- Fixed `Entity.bind_geom_friction_write()` warning on read-only NumPy geom IDs
+  ([#2565](https://github.com/Motphys/UniLab/issues/2565)).
+- 修复 `Entity.bind_geom_friction_write()` 接收只读 NumPy 几何体索引时的警告
+  （[#2565](https://github.com/Motphys/UniLab/issues/2565)）。
+
 - PPO training no longer crashes in `env.close()` with "Inplace update to
   inference tensor outside InferenceMode is not allowed". The deferred command
   reset-metric accumulators were first allocated inside rsl_rl's

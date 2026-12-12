@@ -854,6 +854,20 @@ def _selection(mask_values: list[bool]) -> ResetSelection:
     return ResetSelection(mask=mask, row_ids=torch.arange(mask.numel(), dtype=torch.int64))
 
 
+@pytest.mark.filterwarnings("error:The given NumPy array is not writable:UserWarning")
+def test_bind_geom_friction_write_accepts_readonly_geom_ids() -> None:
+    env, backend, _ = _transaction_env()
+    geom_ids = np.array([2, 0], dtype=np.intp)
+    geom_ids.setflags(write=False)
+
+    local_ids, defaults = env.scene["robot"].bind_geom_friction_write(
+        geom_ids, term_name="geom_friction"
+    )
+
+    torch.testing.assert_close(local_ids, torch.tensor([2, 0], dtype=torch.int64))
+    np.testing.assert_array_equal(defaults.numpy(), backend.geom_friction[[2, 0]])
+
+
 def test_geom_friction_reset_selection_commits_masked_packed_model_fields() -> None:
     env, backend, transaction, verdicts = _selection_env()
     manager = EventManager(
