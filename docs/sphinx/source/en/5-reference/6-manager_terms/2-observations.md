@@ -229,7 +229,7 @@ of the env device; a mismatch fails closed at read-phase binding.
 | Env device | `renderer` | Requires |
 | --- | --- | --- |
 | CPU | `"fake"` | Nothing. UniSim reference renderer, for CPU runs and tests. |
-| CUDA | `"uniraster"` (default) | The optional `uniraster` package. |
+| CUDA | `"uniraster"` (default) | The optional `uniraster` package (`render` extra). |
 
 A declared plugin whose package is not installed raises `OptionalDependencyError`
 naming the package. `renderer_options` are forwarded to the renderer factory
