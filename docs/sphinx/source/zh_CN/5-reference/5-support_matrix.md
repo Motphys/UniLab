@@ -31,6 +31,11 @@
   Manager body-pair contact 读取已在 Newton 与 MJWarp 上完成验证；其它未声明
   该能力的 backend 保持 fail closed。上述可选能力维度由 backend contract 约定，
   不进入上方生成平台矩阵列。
+- `mdp.CameraImage` 需要后端提供渲染投影，当前只有 `mujoco` 与 `mjwarp`
+  声明，其它 backend fail closed。`uniraster` 渲染器（默认）需要可选包
+  `uniraster`（`render` extra）与 CUDA env 设备（`mjwarp`，或使用 CUDA Torch
+  buffer 的 MuJoCo host bridge）；`fake` 参考渲染器需要 CPU env 设备，用于
+  测试。
 
 ## Playback Differences
 

@@ -15,6 +15,35 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Added / 新增
+
+- Added the Manager-Based camera image observation `mdp.CameraImage`. It
+  renders one fixed camera for every environment through the UniSim
+  batch camera-render contract and publishes a flattened
+  `(num_envs, height * width * channels)` image with RGB in `[0, 1]` and an
+  optional z-depth channel. `renderer` selects the UniSim batch renderer
+  (`uniraster` by default; the CPU reference renderer `fake` for tests), and a
+  backend without the render projection, an unknown camera or a missing
+  renderer package fails closed. Envs publish the channel-first image layouts
+  through `obs_image_spec` (`unilab.base.contracts.ImageTermLayout`,
+  `image_from_flat`), and `unilab.rl.RslRlVecEnvAdapter` feeds each image term
+  to `rsl_rl.models.CNNModel` as a `(batch, channels, height, width)` entry
+  named `<entry>/<term>` while `MLPModel` policies keep the flattened pixels
+  ([#2727](https://github.com/Motphys/UniLab/issues/2727),
+  [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)).
+- 新增 Manager-Based 相机图像观测 `mdp.CameraImage`。它通过 UniSim 批量相机
+  渲染契约为每个环境渲染一个固定相机，并发布展平的
+  `(num_envs, height * width * channels)` 图像：RGB 取值 `[0, 1]`，可选附加
+  z 深度通道。`renderer` 选择 UniSim 批量渲染器（默认 `uniraster`；测试可
+  使用 CPU 参考渲染器 `fake`）；后端缺少渲染投影、相机名不存在或渲染器包
+  未安装时 fail closed。env 通过 `obs_image_spec` 发布 channel-first 的图像
+  布局（`unilab.base.contracts.ImageTermLayout`、`image_from_flat`）；
+  `unilab.rl.RslRlVecEnvAdapter` 把每个图像 term 以
+  `(batch, channels, height, width)` 条目 `<entry>/<term>` 提供给
+  `rsl_rl.models.CNNModel`，`MLPModel` 策略仍读取展平后的像素
+  （[#2727](https://github.com/Motphys/UniLab/issues/2727)、
+  [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)）。
+
 ### Removed / 移除
 
 - Raised the minimum supported Python version from 3.10 to 3.11

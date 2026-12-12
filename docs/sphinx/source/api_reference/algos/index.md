@@ -10,7 +10,8 @@ The RL algorithm layer lives in the `unilab` distribution under `unilab.rl`
 - `unilab.rl.algos.common` — shared actor factory, networks, normalization, compile helpers
 
 The PPO (RSL-RL) integration lives in `unilab.rl.adapters.rsl_rl`:
-`RslRlVecEnvAdapter` plus distributed/seed helpers, and
+`RslRlVecEnvAdapter` (flat observation groups, plus image-shaped entries for
+`rsl_rl.models.CNNModel`) plus distributed/seed helpers, and
 `src/unilab/scripts/train_rsl_rl.py` drives upstream
 `rsl_rl.runners.OnPolicyRunner` / `rsl_rl.algorithms:PPO` directly.
 

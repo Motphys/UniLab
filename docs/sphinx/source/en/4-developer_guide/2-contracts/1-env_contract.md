@@ -16,6 +16,13 @@ carrier; they do not replace the `obs` plus optional `critic` semantics.
 - The only optional critic-only observation key is `critic`.
 - `obs_groups_spec` maps each observation group name to its flat dimension.
   Wrappers and learners use this map to size actor and critic paths.
+- Image observation terms never change that shape: an image is published
+  flattened inside its `(num_envs, dim)` group. An env whose groups carry image
+  terms exposes their channel-first layouts through the optional
+  `obs_image_spec` property, read with
+  `unilab.base.contracts.get_obs_image_spec`; an env without it publishes plain
+  vectors. See
+  {doc}`/adr/ADR-0024-manager-camera-image-through-unisim-batch-render`.
 - `reset(env_ids)` accepts a one-dimensional Torch integer tensor (or `None`)
   and returns `(obs_dict, info_dict)`. Observation tensors remain full-width
   `(num_envs, dim)`; only selected rows are reset and updated, while unselected

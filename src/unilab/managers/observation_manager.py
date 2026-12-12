@@ -18,6 +18,7 @@ from unilab.base.config_overrides import (
     CONFIG_MAPPING_POLICY_KEY,
     MANAGER_TERM_MAPPING_POLICY,
 )
+from unilab.base.contracts.observations import ImageTermLayout
 from unilab.base.host_transitions import record_host_transition
 from unilab.base.reset_selection import ResetSelection, selection_blockers
 from unilab.base.reset_selectors import ResetMaskBuffer, resolve_reset_env_ids
@@ -153,6 +154,50 @@ def _shape_product(shape: Sequence[int]) -> int:
     for value in shape:
         result *= int(value)
     return result
+
+
+def _image_term_layout(
+    group_name: str,
+    term_name: str,
+    image_shape: Any,
+    obs_dims: tuple[int, ...],
+    history_length: int,
+    offset: int,
+) -> ImageTermLayout:
+    """Validate a term's declared image shape against the group columns it occupies."""
+
+    subject = f"ObservationManager term '{group_name}/{term_name}'"
+    if (
+        isinstance(image_shape, (str, bytes))
+        or not isinstance(image_shape, Sequence)
+        or len(image_shape) != 3
+        or any(
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            for value in image_shape
+        )
+    ):
+        raise TypeError(
+            f"{subject} image_shape must be three positive integers "
+            f"(channels, height, width); got {image_shape!r}"
+        )
+    if len(obs_dims) != 2:
+        raise ValueError(
+            f"{subject} declares image_shape but has shape {obs_dims[1:]}; an image "
+            "term must flatten its frame history into one row per environment"
+        )
+    channels, height, width = (int(value) for value in image_shape)
+    frames = max(1, history_length)
+    if frames * channels * height * width != obs_dims[1]:
+        raise ValueError(
+            f"{subject} declares image_shape {(channels, height, width)} over {frames} "
+            f"frame(s), but occupies {obs_dims[1]} group columns"
+        )
+    return ImageTermLayout(
+        name=term_name,
+        offset=offset,
+        shape=(channels, height, width),
+        history_length=frames,
+    )
 
 
 class ObservationManager(ManagerBase):
@@ -365,6 +410,11 @@ class ObservationManager(ManagerBase):
     @property
     def group_obs_concatenate(self) -> dict[str, bool]:
         return self._group_obs_concatenate
+
+    @property
+    def group_image_layouts(self) -> dict[str, tuple[ImageTermLayout, ...]]:
+        """Image term layouts of each group concatenated along its last axis, in term order."""
+        return self._group_obs_image_layouts
 
     # Methods.
 
@@ -916,6 +966,7 @@ class ObservationManager(ManagerBase):
         self._group_obs_class_term_cfgs: dict[str, list[ObservationTermCfg]] = dict()
         self._group_obs_concatenate: dict[str, bool] = dict()
         self._group_obs_concatenate_dim: dict[str, int] = dict()
+        self._group_obs_image_layouts: dict[str, tuple[ImageTermLayout, ...]] = dict()
         self._scale_tensors: dict[int, torch.Tensor] = dict()
         self._group_obs_class_instances: dict[str, dict[str, noise_model.NoiseModel]] = {}
         self._group_obs_term_delay_buffer: dict[str, dict[str, DelayBuffer]] = dict()
@@ -958,6 +1009,8 @@ class ObservationManager(ManagerBase):
                 if group_cfg.concatenate_dim >= 0
                 else group_cfg.concatenate_dim
             )
+            group_image_layouts: list[ImageTermLayout] = []
+            group_offset = 0
 
             for term_name, term_cfg in group_cfg.terms.items():
                 if term_cfg is None:
@@ -1072,6 +1125,25 @@ class ObservationManager(ManagerBase):
 
                 self._group_obs_term_dim[group_name].append(obs_dims[1:])
 
+                image_shape = getattr(term_cfg.func, "image_shape", None)
+                if (
+                    image_shape is not None
+                    and group_cfg.concatenate_terms
+                    and self._group_obs_concatenate_dim[group_name] == -1
+                ):
+                    group_image_layouts.append(
+                        _image_term_layout(
+                            group_name,
+                            term_name,
+                            image_shape,
+                            obs_dims,
+                            term_cfg.history_length,
+                            group_offset,
+                        )
+                    )
+                group_offset += _shape_product(obs_dims[1:])
+
+            self._group_obs_image_layouts[group_name] = tuple(group_image_layouts)
             self._group_obs_term_delay_buffer[group_name] = group_entry_delay_buffer
             self._group_obs_term_history_buffer[group_name] = group_entry_history_buffer
             self._group_obs_temporal[group_name] = any(

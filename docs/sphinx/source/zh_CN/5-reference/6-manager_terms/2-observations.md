@@ -173,6 +173,76 @@ UniSim 张量射线投射器（工厂名见 `RayPatternCfg.caster`，默认
   - 显式局部系下针孔相机的单位射线方向。
 ```
 
+## 相机图像（`unilab.envs.mdp.camera_observation`）
+
+源码：`src/unilab/envs/mdp/camera_observation.py`。`CameraImage` 通过 UniSim
+批量相机渲染契约（batch camera-render contract）为每个环境渲染一个固定
+相机，并把展平后的图像发布在其 observation group 内。相机与视觉场景来自
+公开的 `SimBackend` 渲染投影，渲染器插件由 `renderer` 指定，被渲染 body
+的位姿在每次读取时从 Manager 打包的 read plan 刷新。覆盖见
+`tests/envs/mdp/test_camera_observation.py` 与
+`tests/envs/test_manager_based_rl_env.py`。
+
+```{list-table}
+:header-rows: 1
+:widths: 15 27 33 25
+
+* - Term
+  - 函数 / 类
+  - 参数
+  - 语义
+* - `CameraImage`
+  - `unilab.envs.mdp.camera_observation.CameraImage`（类）
+  - `camera: str`（必填）；`width: int = 64`；`height: int = 64`；
+    `depth: bool = False`；`far: float = 50.0`；`textures: str = "reject"`；
+    `renderer: str = "uniraster"`；`renderer_options: dict = {}`
+  - `height * width * channels` 个值：一行一幅 row-major 图像，RGB 取值
+    `[0, 1]`；设置 `depth` 时追加以米为单位的 z 深度作为最后一个通道。
+```
+
+**布局。** term 返回 env 设备上的 `float32` 张量，形状为
+`(num_envs, height * width * channels)`。每一行是一幅 row-major 的
+`(height, width, channels)` 图像；通道依次为 RGB、深度。`depth` 是一个开关
+而不是独立的 term，因为渲染器会把深度与 RGB 一并返回：一个 term 对应一个
+相机、一个渲染器。`history_length > 1` 在同一个展平向量内按最旧帧在前的
+顺序堆叠帧，`obs_groups_spec` 中的 group 形状因此保持二维。
+
+`ManagerBasedRlEnv.obs_image_spec`（或
+`unilab.base.contracts.get_obs_image_spec`）把每个已发布的 group 映射到其
+图像 term 的 `ImageTermLayout(name, offset, shape, history_length)` 元组，
+其中 `shape` 是单帧的 channel-first 布局 `(channels, height, width)`。
+`unilab.base.contracts.image_from_flat` 按 layout 把 group 中的展平图像还原
+成 `(batch, channels, height, width)` 张量；帧堆叠得到
+`(batch, history_length * channels, height, width)`，最旧帧在前。没有图像
+term 的 env 返回空映射。
+
+**渲染器。** 渲染器必须支持 env 设备上的张量位姿/渲染/输出能力，不匹配
+时在读阶段绑定时 fail-closed。
+
+| Env 设备 | `renderer` | 依赖 |
+| --- | --- | --- |
+| CPU | `"fake"` | 无。UniSim 参考渲染器，用于 CPU 运行与测试。 |
+| CUDA | `"uniraster"`（默认） | 可选包 `uniraster`（`render` extra）。 |
+
+已声明但未安装的插件抛出 `OptionalDependencyError` 并指明缺失的包。
+`renderer_options` 透传给渲染器工厂，不能覆盖 `num_envs`、`num_cameras`、
+`width` 或 `height`。
+
+**Fail-closed 场景。** 后端没有渲染投影（当前只有 `mujoco` 与 `mjwarp`
+声明了该能力）、相机名不存在、场景缺少 Manager 打包的 read plan、某个动态
+body 没有出现在任何 scene entity 的 `body_names` 中，以及场景引用了纹理而
+`textures="reject"`（默认值）。设置 `textures="base_color"` 可把所有纹理
+压平为各自的材质颜色。
+
+**`uniraster` 的当前限制。** 只能使用环境固定的相机（挂在偏离原点的 body
+上的相机会渲染出错误的背景）；不支持纹理与透明。
+
+**策略侧。** 当配置的 actor 或 critic 类继承自 `rsl_rl.models.CNNModel`
+时，`unilab.rl.RslRlVecEnvAdapter` 会把每个图像 term 发布为独立的
+`(batch, channels, height, width)` 条目，命名为 `<entry>/<term>`（例如
+`policy/rgb`）；`MLPModel` 策略仍然读取展平后的像素。参见
+{doc}`PPO </zh_CN/2-user_guide/2-algorithms/1-ppo>`。
+
 ## Locomotion —— 通用 term
 
 `quadruped_gait_phase` 定义于
