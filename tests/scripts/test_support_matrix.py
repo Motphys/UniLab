@@ -18,6 +18,8 @@ from unisim.capabilities import SupportLevel
 from unisim.capabilities.inventory import get_tensor_platform_profiles
 from unisim.manifest import ADAPTER_SPECS
 
+from unilab.base.process_device import unilab_backend_name, unisim_adapter_name
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -106,12 +108,16 @@ def test_backend_order_and_identity_follow_authoritative_unisim_profiles():
     profiles = get_tensor_platform_profiles()
 
     assert declared == tuple(profiles)
-    assert BACKENDS == tuple(backend for backend in declared if backend not in SHELVED_BACKENDS)
+    # BACKENDS carries UniLab names (mtxwarp); unisim profiles are keyed by
+    # adapter name (motrix_gpu).
+    assert BACKENDS == tuple(
+        unilab_backend_name(backend) for backend in declared if backend not in SHELVED_BACKENDS
+    )
     assert len(declared) == len(set(declared))
     assert all(profiles[backend].adapter == backend for backend in declared)
     assert all(
         isinstance(
-            getattr(profiles[backend], field),
+            getattr(profiles[unisim_adapter_name(backend)], field),
             SupportLevel,
         )
         for backend in BACKENDS
@@ -180,7 +186,7 @@ def test_platform_profiles_keep_host_and_device_boundaries_fail_closed() -> None
         assert profile.data_plane.value == "host_bridge"
         assert profile.torch_devices == ("cpu", "cuda")
 
-    for backend in ("mjwarp", "newton", "genesis", "mtxwarp"):
+    for backend in ("mjwarp", "newton", "genesis", "motrix_gpu"):
         profile = profiles[backend]
         assert profile.execution.value == "device_resident"
         assert profile.process_topology.value == "in_process"
@@ -202,7 +208,7 @@ def test_platform_profiles_keep_host_and_device_boundaries_fail_closed() -> None
     assert profiles["mjwarp"].reset_randomization is SupportLevel.UNSUPPORTED
     for backend in ("newton", "genesis", "isaacgym", "isaacsim"):
         assert profiles[backend].reset_randomization is SupportLevel.EXACT
-    for backend in ("mtxwarp", "drake", "superdex", "isaacgym", "isaacsim"):
+    for backend in ("motrix_gpu", "drake", "superdex", "isaacgym", "isaacsim"):
         assert profiles[backend].fixed_variants is SupportLevel.UNSUPPORTED
 
 

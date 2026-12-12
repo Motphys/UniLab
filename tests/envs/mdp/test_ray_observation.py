@@ -43,6 +43,13 @@ class _Block:
 
 @dataclass
 class _Capabilities:
+    """Capability set of the tensor-only unisim ray-query contract.
+
+    Mirrors the ``RayCasterCapabilities`` fields ``RayScan`` negotiates; it
+    deliberately lacks the host flags removed with the host path, so a stale
+    read surfaces as ``AttributeError``.
+    """
+
     supports_tensor_pose_sync: bool = True
     supports_tensor_rays: bool = True
     supports_device_output: bool = True
@@ -52,7 +59,6 @@ class _Capabilities:
     supports_static_filter: bool = True
     supports_tensor_normal: bool = True
     supports_hit_point: bool = True
-    supports_geometry_sync: bool = True
     supports_tensor_geometry_sync: bool = True
 
 

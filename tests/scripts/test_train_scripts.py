@@ -1747,6 +1747,7 @@ def test_play_offpolicy_can_skip_onnx_export_and_still_record_video(
     run_dir.mkdir()
     checkpoint = run_dir / "model_5000.pt"
     torch.save({"actor": {}}, checkpoint)
+    _write_run_contract(run_dir, cfg)
 
     captured: dict[str, Any] = {}
 
@@ -1846,6 +1847,15 @@ def test_play_offpolicy_can_skip_onnx_export_and_still_record_video(
     assert not (run_dir / "policy.onnx").exists()
 
 
+def _write_run_contract(run_dir: Path, cfg: Any) -> None:
+    """Give a fake run dir the ``contract_snapshot`` a training run writes (issue #2416)."""
+    from unilab.utils.sim2sim import extract_contract_snapshot
+
+    (run_dir / "run_config.json").write_text(
+        json.dumps({"contract_snapshot": extract_contract_snapshot(cfg)}), encoding="utf-8"
+    )
+
+
 def _patch_offpolicy_play_session(
     monkeypatch: pytest.MonkeyPatch,
     mod,
@@ -1859,6 +1869,7 @@ def _patch_offpolicy_play_session(
     import unilab.rl.algos.common.actor_factory as actor_factory
     import unilab.utils.checkpoint as checkpoint_utils
 
+    _write_run_contract(run_dir, cfg)
     monkeypatch.setattr(mod, "build_offpolicy_env_cfg_override", lambda algo_name, cfg: {})
     monkeypatch.setattr(mod, "default_device", lambda torch_module, preferred=None: "cpu")
     monkeypatch.setattr(mod, "create_env", lambda *args, **kwargs: fake_env_cls())
@@ -2480,6 +2491,8 @@ def test_train_rsl_rl_play_reports_missing_requested_checkpoint_in_resolved_run(
 
 
 def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from unilab.base.base import EnvPlayCapabilities
+
     mod = _train_rsl_rl(monkeypatch)
     cfg = _ppo_cfg(
         [
@@ -2493,12 +2506,14 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
     run_dir.mkdir()
     checkpoint = run_dir / "model_37.pt"
     mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    _write_run_contract(run_dir, cfg)
 
     class FakeEnv:
         def __init__(self):
             self.cfg = type("Cfg", (), {"render_spacing": 2.5, "render_offset_mode": "zero"})()
             self.obs_groups_spec = {"obs": 1}
             self.action_space = type("Space", (), {"shape": (1,)})()
+            self.play_capabilities = EnvPlayCapabilities(supports_debug_overlay=False)
 
         def run_playback_mode(self, **kwargs):
             assert kwargs["play_render_mode"] == "auto"
@@ -2581,6 +2596,8 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
 def test_train_rsl_rl_record_play_uses_backend_plan(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
+    from unilab.base.base import EnvPlayCapabilities
+
     mod = _train_rsl_rl(monkeypatch)
     cfg = _ppo_cfg(
         [
@@ -2594,11 +2611,14 @@ def test_train_rsl_rl_record_play_uses_backend_plan(
     run_dir.mkdir()
     checkpoint = run_dir / "model_37.pt"
     mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    _write_run_contract(run_dir, cfg)
 
     class FakeEnv:
         def __init__(self):
             self.cfg = type("Cfg", (), {"render_spacing": 1.0, "render_offset_mode": "grid"})()
             self.obs_groups_spec = {"obs": 1}
+            self.action_space = type("Space", (), {"shape": (1,)})()
+            self.play_capabilities = EnvPlayCapabilities(supports_debug_overlay=False)
             self.action_space = type("Space", (), {"shape": (1,)})()
 
         def run_playback_mode(self, **kwargs):
@@ -2898,9 +2918,10 @@ def test_play_interactive_runner_log_dir_uses_algo_log_name(monkeypatch: pytest.
             del wrapped_env, train_cfg, device
             captured["log_dir"] = log_dir
 
-        def load(self, ckpt, load_cfg):
+        def load(self, ckpt, load_cfg, map_location=None):
             captured["ckpt"] = ckpt
             captured["load_cfg"] = load_cfg
+            captured["map_location"] = map_location
 
         def get_inference_policy(self, device):
             del device
@@ -2933,7 +2954,11 @@ def test_play_interactive_runner_log_dir_uses_algo_log_name(monkeypatch: pytest.
         action_space=types.SimpleNamespace(shape=(3,), low=np.full((3,), -1.0), high=np.ones((3,))),
         cfg=types.SimpleNamespace(ctrl_dt=0.02),
         play_capabilities=EnvPlayCapabilities(supports_physics_state_playback=True),
-        get_playback_model=lambda: object(),
+        # The viewer resolves its focus body through the real MuJoCo name API.
+        get_playback_model=lambda: mod.mujoco.MjModel.from_xml_string(
+            "<mujoco><worldbody><body name='base'><geom type='sphere' size='0.1'/>"
+            "</body></worldbody></mujoco>"
+        ),
         get_scene_visual_model_file=lambda: None,
         get_physics_state_snapshot=lambda: np.zeros((1, 8), dtype=np.float32),
     )
@@ -3044,6 +3069,9 @@ class _FakePlaybackEnv:
         self.cfg = types.SimpleNamespace(render_spacing=1.0, render_offset_mode="grid")
         self.video_path = video_path
         self.captured: dict[str, Any] = {}
+        from unilab.base.base import EnvPlayCapabilities
+
+        self.play_capabilities = EnvPlayCapabilities(supports_debug_overlay=False)
 
     def run_playback_mode(self, **kwargs: Any) -> str:
         self.captured.update(kwargs)

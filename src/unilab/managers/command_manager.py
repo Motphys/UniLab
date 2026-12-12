@@ -149,9 +149,15 @@ class CommandTerm(ManagerTermBase):
                             ):
                                 pending = self._pending_metric_sums.get(metric_name)
                                 if pending is None:
-                                    pending = torch.zeros(
-                                        (), dtype=torch.float32, device=self._device
-                                    )
+                                    # Rollout steps run under torch.inference_mode()
+                                    # (rsl_rl PPO), and a tensor factory call there
+                                    # yields an inference tensor. Inference tensors
+                                    # cannot be mutated in place once the host drains
+                                    # metrics at env.close().
+                                    with torch.inference_mode(False):
+                                        pending = torch.zeros(
+                                            (), dtype=torch.float32, device=self._device
+                                        )
                                     self._pending_metric_sums[metric_name] = pending
                                 pending.add_(selected.sum())
                             record_host_transition(
