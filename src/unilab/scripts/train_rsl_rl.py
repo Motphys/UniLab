@@ -643,6 +643,8 @@ def main(cfg: DictConfig) -> None:
                 play_only=cfg.training.play_only,
                 no_play=cfg.training.no_play,
                 play_render_mode=getattr(cfg.training, "play_render_mode", "auto"),
+                # `eval --render-mode none` evaluates through one render-free rollout.
+                render_free_eval=True,
             )
         ):
             # torchrun rank variables outlive the training process group. Mask

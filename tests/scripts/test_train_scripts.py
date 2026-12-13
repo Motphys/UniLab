@@ -605,6 +605,7 @@ def _build_rsl_lifecycle_case(
     run_complete: bool = False,
     close_exception: Exception | None = None,
     play_only: bool = False,
+    render_mode: str = "record",
 ) -> tuple[Any, Any, dict[str, Any], Exception | None]:
     mod = _train_rsl_rl(monkeypatch)
     if run_complete:
@@ -620,7 +621,7 @@ def _build_rsl_lifecycle_case(
             "training.logger=none",
             "training.nan_guard.enabled=false",
             "training.no_play=false",
-            "training.play_render_mode=record",
+            f"training.play_render_mode={render_mode}",
             f"training.play_only={str(play_only).lower()}",
         ]
     )
@@ -656,8 +657,8 @@ def _build_rsl_lifecycle_case(
                 raise close_exception
 
     class FakeWrapper:
-        def __init__(self, env: Any, device: str) -> None:
-            del env, device
+        def __init__(self, env: Any, device: str, **kwargs: Any) -> None:
+            del env, device, kwargs
 
     class FakeRunner:
         logger = types.SimpleNamespace(
@@ -713,6 +714,12 @@ def _build_rsl_lifecycle_case(
 
     monkeypatch.setattr(mod, "create_env", create_env)
     monkeypatch.setattr(mod, "algo_config_dict", lambda _cfg: {})
+    # The stubbed `rsl_rl` package has no `models` module for the lazy resolver.
+    monkeypatch.setattr(
+        mod,
+        "resolve_image_obs_models",
+        lambda _cfg: types.SimpleNamespace(actor=False, critic=False),
+    )
     monkeypatch.setattr(mod, "RslRlVecEnvAdapter", FakeWrapper)
     monkeypatch.setattr(mod, "patch_rsl_rl_resume_state", lambda: None)
     monkeypatch.setattr(mod, "OnPolicyRunner", FakeRunner)
@@ -833,6 +840,19 @@ def test_train_rsl_rl_play_only_keeps_single_cleanup_and_runs_playback(
     assert captured["tracker_finish"] == 0
     assert captured["playback"] == 1
     assert captured["summaries"] == []
+
+
+@pytest.mark.parametrize(("play_only", "expected"), [(True, 1), (False, 0)])
+def test_train_rsl_rl_render_mode_none_reaches_playback_only_for_eval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, play_only: bool, expected: int
+) -> None:
+    """The entry routes `eval --render-mode none` to its render-free rollout; `train` skips it."""
+    mod, cfg, captured, _ = _build_rsl_lifecycle_case(
+        monkeypatch, tmp_path, None, play_only=play_only, render_mode="none"
+    )
+
+    assert mod.main.__wrapped__(cfg) is None
+    assert captured["playback"] == expected
 
 
 def test_train_rsl_rl_explicit_collection_target_rejects_multi_rank_before_launch(
@@ -3258,6 +3278,10 @@ def test_train_rsl_rl_render_mode_none_rolls_out_only_for_eval(
         def __init__(self):
             self.env = SkippedPlaybackEnv(str(run_dir / "play_video.mp4"))
             self.runner = object()
+            self.resets = 0
+
+        def reset(self) -> None:
+            self.resets += 1
 
         def rollout(self, num_steps: int) -> None:
             rollouts.append(num_steps)

@@ -8,7 +8,7 @@ import pytest
 from omegaconf import OmegaConf
 
 import unilab.training.tensor_runtime as tensor_runtime_module
-from unilab.training.run import run_viser_playback_if_selected
+from unilab.training.run import run_viser_playback_if_selected, should_run_playback
 from unilab.training.tensor_runtime import apply_env_device_overrides
 
 
@@ -93,3 +93,34 @@ def test_viser_playback_runs_only_for_the_viser_render_mode(monkeypatch, play_re
     assert ran is (play_render_mode.strip().lower() == "viser")
     assert [entrypoint for _, _, entrypoint in calls] == (["train test play"] if ran else [])
     assert all(cfg is seen_cfg for _, seen_cfg, _ in calls)
+
+
+@pytest.mark.parametrize(
+    ("play_render_mode", "play_only", "no_play", "render_free_eval", "expected"),
+    [
+        # `eval --render-mode none`: the render-free rollout is the evaluation.
+        ("none", True, False, True, True),
+        (" None ", True, False, True, True),
+        # An entry point without a render-free rollout has nothing to do.
+        ("none", True, False, False, False),
+        # After training, `none` skips playback as before.
+        ("none", False, False, True, False),
+        ("none", False, True, True, False),
+        ("auto", True, False, True, True),
+        ("record", False, False, True, True),
+        ("interactive", False, True, True, False),
+        (None, False, False, True, True),
+    ],
+)
+def test_should_run_playback_enters_a_render_free_mode_only_for_eval(
+    play_render_mode, play_only, no_play, render_free_eval, expected
+) -> None:
+    assert (
+        should_run_playback(
+            play_only=play_only,
+            no_play=no_play,
+            play_render_mode=play_render_mode,
+            render_free_eval=render_free_eval,
+        )
+        is expected
+    )

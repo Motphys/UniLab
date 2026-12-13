@@ -189,12 +189,24 @@ def run_viser_playback_if_selected(session: Any, cfg: DictConfig, *, entrypoint:
     return True
 
 
-def should_run_playback(*, play_only: bool, no_play: bool, play_render_mode: str | None) -> bool:
-    """Return whether train/eval should enter playback for the configured mode."""
+def should_run_playback(
+    *,
+    play_only: bool,
+    no_play: bool,
+    play_render_mode: str | None,
+    render_free_eval: bool = False,
+) -> bool:
+    """Return whether train/eval should enter playback for the configured mode.
+
+    ``none`` renders nothing. An entry point that evaluates a policy by rolling
+    it out without a renderer passes ``render_free_eval=True``: for ``eval``
+    (``play_only``) the rollout is the evaluation, so playback is entered and
+    reports the completed episodes. After training, ``none`` skips playback.
+    """
     if is_viser_play_render_mode(play_render_mode):
         return bool(play_only) or not bool(no_play)
     if normalize_play_render_mode(play_render_mode) == "none":
-        return False
+        return render_free_eval and bool(play_only)
     return bool(play_only) or not bool(no_play)
 
 
