@@ -12,12 +12,12 @@ algo:
   # Upstream vision recipe (brax_vision_ppo_config): 1024 envs, unroll 10,
   # batch size 256, 8 minibatches, 8 updates per batch, lr 1e-3, entropy 0.01,
   # gamma 0.97, clip 0.3, 10M env steps. Brax collects batch_size * unroll *
-  # num_minibatches = 20,480 env steps per training step (20 steps per env,
-  # 488 training steps for 10M) in minibatches of 256 sequences x 10 steps =
-  # 2,560 transitions. One iteration here collects `num_steps_per_env` steps
-  # per env: 10,240 env steps (977 iterations for 10M) in minibatches of 1,280
-  # transitions, so the 8 epochs x 8 minibatches take twice the gradient
-  # steps on half the batch that upstream uses.
+  # num_minibatches = 20,480 env steps per training step (20 steps per env;
+  # 10M env steps are 488.3 training steps) in minibatches of 256 sequences x
+  # 10 steps = 2,560 transitions. One iteration here collects
+  # `num_steps_per_env` steps per env: 10,240 env steps (977 iterations for
+  # 10M) in minibatches of 1,280 transitions, so the 8 epochs x 8 minibatches
+  # take twice the gradient steps on half the batch that upstream uses.
   num_envs: 1024
   max_iterations: 977
   num_steps_per_env: 10
