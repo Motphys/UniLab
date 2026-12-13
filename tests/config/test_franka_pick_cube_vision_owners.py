@@ -375,6 +375,33 @@ def test_owner_materializes_into_the_manager_cfg(owner: str, task_name: str) -> 
         assert "critic" not in env_cfg.observations
     else:
         assert env_cfg.observations["critic"].terms["box_state"].func is terms.BoxState
+    metrics = env_cfg.metrics
+    assert metrics["bootstrapped"].func is terms.BootstrappedEpisode
+    assert metrics["floor_start_success"].func is terms.EpisodeSuccess
+    assert metrics["bootstrapped_success"].func is terms.EpisodeSuccess
+    assert all(term.reduce == "last" for term in metrics.values())
+
+
+@pytest.mark.parametrize("owner", tuple(OWNER_TASKS))
+def test_owners_declare_the_evaluation_metrics(owner: str) -> None:
+    """`eval` reports the success rate of floor-start and bootstrapped episodes."""
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+    metrics = cfg.env.metrics
+
+    assert list(metrics) == ["bootstrapped", "floor_start_success", "bootstrapped_success"]
+    assert metrics.bootstrapped.func == f"{TERMS}.BootstrappedEpisode"
+    assert _plain(metrics.bootstrapped.params) == {"reset_term": "reset_scene"}
+    success = cfg.env.terminations.success.params
+    for name, start in (("floor_start_success", "floor"), ("bootstrapped_success", "bootstrapped")):
+        assert metrics[name].func == f"{TERMS}.EpisodeSuccess"
+        assert _plain(metrics[name].params) == {
+            "reset_term": cfg.env.actions.arm.reset_term,
+            "target_height": success["target_height"],
+            "success_threshold": success["success_threshold"],
+            "episode_start": start,
+        }
+    # The verdict of an episode's final step, never a per-step average.
+    assert all(term.reduce == "last" for term in metrics.values())
 
 
 def test_registry_lists_the_pick_cube_tasks() -> None:

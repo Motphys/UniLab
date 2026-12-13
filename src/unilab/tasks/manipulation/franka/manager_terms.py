@@ -20,6 +20,9 @@ The terms port the MuJoCo Playground ``PandaPickCubeCartesian`` task
 * :class:`BoxAtTarget` and :class:`BoxOutOfBounds` are the success and the
   failure termination.
 * :class:`BoxState` is the privileged box observation of the value function.
+* :class:`EpisodeSuccess` and :class:`BootstrappedEpisode` are the
+  completed-episode metrics that evaluation reports: the success rate of
+  floor-start and of bootstrapped episodes.
 
 Every term reads state through the scene's packed tensor read plan and never
 touches a simulator object. Asset metadata (keyframes, control ranges, joint
@@ -733,6 +736,68 @@ class BoxOutOfBounds(_BoxReadTerm):
         return (box_pos.abs() > self._limit).any(dim=1) | (box_pos[:, 2] < 0.0)
 
 
+def _bootstrap_rows(env: ManagerBasedRlEnv, term: ManagerTermBase, reset_term: str) -> torch.Tensor:
+    """Return the bootstrap row mask that the reset event ``reset_term`` publishes."""
+    reset = env.event_manager.get_term_cfg(reset_term).func
+    if not isinstance(reset, PickSceneReset):
+        raise TypeError(
+            f"{term.name} reset_term '{reset_term}' must be {PickSceneReset.__name__}, "
+            f"got {reset!r}"
+        )
+    return reset.bootstrapped
+
+
+class BootstrappedEpisode(ManagerTermBase):
+    """Episode-start metric: 1.0 while the running episode started from the bootstrap keyframe.
+
+    Declared with ``reduce: last``, its mean over completed episodes is the
+    share of bootstrapped episodes.
+    """
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv) -> None:
+        super().__init__(env)
+        self._bootstrapped = _bootstrap_rows(env, self, str(cfg.params["reset_term"]))
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: Any) -> torch.Tensor:
+        """Return the bootstrap flag of the running episode as float32."""
+        del env, params
+        return self._bootstrapped.to(torch.float32)
+
+
+class EpisodeSuccess(ManagerTermBase):
+    """Success metric: 1.0 while the box is at the target height.
+
+    Declared with ``reduce: last``, the episode value is the verdict of the
+    episode's final step, so its mean over completed episodes is a success
+    rate. ``episode_start`` keeps only the episodes that started on the floor
+    (``floor``) or from the bootstrap keyframe (``bootstrapped``); ``any``
+    counts every episode.
+    """
+
+    _starts: ClassVar[tuple[str, ...]] = ("any", "floor", "bootstrapped")
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv) -> None:
+        super().__init__(env)
+        self._at_target = BoxAtTarget(cfg, env)
+        start = str(cfg.params.get("episode_start", "any"))
+        if start not in self._starts:
+            raise ValueError(
+                f"{self.name} episode_start must be one of {self._starts}, got {start!r}"
+            )
+        self._start = start
+        self._bootstrapped = _bootstrap_rows(env, self, str(cfg.params["reset_term"]))
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: Any) -> torch.Tensor:
+        """Return the success verdict of the latest physics state as float32."""
+        del params
+        success = self._at_target(env)
+        if self._start == "floor":
+            success = success & ~self._bootstrapped
+        elif self._start == "bootstrapped":
+            success = success & self._bootstrapped
+        return success.to(torch.float32)
+
+
 class BoxState(_BoxReadTerm):
     """Privileged box observation: the box relative to the gripper and the target.
 
@@ -785,11 +850,13 @@ class BoxState(_BoxReadTerm):
 
 
 __all__ = [
+    "BootstrappedEpisode",
     "BoxAtTarget",
     "BoxOutOfBounds",
     "BoxState",
     "CartesianIncrementAction",
     "CartesianIncrementActionCfg",
+    "EpisodeSuccess",
     "PickProgressReward",
     "PickSceneReset",
 ]

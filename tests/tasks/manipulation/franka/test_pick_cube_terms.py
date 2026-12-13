@@ -599,6 +599,64 @@ def test_box_terminations_follow_the_vision_rule() -> None:
     assert at_target.tensor_body_names == ("box",)
 
 
+# ---------------------------------------------------------------------------
+# Completed-episode metrics
+# ---------------------------------------------------------------------------
+
+_SUCCESS_PARAMS = {"reset_term": "reset_scene", "target_height": 0.20, "success_threshold": 0.05}
+
+
+def test_episode_metrics_split_success_by_episode_start() -> None:
+    env = _make_env(4)
+    env.reset_term.bootstrapped.copy_(torch.tensor([True, True, False, False]))
+
+    def success_term(**extra: Any) -> terms.EpisodeSuccess:
+        return terms.EpisodeSuccess(
+            ManagerTermBaseCfg(func=terms.EpisodeSuccess, params={**_SUCCESS_PARAMS, **extra}),
+            env,
+        )
+
+    any_start = success_term()
+    floor_start = success_term(episode_start="floor")
+    bootstrapped_start = success_term(episode_start="bootstrapped")
+    bootstrapped = terms.BootstrappedEpisode(
+        ManagerTermBaseCfg(func=terms.BootstrappedEpisode, params={"reset_term": "reset_scene"}),
+        env,
+    )
+    env.scene.read_plan.box_pos[:, 0, :] = torch.tensor(
+        [[0.63, 0.0, 0.20], [0.63, 0.0, 0.03], [0.63, 0.0, 0.20], [0.63, 0.0, 0.03]]
+    )
+
+    torch.testing.assert_close(any_start(env), torch.tensor([1.0, 0.0, 1.0, 0.0]))
+    torch.testing.assert_close(floor_start(env), torch.tensor([0.0, 0.0, 1.0, 0.0]))
+    torch.testing.assert_close(bootstrapped_start(env), torch.tensor([1.0, 0.0, 0.0, 0.0]))
+    torch.testing.assert_close(bootstrapped(env), torch.tensor([1.0, 1.0, 0.0, 0.0]))
+    assert any_start(env).dtype == torch.float32
+    # The flag is read live, so the next reset changes the running episode's start.
+    env.reset_term.bootstrapped.copy_(torch.zeros(4, dtype=torch.bool))
+    torch.testing.assert_close(bootstrapped(env), torch.zeros(4))
+
+
+def test_episode_metrics_rejects_unknown_inputs() -> None:
+    env = _make_env(2)
+    with pytest.raises(ValueError, match="episode_start"):
+        terms.EpisodeSuccess(
+            ManagerTermBaseCfg(
+                func=terms.EpisodeSuccess,
+                params={**_SUCCESS_PARAMS, "episode_start": "picked"},
+            ),
+            env,
+        )
+    env.event_manager = SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=object()))
+    with pytest.raises(TypeError, match="must be PickSceneReset"):
+        terms.BootstrappedEpisode(
+            ManagerTermBaseCfg(
+                func=terms.BootstrappedEpisode, params={"reset_term": "reset_scene"}
+            ),
+            env,
+        )
+
+
 def _box_state_cfg() -> ManagerTermBaseCfg:
     return ManagerTermBaseCfg(
         func=terms.BoxState,

@@ -160,6 +160,31 @@ env:
     out_of_bounds:
       func: unilab.tasks.manipulation.franka.manager_terms.BoxOutOfBounds
       params: {limit: 1.0}
+  # Completed-episode metrics that `eval` reports next to the per-term episode
+  # counts (Episode_Termination/*). With `reduce: last` the episode value is
+  # the verdict of its final step, so the means are rates. The two success
+  # terms split the episodes into floor starts and bootstrapped starts.
+  metrics:
+    bootstrapped:
+      func: unilab.tasks.manipulation.franka.manager_terms.BootstrappedEpisode
+      params: {reset_term: reset_scene}
+      reduce: last
+    floor_start_success:
+      func: unilab.tasks.manipulation.franka.manager_terms.EpisodeSuccess
+      params:
+        reset_term: reset_scene
+        target_height: 0.20
+        success_threshold: 0.05
+        episode_start: floor
+      reduce: last
+    bootstrapped_success:
+      func: unilab.tasks.manipulation.franka.manager_terms.EpisodeSuccess
+      params:
+        reset_term: reset_scene
+        target_height: 0.20
+        success_threshold: 0.05
+        episode_start: bootstrapped
+      reduce: last
 
 reward:
   # Progress-only credit on the upstream potential: gripper_box 4.0,
