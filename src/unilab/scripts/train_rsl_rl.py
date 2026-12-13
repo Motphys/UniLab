@@ -318,8 +318,19 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         except RenderClosedError:
             # Interface-level signal: the user closed the backend render window.
             print("Render window closed.")
+    # `eval` without a renderer still rolls the policy out: `--render-mode none`
+    # steps `training.play_env_num` envs for `training.play_steps` and reports
+    # the completed episodes. After training the same mode skips playback.
+    evaluated = playback_mode == "none" and bool(getattr(cfg.training, "play_only", False))
+    if evaluated and num_steps is not None:
+        print(
+            "Evaluating without rendering: "
+            f"{playback_cfg.num_envs} envs for {num_steps} steps (play_render_mode=none)."
+        )
+        with torch.inference_mode():
+            session.rollout(num_steps)
     report_play_episodes(session, playback_cfg, checkpoint=Path(load_path))
-    if playback_mode != "none" and num_steps is not None:
+    if num_steps is not None and (playback_mode != "none" or evaluated):
         print("Done.")
     return play_video_path
 

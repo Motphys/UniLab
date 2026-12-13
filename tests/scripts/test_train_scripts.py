@@ -3224,6 +3224,73 @@ def test_train_rsl_rl_play_reports_completed_episodes(
     assert "Episode report written to" in output
 
 
+@pytest.mark.parametrize(("play_only", "expected_steps"), [(True, [5]), (False, [])])
+def test_train_rsl_rl_render_mode_none_rolls_out_only_for_eval(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    play_only: bool,
+    expected_steps: list[int],
+):
+    """`eval --render-mode none` steps the policy and reports; `train` skips playback."""
+    mod = _train_rsl_rl(monkeypatch)
+    cfg = _ppo_cfg(
+        [
+            "task=go2_joystick_flat/mujoco",
+            f"training.play_only={str(play_only).lower()}",
+            "training.play_render_mode=none",
+            "training.play_steps=5",
+        ]
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    checkpoint = run_dir / "model_37.pt"
+    mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    rollouts: list[int] = []
+
+    class SkippedPlaybackEnv(_FakePlaybackEnv):
+        def run_playback_mode(self, **kwargs: Any) -> None:
+            # A `none` plan announces itself and steps nothing.
+            kwargs["on_plan"](types.SimpleNamespace(mode="none"))
+            return None
+
+    class FakeSession:
+        def __init__(self):
+            self.env = SkippedPlaybackEnv(str(run_dir / "play_video.mp4"))
+            self.runner = object()
+
+        def rollout(self, num_steps: int) -> None:
+            rollouts.append(num_steps)
+
+        def finish_episode_report(self):
+            return types.SimpleNamespace(
+                episodes=0 if not expected_steps else 12,
+                steps=0 if not expected_steps else 5,
+                format=lambda: "Episode report: 12 episode terminations in 5 steps",
+                as_dict=lambda: {"episodes": 12, "steps": 5, "outcomes": {}, "metric_means": {}},
+            )
+
+    monkeypatch.setattr(mod, "EXPORT_POLICY", False, raising=False)
+    monkeypatch.setattr(
+        mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_rsl_rl_playback_session",
+        lambda **kwargs: (FakeSession(), "flat", str(checkpoint)),
+    )
+
+    mod.play_ppo(cfg, device="cpu")
+
+    # No renderer is involved: the evaluation is one render-free rollout.
+    assert rollouts == expected_steps
+    report = run_dir / "play_episode_report.json"
+    assert report.exists() is bool(expected_steps)
+    output = capsys.readouterr().out
+    assert ("Episode report: 12 episode terminations in 5 steps" in output) is bool(expected_steps)
+    assert not (run_dir / "play_video.mp4").exists()
+
+
 def test_play_appo_missing_checkpoint_returns_none_without_env(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

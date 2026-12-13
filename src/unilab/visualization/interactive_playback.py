@@ -312,6 +312,12 @@ class RslRlPlaybackSession:
         self._step_log_published = self.collect_episode_log(self.info.get("log")) > 0
         return self.obs
 
+    def rollout(self, num_steps: int) -> None:
+        """Reset, then step ``num_steps`` times without rendering."""
+        self.reset()
+        for _ in range(int(num_steps)):
+            self.step_once()
+
     def collect_episode_log(self, log: Any) -> int:
         """Accumulate one publication of completed-episode logs.
 
