@@ -105,6 +105,9 @@ Pairing contract (issue #2483, ADR-0019): with a CUDA learner on a non-ROCm Torc
 | PPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | - | Configured | - | - | Configured | - | - | - |
 | PPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | - | - | Tested | Registered | - | Configured | Registered | Registered |
 | PPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | - | Registered | Registered | - | Registered | - | - |
+| PPO (torch) | `franka_pick_cube_state` (Franka pick cube (state)) | - | - | - | - | Configured | - | - | - | - | - |
+| PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | - | Configured | - | - | - | - | - |
+| PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | - | Configured | - | - | - | - | - |
 | APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | - | Registered | - | - | Registered | - | - | - |
 | APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | - | - | Registered | Registered | - | Registered | Registered | Registered |
 | APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | - | Registered | Registered | - | Registered | - | - |
