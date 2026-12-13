@@ -127,8 +127,8 @@ algo:
 actor 或 critic 仍读取展平后的像素，因此现有任务不受影响。训练与
 `uv run eval` 会根据配置的模型类自动推导，无需其他设置。
 
-渲染器跟随 env 设备：CPU 上为 `fake`，CUDA 上为 `uniraster`（默认值；需要
-可选包 `uniraster`）。
+渲染器跟随 env 设备：CPU 上为 `fake`，CUDA 上为 `uniraster`（默认值；通过
+`render` extra 安装）。
 
 ## 配置参考
 

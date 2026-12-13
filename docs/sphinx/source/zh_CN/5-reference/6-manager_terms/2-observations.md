@@ -222,7 +222,7 @@ term 的 env 返回空映射。
 | Env 设备 | `renderer` | 依赖 |
 | --- | --- | --- |
 | CPU | `"fake"` | 无。UniSim 参考渲染器，用于 CPU 运行与测试。 |
-| CUDA | `"uniraster"`（默认） | 可选包 `uniraster`。 |
+| CUDA | `"uniraster"`（默认） | 可选包 `uniraster`（`render` extra）。 |
 
 已声明但未安装的插件抛出 `OptionalDependencyError` 并指明缺失的包。
 `renderer_options` 透传给渲染器工厂，不能覆盖 `num_envs`、`num_cameras`、

@@ -137,7 +137,7 @@ tasks are unchanged. Training and `uv run eval` derive this from the configured
 model class; nothing else needs to be set.
 
 The renderer follows the env device: `fake` on CPU, `uniraster` on CUDA (the
-default; requires the optional `uniraster` package).
+default; install it with the `render` extra).
 
 ## Configuration reference
 

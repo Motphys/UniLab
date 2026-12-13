@@ -12,12 +12,15 @@ orphan: true
 - Supersedes: None
 - Superseded by: None
 - Roadmap: [UniLab #2727](https://github.com/Motphys/UniLab/issues/2727)、[UniSim #614](https://github.com/unilabsim/unisim/issues/614)
+- Decision record: 新公开合同的范围决策记录在
+  [UniLab #2727](https://github.com/Motphys/UniLab/issues/2727)（维护者
+  TATP-233，2026-12-12）
 
 ## Context
 
 Manager-Based 运行时此前没有相机图像观测：`src/unilab/envs/mdp/` 只有读取物理
-状态的 term 和 `RayScan` 张量射线 term，策略无法消费视觉输入。UniSim 定义了
-backend-neutral 的批量相机渲染契约（未随 PyPI 版本发布）：
+状态的 term 和 `RayScan` 张量射线 term，策略无法消费视觉输入。UniSim 2.10.0
+发布了 backend-neutral 的批量相机渲染契约：
 `unisim.create_batch_renderer(renderer_type, *, num_envs, num_cameras, width,
 height, **kwargs)` 返回 `BatchRenderer`，生命周期为 `materialize(scene)` →
 `bind_pose_layout(body_names)` → `bind_cameras(camera_specs)` →
@@ -133,9 +136,9 @@ RGB-D；场景与相机来自 `SimBackend.get_render_scene_description` 与
   term；`EntityCfg.body_names` 覆盖渲染场景中的每个动态 body；`algo.obs_groups`
   中的图像条目，配合 `rsl_rl.models.CNNModel`。
 - 渲染器跟随 env 设备：CPU 上只能用 `fake` 参考渲染器，CUDA 上用
-  `uniraster`。CPU CI 的端到端测试走 MuJoCo + `fake`；真实 GPU 覆盖由
-  `tests/envs/test_mjwarp_camera_observation.py` 在插件与 CUDA 可用时执行，否则
-  跳过。
+  `uniraster`（通过 `render` extra 安装）。CPU CI 的端到端测试走 MuJoCo +
+  `fake`；真实 GPU 覆盖由 `tests/envs/test_mjwarp_camera_observation.py` 在
+  插件与 CUDA 可用时执行，否则跳过。
 - `CameraImage` 与 `RayScan` 一样未声明 `supports_reset_selection`：启用
   `masked_autoreset` 或 `autoreset_cuda_graph` 的 env 在 `init_state` fail
   closed 并列出该 term。感知 term 是否可以安全进入 masked autoreset 的 CUDA

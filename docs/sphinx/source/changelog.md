@@ -98,6 +98,90 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `MigrationTarget`、`migration_record`、`migration_records`）；`PRODUCTION_TASK_NAMES`
   迁到 `unilab.tasks`（[#2712](https://github.com/unilabsim/UniLab/issues/2712)）。
 
+### Fixed / 修复
+
+- PPO training no longer crashes in `env.close()` with "Inplace update to
+  inference tensor outside InferenceMode is not allowed". The deferred command
+  reset-metric accumulators were first allocated inside rsl_rl's
+  `torch.inference_mode()` rollout and were therefore inference tensors, which
+  the host cannot zero when it drains them at close. They are now allocated as
+  regular tensors, so a finished run exits with code 0
+  ([#2700](https://github.com/Motphys/UniLab/issues/2700),
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)).
+- PPO 训练不再在 `env.close()` 处以 "Inplace update to inference tensor outside
+  InferenceMode is not allowed" 崩溃。延迟发布的 command reset 指标累加器此前首次
+  分配发生在 rsl_rl 的 `torch.inference_mode()` rollout 内，因此是 inference
+  tensor，host 在 close 时对其清零会失败。现在分配为普通 tensor，训练结束后以
+  退出码 0 正常结束
+  （[#2700](https://github.com/Motphys/UniLab/issues/2700)、
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
+### Changed / 变更
+
+- Updated the `unisim-core` pin from 2.9.3 to 2.10.0 in both dependency
+  tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
+  profile; base and `motrix` in the ROCm profile) and regenerated
+  `uv.lock` and `uv.rocm.lock`. 2.10.0 is the first release with the
+  regrouped `unisim` package layout (unilabsim/unisim#616), so UniLab
+  imports the moved modules under their new paths, and the ray-query
+  descriptors carry the neutral names `SiteFrameDescription` and
+  `PoseTensorView` (unilabsim/unisim#615). The release also makes the
+  ray-query contract tensor-only (unilabsim/unisim#620): `RayScan`
+  negotiates geometry sync on `supports_tensor_geometry_sync` alone,
+  because the host `supports_geometry_sync` flag no longer exists.
+  将默认 profile（base、`motrix`、`mtxwarp`、`superdex` extras）与 ROCm
+  profile（base、`motrix`）两条依赖轨道中的 `unisim-core` 从 2.9.3 更新至
+  2.10.0，并重新生成 `uv.lock` 与 `uv.rocm.lock`。2.10.0 是首个采用重组后
+  `unisim` 包布局的版本（unilabsim/unisim#616），UniLab 改为从新路径 import
+  迁移后的模块；ray-query 描述符采用中性命名 `SiteFrameDescription` 与
+  `PoseTensorView`（unilabsim/unisim#615）。该版本同时将 ray-query 契约改为
+  tensor-only（unilabsim/unisim#620）：`RayScan` 仅依据
+  `supports_tensor_geometry_sync` 协商几何同步，因为 host 侧的
+  `supports_geometry_sync` 标志已不存在。
+- Pinned the `ray` extra to `uniray[warp]==0.2.0`, the tensor-only ray caster
+  that unisim-core 2.10.0 requires (unilabsim/uniray#12). uniray 0.1.1
+  imported `unisim.optional` and `unisim.ray_query`, which 2.10.0 no longer
+  provides, so `unilab[ray]` could not be imported. Added the `render` extra
+  pinned to `uniraster==0.1.1`, the batch camera renderer that targets
+  unisim-core 2.10.0 (unilabsim/uniraster#3). It stays optional and is not a
+  default dependency. unisim-core lists the `uniraster` plugin identity as
+  planned, so `unisim.create_batch_renderer` refuses it and UniLab code has
+  to reach it through its own factory. The first consumer is the camera image
+  observation ([#2727](https://github.com/Motphys/UniLab/issues/2727)); this
+  change only adds the declarations
+  ([#2730](https://github.com/Motphys/UniLab/issues/2730)).
+  将 `ray` extra 固定到 `uniray[warp]==0.2.0`，即 unisim-core 2.10.0 所要求的
+  tensor-only ray caster（unilabsim/uniray#12）。uniray 0.1.1 会 import
+  `unisim.optional` 与 `unisim.ray_query`，而 2.10.0 已不再提供这两个模块，
+  因此 `unilab[ray]` 无法 import。新增 `render` extra，固定到面向
+  unisim-core 2.10.0 的批量相机渲染器 `uniraster==0.1.1`
+  （unilabsim/uniraster#3）。它保持可选，不进入默认依赖。unisim-core 把
+  `uniraster` 插件标识声明为 planned，`unisim.create_batch_renderer` 会拒绝
+  该插件，UniLab 代码需要通过自己的 factory 使用它。首个使用方是批量相机
+  图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
+  变更只添加依赖声明
+  （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
+
+### Fixed / 修复
+
+- Interval-mode `push_robot` on the `mjwarp` backend is applied at its
+  first trigger instead of raising
+  `mjwarp device interval randomization requires the previous tensor step
+  receipt to be awaited`, which crashed `sac/task/g1_motion_tracking` on
+  `mjwarp`. On `unisim-core` 2.9.3 the backend gated device-resident
+  interval plans on a host-cache flag that only a host read clears, so a
+  tensor step loop never passed the gate; `unisim-core` 2.10.0 keys the
+  gate on the awaited step receipt (unilabsim/unisim#621)
+  ([#2723](https://github.com/Motphys/UniLab/issues/2723)).
+  `mjwarp` 后端上的 interval 模式 `push_robot` 现在在首次触发时正常施加，
+  不再抛出
+  `mjwarp device interval randomization requires the previous tensor step
+  receipt to be awaited` 而使 `sac/task/g1_motion_tracking` 在 `mjwarp` 上
+  崩溃。在 `unisim-core` 2.9.3 上，后端以只有 host 读取才会清除的 host-cache
+  标志来放行 device-resident interval plan，tensor step 循环因此永远无法通过
+  该门控；`unisim-core` 2.10.0 改为依据已 await 的 step receipt 放行
+  （unilabsim/unisim#621）
+  （[#2723](https://github.com/Motphys/UniLab/issues/2723)）。
+
 ## 1.6.7 (2026-12-11)
 
 ### Removed / 移除
