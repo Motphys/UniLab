@@ -304,7 +304,7 @@ def test_ensure_robot_assets_handles_absolute_and_windows_paths(
 
 
 def test_ensure_robot_assets_resolves_the_franka_scene(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Franka task scene and the robot XML share one hub mesh directory."""
+    """The Franka task scene and the robot XML share the mesh directories, including the twin's."""
     from unilab.assets import hub
 
     calls: list[tuple[str, str]] = []
@@ -321,7 +321,14 @@ def test_ensure_robot_assets_resolves_the_franka_scene(monkeypatch: pytest.Monke
         ]
     )
 
-    assert calls == [("robots/franka/assets", "link0.stl")] * 2
+    assert (
+        calls
+        == [
+            ("robots/franka/assets", "link0.stl"),
+            ("robots/franka/assets/decimated", "hand_3.obj"),
+        ]
+        * 2
+    )
 
 
 def test_ensure_robot_assets_ignores_unknown_robots(monkeypatch: pytest.MonkeyPatch):

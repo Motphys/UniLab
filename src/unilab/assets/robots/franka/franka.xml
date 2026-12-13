@@ -6,7 +6,9 @@
   description (franka_ros/franka_description). Modified by UniLab: the upstream
   world light moved to the task scene fragments so this file stays robot-only.
   Meshes under assets/ are the unmodified Menagerie files and resolve through
-  the asset hub (ROBOT_ASSET_SPECS in src/unilab/assets/hub.py).
+  the asset hub (ROBOT_ASSET_SPECS in src/unilab/assets/hub.py). assets/decimated/
+  holds decimated copies of the visual meshes for the render-only twin
+  scene_pick_cube_visual.xml; this file does not load them.
 -->
 <mujoco model="panda">
   <compiler angle="radian" meshdir="assets" autolimits="true"/>
