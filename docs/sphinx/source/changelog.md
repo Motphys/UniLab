@@ -103,6 +103,25 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   网格重新生成精简网格，该文件记录每个网格的三角形数、包围盒与 SHA256；
   `--check` 把磁盘上的文件与该清单比对，不需要 decimator
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added `tip_action_limit` to the Franka pick-cube action term
+  (`CartesianIncrementActionCfg`). When it is a number, the two tip actions
+  are clamped to the range from minus the limit to plus the limit before
+  `action_scale` is applied; the gripper action is not clamped. `None`, the
+  default, keeps the actions unbounded, so no owner changes. The key is not in
+  the owner YAML and takes Hydra's append form,
+  `+env.actions.arm.tip_action_limit=1.0`. `1.0` is the range of upstream's
+  tanh-normal policy, but a clamp on this owner's Gaussian is not that
+  distribution: with it, two of three seeds reach at least 99.66 % floor-start
+  success at the final checkpoint and the third does not learn
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 Franka 抓取方块动作 term（`CartesianIncrementActionCfg`）的
+  `tip_action_limit`。它为数时，两个手部动作在应用 `action_scale` 之前被限制在
+  负该值到正该值的范围内；夹爪动作不受限制。默认值 `None` 保持动作无界，因此
+  owner 不变。owner YAML 中没有这个键，因此使用 Hydra 的追加形式
+  `+env.actions.arm.tip_action_limit=1.0`。`1.0` 是上游 tanh-normal 策略的范围，
+  但加在本 owner 高斯分布上的限制不是那种分布：使用它时三个 seed 中有两个在最终
+  checkpoint 上达到至少 99.66 % 的地面起点成功率，第三个没有学会
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Removed / 移除
 
@@ -296,6 +315,19 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   tensor 此前按速度 packet 的轴读取。当 site 位于运动刚体上时，在 `mjwarp`
   上会越过较窄 packet 的末尾（`gripper` site 触发 device-side assert）。现在
   每个 packet 字段都在自己的轴上解析所属刚体
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `unilab-pull-assets` and the asset resolvers now fail closed when a
+  registered directory is not on the hub. `_resolve_snapshot_dir` returned
+  after a download that wrote nothing, because a pattern that matches nothing
+  on the hub raises nothing, so a robot that was registered but never uploaded
+  pulled with exit code 0. The marker is now checked again after the download,
+  and one `FileNotFoundError` names the directory, the repository and the
+  robot or scene ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `unilab-pull-assets` 与 asset resolver 现在在已注册的目录不在 hub 上时 fail
+  closed。`_resolve_snapshot_dir` 此前在什么也没写入的下载之后直接返回，因为在
+  hub 上匹配不到任何文件的模式不会抛出异常，于是已注册但从未上传的机器人会以
+  退出码 0 完成拉取。现在下载之后会再次检查标记文件，并抛出一个指明目录、仓库与
+  机器人或场景的 `FileNotFoundError`
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ## 1.6.7 (2026-12-11)

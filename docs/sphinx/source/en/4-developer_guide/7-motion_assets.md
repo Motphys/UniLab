@@ -104,6 +104,11 @@ uv run unilab-pull-assets --robot franka
 uv run unilab-pull-assets --robot all   # every registered robot
 ```
 
+The pull fails closed. When a registered directory is not on the hub, or its
+marker file is not, the command stops with a `FileNotFoundError` that names the
+directory, the repository and the robot. A robot pulls only after its upload;
+`--robot all` stops at the first registered robot that is missing.
+
 To add a new robot's binary assets:
 
 1. Upload each directory to the HF repo while keeping the directory layout

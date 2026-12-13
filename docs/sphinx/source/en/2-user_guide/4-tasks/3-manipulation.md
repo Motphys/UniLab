@@ -26,7 +26,10 @@ target height, 0.20 m.
 - An episode ends with success when the centre of the box is between 0.15 m and 0.25 m high
   (within 0.05 m of the target), at 200 control steps (10 s), or when the box leaves the
   workspace. In vision mode only the height is checked.
-- 5 % of the episodes start with the box held between the fingers, to aid exploration.
+- 5 % of the episodes start with the box held between the fingers, to aid exploration. The box
+  then starts at 0.118 m and enters the success band within three control steps, whatever the
+  policy does. These episodes are close to free successes, so every success rate on this page
+  is the floor-start success rate.
 - Actor and critic are two separate networks with the upstream shape: two convolution layers
   (16 filters at 5x5, 32 at 3x3, stride 2, ELU, max-pool) and a 128x128x128 swish MLP.
 - The owner trains 1024 envs for 977 iterations (10,004,480 env steps) and saves a checkpoint
@@ -50,10 +53,9 @@ recorded and rendered offline with MuJoCo (1280x720, H.264, 30 fps, 22 s per cli
 - the last frame of an episode shows the box just below the success band, 0.11 m to 0.15 m
   high; the episode ends on the following step, when the box has entered the band.
 
-The caption inside the video says that an episode ends when the box reaches the target height
-of 0.20 m. That is imprecise: the episode ends as soon as the box is between 0.15 m and
-0.25 m high, and the last frame before the reset shows it at about 0.15 m. The caption is
-corrected at the next rendering; the video on this page is not re-rendered for it.
+The caption of the second clip states the end condition, the band from 0.15 m to 0.25 m around
+the 0.20 m target, and that the policy's actions are not bounded to the range from -1 to 1: it
+finishes a pick in about 0.6 s.
 
 ## Commands
 
@@ -73,6 +75,14 @@ uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode
 # The same for another checkpoint of that run (one every 50 iterations).
 uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode none \
   --load-run -1 algo.checkpoint=model_500.pt \
+  training.play_env_num=1024 training.play_steps=210
+
+# Train and evaluate with the tip actions clamped to the range from -1 to 1 (see
+# "Tip actions limited to the range from -1 to 1"). The key is not in the owner YAML, so
+# the override takes Hydra's append form, with a leading plus.
+uv run train --algo ppo --task franka_pick_cube_vision --sim mjwarp +env.actions.arm.tip_action_limit=1.0
+uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode none \
+  --load-run -1 +env.actions.arm.tip_action_limit=1.0 \
   training.play_env_num=1024 training.play_steps=210
 
 # Record 16 envs for 200 steps to play_video.mp4 beside the checkpoint.
@@ -101,10 +111,14 @@ numbers appear as `Episode_Metrics/<key>` means and `Episode_Termination/<term>`
 ```
 
 Both success metrics are means over all completed episodes (`reduce: last`: the verdict of an
-episode's final step), so the rate of each start class is:
+episode's final step). The success rate of this page is the floor-start success:
 
 - floor-start success = `floor_start_success / (1 - bootstrapped)`: 0.9463 / 0.9463 = 100.00 %
-- bootstrapped success = `bootstrapped_success / bootstrapped`
+
+`bootstrapped_success` is in the report because the env publishes it, but it is not a result:
+a bootstrapped episode ends within three control steps whatever the policy does, so it is
+close to a free success. It was 99.5 % to 100 % at the final checkpoints on this page, and
+100.00 % at every checkpoint that never picks from the floor.
 
 210 steps per env give every env time to finish an episode even when the policy never
 succeeds. A policy that succeeds resets into a new episode at once and completes many more:
@@ -117,14 +131,14 @@ Six runs of the owner configuration, three seeds on each GPU class, final checkp
 `model_976.pt`, two render-free evaluations each (1024 envs x 210 steps, deterministic
 actions). Success is the floor-start success rate of each evaluation.
 
-| Seed | GPU | Wall time for 10M env steps | Env steps/s | Floor-start success, evaluation 1 / 2 | Bootstrapped success, evaluation 1 / 2 | Time-outs / episodes |
+| Seed | GPU | Wall time for 10M env steps | Env steps/s | Floor-start success, evaluation 1 / 2 | Time-outs, evaluation 1 / 2 | Episodes, evaluation 1 / 2 |
 | --- | --- | ---: | ---: | --- | --- | --- |
-| 1 | RTX 4090 | 734 s | 13,661 | 100.00 % / 100.00 % | 100.00 % / 100.00 % | 0 / 36,407 |
-| 2 | RTX 4090 | 732 s | 13,696 | 100.00 % / 100.00 % | 100.00 % / 100.00 % | 0 / 37,251 |
-| 3 | RTX 4090 | 741 s | 13,524 | 98.76 % / 98.93 % | 100.00 % / 100.00 % | 186 / 17,032 |
-| 1 | RTX 6000D | 558 s | 17,983 | 100.00 % / 100.00 % | 100.00 % / 100.00 % | 0 / 36,461 |
-| 2 | RTX 6000D | 560 s | 17,937 | 100.00 % / 100.00 % | 100.00 % / 100.00 % | 0 / 33,392 |
-| 3 | RTX 6000D | 561 s | 17,898 | 99.81 % / 99.82 % | 99.52 % / 99.49 % | 46 / 22,873 |
+| 1 | RTX 4090 | 734 s | 13,661 | 100.00 % / 100.00 % | 0 / 0 | 18,207 / 18,200 |
+| 2 | RTX 4090 | 732 s | 13,696 | 100.00 % / 100.00 % | 0 / 0 | 18,642 / 18,609 |
+| 3 | RTX 4090 | 741 s | 13,524 | 98.76 % / 98.93 % | 100 / 86 | 8,545 / 8,487 |
+| 1 | RTX 6000D | 558 s | 17,983 | 100.00 % / 100.00 % | 0 / 0 | 18,247 / 18,214 |
+| 2 | RTX 6000D | 560 s | 17,937 | 100.00 % / 100.00 % | 0 / 0 | 16,719 / 16,673 |
+| 3 | RTX 6000D | 561 s | 17,898 | 99.81 % / 99.82 % | 23 / 23 | 11,387 / 11,486 |
 
 These are the numbers of the final checkpoints, not of the best ones. Success is not
 monotonic near the end of training: seed 3 on the RTX 4090 scored 100.00 % at every
@@ -149,6 +163,39 @@ Final checkpoints, evaluated the same way unless noted.
 Each value is the mean of two evaluations; the 20-step seed-1 run was at 100.00 % from 2.05M
 to 9.22M steps, then its value loss rose from 0.013 to 2.9 at iteration 453 and its mean
 episode length from 12 to 40 to 80 steps. The owner keeps 10 steps per env for that reason.
+
+### Tip actions limited to the range from -1 to 1
+
+`tip_action_limit` on the action term `env.actions.arm` clamps the two tip actions, `dy` and
+`dz`, to the range from minus the limit to plus the limit before `action_scale` is applied.
+The gripper action is not clamped. `None`, the owner default, leaves the actions unbounded.
+`1.0` is the range of upstream's tanh-normal policy; `tip_action_limit: 1.0` is the variant
+of this section.
+
+Three seeds with the clamp, same GPUs as the table above, final checkpoint, two render-free
+evaluations each:
+
+| Seed | GPU | Floor-start success, evaluation 1 / 2 | Episodes, evaluation 1 / 2 | Time-outs, evaluation 1 / 2 | Passes 90 % | Floor-start pick |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | RTX 4090 | 99.75 % / 99.66 % | 3,447 / 3,479 | 8 / 11 | at iteration 300 (3.07M env steps) | about 50 control steps |
+| 2 | RTX 4090 | 0.10 % / 0.10 % | 1,134 / 1,128 | 1,023 / 1,023 | never | none |
+| 3 | RTX 6000D | 100.00 % / 100.00 % | 4,373 / 4,378 | 0 / 0 | at iteration 100 (1.02M env steps) | 48 control steps |
+
+With the tip actions limited to the range from -1 to 1, two of three seeds reach at least
+99.66 % at the final checkpoint. The third never learns in 10M env steps: 0.10 %, and its
+action standard deviation falls to 0.13, where the same seed unbounded passes 90 % by
+iteration 100. A floor-start pick then takes 48 to 52 control steps instead of about 12. So
+the recipe is less reliable inside the upstream action range, and this is an open gap against
+upstream's tanh-normal policy.
+
+The clamp bounds the hand and not the policy. In the two seeds that learned, 95 % and 99.96 %
+of the vertical actions exceed 1, so the applied action sits at the limit almost all the time.
+A clamp cuts this owner's Gaussian at the ends of the range; upstream transforms it with a
+tanh. The two are not the same distribution.
+
+What to expect from the option: training takes as long as without the clamp, a successful
+policy needs about four times as many control steps per pick, and one of three seeds did not
+learn to pick within 10M env steps. The owner therefore keeps the actions unbounded.
 
 ## Throughput
 
@@ -187,7 +234,7 @@ version.
 | Topic | Upstream | This owner |
 | --- | --- | --- |
 | PPO batch geometry | 20,480 env steps per training step (256 sequences x 10 steps x 8 minibatches), minibatches of 2,560 transitions | 10,240 env steps per iteration (10 steps x 1024 envs), minibatches of 1,280, 977 iterations: twice the gradient steps on half the batch. The 20-step variant is reported above as an alternative |
-| Action distribution | tanh-normal with a state-independent standard deviation. The action stays within -1 and 1, so the hand moves at most 0.005 m per control step | Gaussian with a state-independent learnable standard deviation (0.19, 0.24 and 1.31 for the three actions at the final checkpoint of the recorded run), neither squashed nor clipped. In the recorded rollout the actions reach 4.6 (`dy`), 15.6 (`dz`) and 43.5 (gripper), and `dz` is above 1 in 91 % of the actions. The hand therefore goes down 0.15 m and lifts the box into the band in 10 to 13 control steps (median 12); for the same vertical path a policy bounded to plus or minus 1 needs at least 55 steps, 56 for the median episode |
+| Action distribution | tanh-normal with a state-independent standard deviation. The action stays within -1 and 1, so the hand moves at most 0.005 m per control step | Gaussian with a state-independent learnable standard deviation (0.19, 0.24 and 1.31 for the three actions at the final checkpoint of the recorded run), neither squashed nor clipped. In the recorded rollout the actions reach 4.6 (`dy`), 15.6 (`dz`) and 43.5 (gripper), and `dz` is above 1 in 91 % of the actions. The hand therefore goes down 0.15 m and lifts the box into the band in 10 to 13 control steps (median 12). Taken at 0.005 m per step, that vertical path needs at least 55 control steps, 56 for the median episode. A policy trained under `tip_action_limit: 1.0` takes a different, shorter path and picks in 48 steps (seed 3) and about 50 (seed 1); one of three seeds does not learn |
 | Floor in the camera image | white: upstream trains with `use_textures=False`, so the renderer draws the material colour, and its groundplane material has none | flat dark blue, rgba 0.15 0.25 0.35 |
 | Finger pads | recoloured to off-white "for increased visibility" in `modify_model` | black, as in the Menagerie model |
 | Scene light | the headlight only | the same headlight and one more light, `<light name="top" pos="0 0 2" mode="trackcom"/>` |
@@ -202,9 +249,11 @@ version.
 The floor and finger-pad colours are deliberate: the policies on this page were trained and
 evaluated with these images, not with upstream's. The action distribution has a consequence
 for the numbers: our policy is allowed to move the hand several times as fast as an upstream
-one, so a floor-start pick takes about 12 control steps here where a policy bounded to plus
-or minus 1 would need at least 55. The success rates on this page are therefore not
-comparable with an upstream number one to one. The visual twin is defined by
+one, so a floor-start pick takes about 12 control steps here and about 0.6 s. The success
+rates on this page are therefore not comparable with an upstream number one to one.
+Clamping the actions to the upstream range does not close the gap: the clamp bounds the hand
+and not the policy, and one of three seeds did not learn (see "Tip actions limited to the
+range from -1 to 1"). The visual twin is defined by
 `src/unilab/assets/robots/franka/decimation_plan.json`; the plan is rebuilt with
 `uv run python -m scripts.tools.franka_visual_twin --decimate` and a local copy is compared
 with it by `--check`. See {doc}`../../4-developer_guide/7-motion_assets`.
@@ -218,5 +267,8 @@ with it by `--check`. See {doc}`../../4-developer_guide/7-motion_assets`.
   92.2 % after 1.02M steps on an RTX 6000D and at 0.0 % after the same number of steps on an
   RTX 4090.
 - The 4096-env variant did not learn (0.10 %).
+- Inside the upstream action range (`tip_action_limit: 1.0`) one of three seeds did not learn
+  to pick in 10M env steps (0.10 %). The recipe is less reliable there; this is an open gap
+  against upstream's tanh-normal policy.
 - One fixed camera and no visual randomization. This is upstream's default setting as well.
 - Everything on this page is in simulation. No sim-to-real result is claimed.

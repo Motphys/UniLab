@@ -96,6 +96,10 @@ uv run unilab-pull-assets --robot franka
 uv run unilab-pull-assets --robot all   # 所有已注册机器人
 ```
 
+拉取 fail closed：已注册的目录不在 hub 上，或其标记文件不在 hub 上时，命令以
+`FileNotFoundError` 停止，错误信息指明目录、仓库与机器人。因此机器人只有在上传之后才能
+拉取；`--robot all` 会在第一个缺失的已注册机器人处停止。
+
 新增某个机器人的二进制资产：
 
 1. 按目录上传到 HF 仓库，保持目录结构一致。一个机器人有多个资产目录时，
