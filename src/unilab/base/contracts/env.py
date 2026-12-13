@@ -17,6 +17,10 @@ Contract summary (tensor-native, autoresetting vectorized env):
 - ``obs_groups_spec`` maps observation group name -> dim, e.g. ``{"obs": 48}``
   or ``{"obs": 48, "critic": 101}``. ``"obs"`` is the actor group;
   ``"critic"`` is the optional privileged critic group.
+- Image terms never change that shape: an image is published flattened inside
+  its ``(num_envs, dim)`` group. An env whose groups carry image terms exposes
+  their channel-first layouts through ``obs_image_spec`` (read with
+  :func:`get_obs_image_spec`); an env without it publishes plain vectors.
 - ``reset(env_ids)`` accepts a one-dimensional Torch integer tensor on the
   environment device (or ``None``) and returns full-width ``(num_envs, dim)``
   tensors for every observation group. Only selected rows are reset and updated;
@@ -54,6 +58,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 import torch
+
+from unilab.base.contracts.observations import ImageTermLayout
 
 
 @runtime_checkable
@@ -135,6 +141,16 @@ class SupportsCompletionReceiptsProtocol(Protocol):
         return and never emit a receipt; consumers must accept a missing
         receipt without waiting.
         """
+        ...
+
+
+@runtime_checkable
+class SupportsObsImageSpecProtocol(Protocol):
+    """Optional provider protocol: envs expose ``obs_image_spec``."""
+
+    @property
+    def obs_image_spec(self) -> Mapping[str, tuple[ImageTermLayout, ...]]:
+        """Image term layouts of each published observation group, in term order."""
         ...
 
 
@@ -239,6 +255,19 @@ def get_produces_completion_receipts(env: Any) -> bool:
     return True
 
 
+def get_obs_image_spec(env: Any) -> dict[str, tuple[ImageTermLayout, ...]]:
+    """Return the image term layouts of each published observation group.
+
+    Cold paths only (adapter construction). Keys are the ``obs_groups_spec``
+    group names; a group without image terms maps to an empty tuple. An env
+    that does not implement :class:`SupportsObsImageSpecProtocol` publishes no
+    image terms and every group is a plain vector.
+    """
+    if isinstance(env, SupportsObsImageSpecProtocol):
+        return dict(env.obs_image_spec)
+    return {}
+
+
 __all__ = [
     "EnvAlgoCapabilities",
     "EnvAlgoCapabilitiesProtocol",
@@ -249,7 +278,9 @@ __all__ = [
     "SupportsAlgoCapabilitiesProtocol",
     "SupportsBackendDiagnosticsProtocol",
     "SupportsCompletionReceiptsProtocol",
+    "SupportsObsImageSpecProtocol",
     "get_algo_capabilities",
     "get_backend_runtime_diagnostics",
+    "get_obs_image_spec",
     "get_produces_completion_receipts",
 ]

@@ -16,6 +16,7 @@ _SCRIPTS_DIR = _REPO_ROOT / "scripts"
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from unilab.rl.adapters.rsl_rl.vec_env import ImageObsModels
 from unilab.visualization.interactive_playback import (
     KeyboardCommander,
     OffPolicyPlaybackSession,
@@ -175,6 +176,107 @@ def test_create_rsl_rl_playback_session_loads_checkpoint_and_runner_log_dir() ->
     assert captured["checkpoint"] == "/tmp/model_10.pt"
     assert captured["map_location"] == "cpu"
     assert captured["train_cfg"]["runner"]["logger"] == "none"
+
+
+def test_create_rsl_rl_playback_session_hands_image_models_to_the_wrapper() -> None:
+    env = SimpleNamespace(
+        obs_groups_spec={"obs": 5},
+        action_space=SimpleNamespace(
+            shape=(2,),
+            low=np.full((2,), -1.0),
+            high=np.full((2,), 1.0),
+        ),
+        get_physics_state_snapshot=lambda: np.zeros((1, 4), dtype=np.float32),
+    )
+    captured: dict[str, Any] = {}
+
+    class Wrapper:
+        def __init__(self, wrapped_env, **kwargs):
+            captured["wrapper_kwargs"] = kwargs
+
+        def reset(self):
+            return "obs", {}
+
+        def step(self, actions):
+            return "obs", 0.0, False, {}
+
+    class Runner:
+        def __init__(self, wrapped_env, train_cfg, log_dir, device):
+            del train_cfg
+
+        def load(self, checkpoint, load_cfg, map_location):
+            del checkpoint, load_cfg, map_location
+
+        def get_inference_policy(self, *, device):
+            return lambda obs: torch.ones((1, 2))
+
+    def image_actor_width(path: str) -> int:
+        raise AssertionError("an image-consuming actor has no MLP-width observation dim")
+
+    common: dict[str, Any] = dict(
+        playback_cfg=PlaybackConfig(
+            task="MyTask",
+            load_run="-1",
+            checkpoint=None,
+            action_mode="policy",
+            policy_obs_mode="auto",
+            algo_log_name="custom_ppo",
+            log_root=None,
+            num_envs=1,
+        ),
+        env_factory=lambda num_envs: env,
+        root_dir=Path("/repo"),
+        device="cpu",
+        checkpoint_resolver=lambda *args: "/tmp/model_10.pt",
+        entrypoint_log_root=lambda root_dir, *, algo_log_name, log_root=None: Path("/tmp"),
+        wrapper_cls=Wrapper,
+        runner_cls=Runner,
+        policy_obs_dims_getter=lambda spec: (5, 7),
+        log=lambda message: None,
+    )
+
+    # A CNN actor splits the image groups and skips the MLP-width mode inference.
+    _, policy_obs_mode, _ = create_rsl_rl_playback_session(
+        algo_config={
+            "actor": {"class_name": "rsl_rl.models.CNNModel", "cnn_cfg": {}},
+            "critic": {"class_name": "rsl_rl.models.MLPModel"},
+        },
+        checkpoint_input_dim_reader=image_actor_width,
+        **common,
+    )
+
+    assert policy_obs_mode == "flat"
+    assert captured["wrapper_kwargs"] == {
+        "device": "cpu",
+        "policy_obs_mode": "flat",
+        "image_obs_models": ImageObsModels(actor=True),
+    }
+
+    # MLP models keep the two-argument wrapper construction and the inference.
+    _, policy_obs_mode, _ = create_rsl_rl_playback_session(
+        algo_config={
+            "actor": {"class_name": "rsl_rl.models.MLPModel"},
+            "critic": {"class_name": "rsl_rl.models.CNNModel"},
+        },
+        checkpoint_input_dim_reader=lambda path: 5,
+        **common,
+    )
+
+    assert policy_obs_mode == "actor"
+    assert captured["wrapper_kwargs"] == {
+        "device": "cpu",
+        "policy_obs_mode": "actor",
+        "image_obs_models": ImageObsModels(critic=True),
+    }
+
+    _, policy_obs_mode, _ = create_rsl_rl_playback_session(
+        algo_config={"actor": {"class_name": "rsl_rl.models.MLPModel"}},
+        checkpoint_input_dim_reader=lambda path: 7,
+        **common,
+    )
+
+    assert policy_obs_mode == "flat"
+    assert captured["wrapper_kwargs"] == {"device": "cpu", "policy_obs_mode": "flat"}
 
 
 def test_create_rsl_rl_playback_session_rejects_missing_env() -> None:

@@ -480,10 +480,20 @@ def create_rsl_rl_playback_session(
     guard_algo_name: str | None = None,
     log: LogFn = print,
 ) -> tuple[RslRlPlaybackSession, str, str | None]:
-    """Create a playback session and load the selected policy checkpoint."""
+    """Create a playback session and load the selected policy checkpoint.
+
+    ``wrapper_cls`` is called with ``device`` and ``policy_obs_mode`` and, when
+    the configured actor or critic consumes image-shaped observation groups,
+    with ``image_obs_models`` as well.
+    """
     from rsl_rl.runners import OnPolicyRunner
 
-    from unilab.rl import RslRlVecEnvAdapter, get_policy_obs_dims
+    from unilab.rl import (
+        ImageObsModels,
+        RslRlVecEnvAdapter,
+        get_policy_obs_dims,
+        resolve_image_obs_models,
+    )
 
     if wrapper_cls is None:
         wrapper_cls = RslRlVecEnvAdapter
@@ -516,24 +526,35 @@ def create_rsl_rl_playback_session(
     env = env_factory(int(playback_cfg.num_envs))
     if env is None:
         raise RuntimeError("Playback env factory did not return an environment.")
+    image_obs_models = resolve_image_obs_models(algo_config)
     actor_obs_dim, flat_obs_dim = policy_obs_dims_getter(env.obs_groups_spec)
     if playback_cfg.action_mode == "policy":
         if policy_obs_mode == "auto" and checkpoint_path is not None:
-            ckpt_dim = checkpoint_input_dim_reader(checkpoint_path)
-            if ckpt_dim == actor_obs_dim:
-                policy_obs_mode = "actor"
-            elif ckpt_dim == flat_obs_dim:
+            if image_obs_models.actor:
+                # An image-consuming actor mixes its CNN latent into the MLP
+                # input, so the checkpoint MLP width is not an observation dim.
                 policy_obs_mode = "flat"
-            elif ckpt_dim is not None:
-                raise RuntimeError(
-                    "Checkpoint actor input dim mismatch: "
-                    f"ckpt={ckpt_dim}, actor_obs={actor_obs_dim}, flat_obs={flat_obs_dim}. "
-                    "Please pass --policy_obs_mode actor|flat explicitly if needed."
-                )
             else:
-                policy_obs_mode = "flat"
+                ckpt_dim = checkpoint_input_dim_reader(checkpoint_path)
+                if ckpt_dim == actor_obs_dim:
+                    policy_obs_mode = "actor"
+                elif ckpt_dim == flat_obs_dim:
+                    policy_obs_mode = "flat"
+                elif ckpt_dim is not None:
+                    raise RuntimeError(
+                        "Checkpoint actor input dim mismatch: "
+                        f"ckpt={ckpt_dim}, actor_obs={actor_obs_dim}, flat_obs={flat_obs_dim}. "
+                        "Please pass --policy_obs_mode actor|flat explicitly if needed."
+                    )
+                else:
+                    policy_obs_mode = "flat"
 
-    wrapped_env = wrapper_cls(env, device=device_name, policy_obs_mode=policy_obs_mode)
+    # A wrapper built for an image-consuming model must split the image groups;
+    # wrappers of plain-vector configurations keep their two-argument call.
+    wrapper_kwargs: dict[str, Any] = {"device": device_name, "policy_obs_mode": policy_obs_mode}
+    if image_obs_models != ImageObsModels():
+        wrapper_kwargs["image_obs_models"] = image_obs_models
+    wrapped_env = wrapper_cls(env, **wrapper_kwargs)
     log(f"Policy obs mode: {policy_obs_mode} (actor_obs={actor_obs_dim}, flat_obs={flat_obs_dim})")
 
     train_cfg = copy.deepcopy(algo_config)

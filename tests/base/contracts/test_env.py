@@ -13,9 +13,12 @@ from unilab.base.contracts.env import (
     EnvStateProtocol,
     SupportsAlgoCapabilitiesProtocol,
     SupportsCompletionReceiptsProtocol,
+    SupportsObsImageSpecProtocol,
     get_algo_capabilities,
+    get_obs_image_spec,
     get_produces_completion_receipts,
 )
+from unilab.base.contracts.observations import ImageTermLayout
 
 
 def _make_env(algo_capabilities=None) -> FakeVecEnv:
@@ -72,6 +75,30 @@ def test_get_algo_capabilities_returns_provided_values():
     caps = get_algo_capabilities(env)
     assert caps is provided
     assert caps.reward_component_names == ("track",)
+
+
+def test_get_obs_image_spec_defaults_to_plain_vectors():
+    env = _make_env()
+    assert not isinstance(env, SupportsObsImageSpecProtocol)
+
+    assert get_obs_image_spec(env) == {}
+
+
+def test_get_obs_image_spec_returns_the_published_layouts_as_a_copy():
+    layouts = (ImageTermLayout(name="rgb", offset=1, shape=(3, 6, 8)),)
+    published = {"obs": layouts, "critic": ()}
+
+    class _ImageEnv:
+        @property
+        def obs_image_spec(self):
+            return published
+
+    assert isinstance(_ImageEnv(), SupportsObsImageSpecProtocol)
+
+    spec = get_obs_image_spec(_ImageEnv())
+    assert spec == {"obs": layouts, "critic": ()}
+    assert spec is not published
+    assert spec["obs"] is layouts
 
 
 def test_runtime_checkable_isinstance_semantics():

@@ -33,6 +33,11 @@ support beyond the evidence grade shown below.
   MJWarp; other backends without the declared capability fail closed. These
   optional capability dimensions are specified by the backend contract rather
   than the generated platform columns above.
+- `mdp.CameraImage` requires the backend render projection, which only `mujoco`
+  and `mjwarp` declare; other backends fail closed. The `uniraster` renderer
+  (default) needs the optional `uniraster` package (`render` extra) and a CUDA
+  env device (`mjwarp`, or the MuJoCo host bridge with CUDA Torch buffers); the
+  `fake` reference renderer needs a CPU env device and is meant for tests.
 
 ## Playback Differences
 

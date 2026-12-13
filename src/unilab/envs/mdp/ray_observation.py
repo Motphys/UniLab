@@ -11,6 +11,7 @@ from unisim.backend.base import torch_device_matches
 from unisim.perception.descriptors import PoseTensorView
 from unisim.perception.ray_query import RayGeometryTensorView, RayTraceFilter, RayTraceOutputs
 
+from unilab.envs.mdp.full_scene_pose import PoseSources, gather_pose, resolve_pose_sources
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.utils.math import quat_apply, quat_mul
 
@@ -340,6 +341,9 @@ class RayPatternCfg:
 class RayScan(ManagerTermBase):
     """Bind one tensor caster and publish a ray observation carrier."""
 
+    # Requests every entity's body pose in the packed read plan (pose only).
+    reads_full_scene_pose = True
+
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
         """Declare the ray pattern and allocate the deferred binding state."""
         super().__init__(env)
@@ -375,7 +379,7 @@ class RayScan(ManagerTermBase):
         self._local_directions: torch.Tensor | None = None
         self._ray_origins: torch.Tensor | None = None
         self._ray_directions: torch.Tensor | None = None
-        self._pose_sources: dict[str, tuple[tuple[str, ...], torch.Tensor]] = {}
+        self._pose_sources: PoseSources = {}
         self._pose_body_names: tuple[str, ...] = ()
         self._pose_pos: torch.Tensor | None = None
         self._pose_quat: torch.Tensor | None = None
@@ -603,42 +607,15 @@ class RayScan(ManagerTermBase):
         )
         self._ray_directions.copy_(torch.einsum("bij,rj->bri", rotation, self._local_directions))
 
-    def _resolve_pose_sources(
-        self, collision: Any
-    ) -> dict[str, tuple[tuple[str, ...], torch.Tensor]]:
+    def _resolve_pose_sources(self, collision: Any) -> PoseSources:
         """Map public full-scene body identities to entity-local pose reads."""
 
-        scene = collision.scene
-        body_names = tuple(scene.body_names)
-        body_ids = self._env.backend.get_body_ids(body_names)
-        collision_index_by_id = {
-            int(body_id): index for index, body_id in enumerate(body_ids.tolist())
-        }
-        sources: dict[str, tuple[tuple[str, ...], torch.Tensor]] = {}
-        entities = getattr(self._env.scene, "entities", {})
-        for entity_name, entity in entities.items():
-            try:
-                local_names = tuple(entity.body_names)
-            except NotImplementedError:
-                continue
-            if not local_names:
-                continue
-            local_ids = self._env.backend.get_body_ids(local_names)
-            selected_names: list[str] = []
-            destinations: list[int] = []
-            for local_name, local_id in zip(local_names, local_ids.tolist(), strict=True):
-                collision_index = collision_index_by_id.get(int(local_id))
-                if collision_index is None:
-                    continue
-                selected_names.append(local_name)
-                destinations.append(collision_index)
-            if not selected_names:
-                continue
-            sources[entity_name] = (
-                tuple(selected_names),
-                torch.tensor(destinations, dtype=torch.long, device=self._device),
-            )
-        return sources
+        return resolve_pose_sources(
+            self._env.backend,
+            getattr(self._env.scene, "entities", {}),
+            tuple(collision.scene.body_names),
+            self._device,
+        )
 
     def _validate_pose_coverage(self, collision: Any) -> None:
         """Require entity reads for every non-root full-scene body."""
@@ -673,17 +650,8 @@ class RayScan(ManagerTermBase):
         assert self._pose_body_names
         assert self._pose_pos is not None
         assert self._pose_quat is not None
-        self._pose_pos.zero_()
-        self._pose_quat.zero_()
-        self._pose_quat[..., 0] = 1.0
-        for entity_name, (local_names, destinations) in self._pose_sources.items():
-            source = read_plan.ray_pose_view(entity_name, local_names)
-            self._pose_pos[:, destinations, :] = source.pos_w
-            self._pose_quat[:, destinations, :] = source.quat_w
-        return PoseTensorView(
-            body_names=self._pose_body_names,
-            pos_w=self._pose_pos,
-            quat_w=self._pose_quat,
+        return gather_pose(
+            read_plan, self._pose_sources, self._pose_body_names, self._pose_pos, self._pose_quat
         )
 
     def _resolve_ray_filter(self, collision: Any) -> RayTraceFilter:

@@ -12,6 +12,7 @@ from unilab.envs.mdp.actions import (
 from unilab.envs.mdp.actions import (
     RelativeJointPositionActionCfg as RelativeJointPositionActionCfg,
 )
+from unilab.envs.mdp.camera_observation import CameraImage as CameraImage
 from unilab.envs.mdp.commands import UniformPoseCommand as UniformPoseCommand
 from unilab.envs.mdp.commands import UniformPoseCommandCfg as UniformPoseCommandCfg
 from unilab.envs.mdp.commands import UniformVelocityCommand as UniformVelocityCommand
@@ -96,6 +97,7 @@ from unilab.envs.mdp.terminations import (
 from unilab.envs.mdp.terminations import time_out as time_out
 
 __all__ = [
+    "CameraImage",
     "JointPositionAction",
     "JointPositionActionCfg",
     "JointEffortAction",

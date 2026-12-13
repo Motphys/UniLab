@@ -14,6 +14,11 @@ Env 生命周期由 `src/unilab/base/base.py` 与 `src/unilab/base/torch_env.py`
 - 唯一可选的、仅供 critic 使用的观测 key 是 `critic`。
 - `obs_groups_spec` 将每个观测组名映射到其扁平维度。Wrapper 与 learner 利用该
   映射来确定 actor 与 critic 路径的尺寸。
+- 图像观测 term 不改变该形状：图像展平后发布在其 `(num_envs, dim)` group 内。
+  group 中带有图像 term 的 env 通过可选的 `obs_image_spec` 属性暴露其
+  channel-first 布局，用 `unilab.base.contracts.get_obs_image_spec` 读取；
+  没有该属性的 env 发布纯向量。参见
+  {doc}`/adr/ADR-0024-manager-camera-image-through-unisim-batch-render`。
 - `reset(env_ids)` 接受一维 Torch integer tensor 或 `None`，返回
   `(obs_dict, info_dict)`。observation tensor 保持全宽 `(num_envs, dim)`；只有选中行被
   reset 和更新，未选中行保留此前观测。

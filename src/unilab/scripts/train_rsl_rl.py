@@ -31,6 +31,7 @@ from unilab.rl import (
     launch_torchrun_workers,
     ppo_samples_per_iteration,
     resolve_collector_cpu_ids,
+    resolve_image_obs_models,
     resolve_rsl_rl_device,
     rsl_rl_single_process_topology,
 )
@@ -472,7 +473,11 @@ def main(cfg: DictConfig) -> None:
 
                     apply_env_nan_guard(env, cfg.training)
 
-                    wrapped_env = RslRlVecEnvAdapter(env, device=device)
+                    wrapped_env = RslRlVecEnvAdapter(
+                        env,
+                        device=device,
+                        image_obs_models=resolve_image_obs_models(train_cfg),
+                    )
 
                     logger_type = (
                         cfg.training.logger

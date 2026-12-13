@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import torch
 from tensordict import TensorDict
+
+from unilab.base.contracts.env import get_obs_image_spec
+from unilab.base.contracts.observations import ImageTermLayout, image_from_flat
 
 
 def _to_policy_tensor(x: Any, device: str | torch.device) -> torch.Tensor:
@@ -29,14 +34,93 @@ def get_policy_obs_dims(obs_groups_spec: dict[str, int]) -> tuple[int, int]:
     return actor_obs_dim, flat_policy_obs_dim or actor_obs_dim
 
 
+@dataclass(frozen=True)
+class ImageObsModels:
+    """rsl-rl models that consume image-shaped observation groups.
+
+    ``rsl_rl.models.CNNModel`` reads every image as a
+    ``(batch, channels, height, width)`` entry, while ``MLPModel`` reads the
+    flattened group. The adapter splits an entry only for the models marked
+    here and publishes today's flat entries otherwise.
+    """
+
+    actor: bool = False
+    """Whether the actor model consumes image-shaped groups."""
+    critic: bool = False
+    """Whether the critic model consumes image-shaped groups."""
+
+
+def resolve_image_obs_models(algo_config: Mapping[str, Any]) -> ImageObsModels:
+    """Return which rsl-rl models of ``algo_config`` consume image-shaped groups.
+
+    Resolves ``actor.class_name`` and ``critic.class_name`` the way rsl-rl
+    does and reports a model when its class derives from
+    ``rsl_rl.models.CNNModel``. A class rsl-rl cannot resolve is reported as a
+    plain model here; rsl-rl raises its own diagnostic when it constructs it.
+    """
+    from rsl_rl.models import CNNModel
+    from rsl_rl.utils import resolve_callable
+
+    def consumes_images(model_cfg: Any) -> bool:
+        if not isinstance(model_cfg, Mapping):
+            return False
+        class_name = model_cfg.get("class_name")
+        if class_name is None:
+            return False
+        try:
+            model_class = resolve_callable(class_name)
+        except (ImportError, AttributeError, TypeError, ValueError):
+            return False
+        return isinstance(model_class, type) and issubclass(model_class, CNNModel)
+
+    return ImageObsModels(
+        actor=consumes_images(algo_config.get("actor")),
+        critic=consumes_images(algo_config.get("critic")),
+    )
+
+
+def _validated_image_layouts(
+    obs_groups_spec: Mapping[str, int], image_spec: Mapping[str, tuple[ImageTermLayout, ...]]
+) -> dict[str, tuple[ImageTermLayout, ...]]:
+    """Check that every image term lies inside its group without overlapping another."""
+    layouts_by_group = {name: layouts for name, layouts in image_spec.items() if layouts}
+    for group_name, layouts in layouts_by_group.items():
+        if group_name not in obs_groups_spec:
+            raise KeyError(
+                f"obs_image_spec declares image terms for unknown observation group "
+                f"'{group_name}'; groups={dict(obs_groups_spec)}"
+            )
+        end = 0
+        for layout in layouts:
+            stop = layout.offset + layout.size
+            if layout.offset < end or stop > obs_groups_spec[group_name]:
+                raise ValueError(
+                    f"image term '{group_name}/{layout.name}' occupies columns "
+                    f"[{layout.offset}, {stop}), which overlaps the previous term or "
+                    f"leaves the {obs_groups_spec[group_name]} group columns"
+                )
+            end = stop
+    return layouts_by_group
+
+
 class RslRlVecEnvAdapter:
-    """Adapter from the UniLab TorchEnv contract to RSL-RL's VecEnv."""
+    """Adapter from the UniLab TorchEnv contract to RSL-RL's VecEnv.
+
+    Every observation group is published as a flat ``(num_envs, dim)`` entry
+    (``actor``, ``policy`` and, when present, ``critic``). When
+    ``image_obs_models`` marks a model as image-consuming, that model's entries
+    are split instead: the entry keeps the vector remainder and every image
+    term of its group is published as its own
+    ``(batch, channels, height, width)`` entry named ``"<entry>/<term>"`` (for
+    example ``policy/rgb``), for ``algo.obs_groups`` to select.
+    """
 
     def __init__(
         self,
         env: Any,
         device: str = "cpu",
         policy_obs_mode: str = "flat",
+        image_obs_models: ImageObsModels | None = None,
     ) -> None:
         if policy_obs_mode == "auto":
             policy_obs_mode = "flat"
@@ -49,6 +133,7 @@ class RslRlVecEnvAdapter:
         self.cfg = env.cfg
         self.device = device
         self.policy_obs_mode = policy_obs_mode
+        self.image_obs_models = image_obs_models or ImageObsModels()
         self.num_envs = env.num_envs
         self.observation_space = env.observation_space
         self.action_space = env.action_space
@@ -62,6 +147,7 @@ class RslRlVecEnvAdapter:
         if action_shape is None:
             raise ValueError("env.action_space.shape must be defined")
         self.num_actions = int(action_shape[0])
+        self._image_layouts = _validated_image_layouts(env.obs_groups_spec, get_obs_image_spec(env))
 
         self.episode_returns = torch.zeros(self.num_envs, device=device)
         self.episode_lengths = torch.zeros(self.num_envs, device=device)
@@ -89,29 +175,81 @@ class RslRlVecEnvAdapter:
                 value.to(device=self.env.device, dtype=torch.int64).contiguous()
             )
 
-    def _policy_obs(self, obs: dict[str, Any]) -> torch.Tensor:
-        if self.policy_obs_mode == "actor":
-            return _to_policy_tensor(obs["obs"], self.device)
+    def _group_entry(
+        self, prefix: str, group_name: str, value: Any, *, split: bool
+    ) -> tuple[torch.Tensor, list[tuple[str, torch.Tensor]]]:
+        """Return one group's vector entry and its ``(entry name, image)`` pairs."""
+        flat = _to_policy_tensor(value, self.device)
+        layouts = self._image_layouts.get(group_name, ()) if split else ()
+        if not layouts:
+            return flat, []
+        parts: list[torch.Tensor] = []
+        images: list[tuple[ImageTermLayout, torch.Tensor]] = []
+        cursor = 0
+        for layout in layouts:
+            if layout.offset > cursor:
+                parts.append(flat[:, cursor : layout.offset])
+            images.append((layout, image_from_flat(flat, layout)))
+            cursor = layout.offset + layout.size
+        if cursor < flat.shape[-1]:
+            parts.append(flat[:, cursor:])
+        if len(parts) == 1:
+            vector = parts[0]
+        elif parts:
+            vector = torch.cat(parts, dim=-1)
+        else:
+            vector = flat[:, :0]
+        named_images = [(f"{prefix}/{layout.name}", image) for layout, image in images]
+        return vector, named_images
 
-        policy_groups = [
-            _to_policy_tensor(value, self.device)
-            for group_name, value in obs.items()
-            if group_name != "critic"
-        ]
-        if not policy_groups:
-            raise KeyError("Observation dict must contain at least one non-critic group")
-        if len(policy_groups) == 1:
-            return policy_groups[0]
-        return torch.cat(policy_groups, dim=-1)
+    def _observation_entries(self, obs: dict[str, Any]) -> dict[str, torch.Tensor]:
+        """Build the rsl-rl observation entries of one env observation dict."""
+        entries: dict[str, torch.Tensor] = {}
+
+        def publish(name: str, tensor: torch.Tensor) -> None:
+            if name in entries:
+                raise ValueError(
+                    f"rsl-rl observation entry '{name}' is published twice; image term "
+                    "names must be unique across the policy observation groups"
+                )
+            entries[name] = tensor
+
+        actor_images = self.image_obs_models.actor
+        actor, images = self._group_entry("actor", "obs", obs["obs"], split=actor_images)
+        publish("actor", actor)
+        for name, image in images:
+            publish(name, image)
+        if self.policy_obs_mode == "actor":
+            policy_groups: list[tuple[str, Any]] = [("obs", obs["obs"])]
+        else:
+            policy_groups = [
+                (group_name, value) for group_name, value in obs.items() if group_name != "critic"
+            ]
+            if not policy_groups:
+                raise KeyError("Observation dict must contain at least one non-critic group")
+        vectors: list[torch.Tensor] = []
+        images = []
+        for group_name, value in policy_groups:
+            vector, group_images = self._group_entry(
+                "policy", group_name, value, split=actor_images
+            )
+            vectors.append(vector)
+            images.extend(group_images)
+        publish("policy", vectors[0] if len(vectors) == 1 else torch.cat(vectors, dim=-1))
+        for name, image in images:
+            publish(name, image)
+        if "critic" in obs:
+            critic, images = self._group_entry(
+                "critic", "critic", obs["critic"], split=self.image_obs_models.critic
+            )
+            publish("critic", critic)
+            for name, image in images:
+                publish(name, image)
+        return entries
 
     def _obs_to_tensordict(self, obs: dict[str, Any]) -> TensorDict:
-        td_dict: dict[str, torch.Tensor] = {
-            "actor": _to_policy_tensor(obs["obs"], self.device),
-            "policy": self._policy_obs(obs),
-        }
-        if "critic" in obs:
-            td_dict["critic"] = _to_policy_tensor(obs["critic"], self.device)
-        return TensorDict(td_dict, batch_size=self.num_envs, device=self.device)
+        entries = self._observation_entries(obs)
+        return TensorDict(entries, batch_size=self.num_envs, device=self.device)
 
     def step(self, actions: torch.Tensor) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict]:
         env_device = self.env.device

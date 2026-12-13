@@ -91,6 +91,54 @@ claim multi-node or Motrix multi-GPU support. The launcher sets the NCCL
 compatibility defaults `NCCL_P2P_DISABLE=1` and `NCCL_SHM_DISABLE=1`; explicit
 environment values win.
 
+## Camera observations
+
+A task adds a camera image to an observation group with `mdp.CameraImage`
+(parameters and renderer choices: {doc}`observation terms </en/5-reference/6-manager_terms/2-observations>`):
+
+```yaml
+env:
+  observations:
+    policy:
+      terms:
+        rgb:
+          func: unilab.envs.mdp.CameraImage
+          params:
+            camera: wrist
+            width: 64
+            height: 64
+            renderer: uniraster
+```
+
+The image stays flattened inside the `(num_envs, dim)` observation group. To
+consume it as an image, set the actor (or critic) class to
+`rsl_rl.models.CNNModel` and list the image entries in `algo.obs_groups`:
+
+```yaml
+algo:
+  obs_groups:
+    actor: [policy, policy/rgb]
+    critic: [policy, policy/rgb]
+  actor:
+    class_name: rsl_rl.models.CNNModel
+    cnn_cfg: {output_channels: [32], kernel_size: [3], stride: [2], padding: zeros}
+  critic:
+    class_name: rsl_rl.models.CNNModel
+    cnn_cfg: {output_channels: [32], kernel_size: [3], stride: [2], padding: zeros}
+```
+
+`unilab.rl.RslRlVecEnvAdapter` publishes every image term as its own
+`(batch, channels, height, width)` entry named `<entry>/<term>`, where
+`<entry>` is `actor`, `policy` or `critic`; the group vector drops those
+columns. With `history_length > 1` the entry is
+`(batch, history_length * channels, height, width)`, oldest frame first. An
+`MLPModel` actor or critic keeps reading the flattened pixels, so existing
+tasks are unchanged. Training and `uv run eval` derive this from the configured
+model class; nothing else needs to be set.
+
+The renderer follows the env device: `fake` on CPU, `uniraster` on CUDA (the
+default; install it with the `render` extra).
+
 ## Configuration reference
 
 Defaults come from the owner YAML `src/unilab/conf/ppo/config.yaml`. Every field can be
