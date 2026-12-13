@@ -44,9 +44,10 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   （[#2727](https://github.com/Motphys/UniLab/issues/2727)、
   [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)）。
 - Added the Franka pick-cube owners for the PPO entry point, a port of MuJoCo
-  Playground's `PandaPickCubeCartesian` on `mjwarp`: `franka_pick_cube_state`
-  reads joint and box state, `franka_pick_cube_vision` reads one 64x64 RGB
-  frame of the `front` camera and nothing else, and
+  Playground's `PandaPickCubeCartesian` on `mjwarp`: in `franka_pick_cube_state`
+  the policy reads the joint state and the value function the box state as
+  well, `franka_pick_cube_vision` reads one 64x64 RGB frame of the `front`
+  camera and nothing else, and
   `franka_pick_cube_vision_privileged_critic` keeps the pixels-only policy
   with a value function over privileged state. The vision policy and value
   functions use the upstream network through
@@ -56,29 +57,31 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
 - 新增 PPO 入口的 Franka 抓取方块 owner，即 MuJoCo Playground
   `PandaPickCubeCartesian` 在 `mjwarp` 上的移植：`franka_pick_cube_state`
-  读取关节与方块状态；`franka_pick_cube_vision` 只读取 `front` 相机的一帧
-  64x64 RGB 图像；`franka_pick_cube_vision_privileged_critic` 保留纯像素策略，
-  并让价值函数读取特权状态。视觉策略与价值函数通过
+  的策略读取关节状态，价值函数另读方块状态；`franka_pick_cube_vision` 只读取
+  `front` 相机的一帧 64x64 RGB 图像；`franka_pick_cube_vision_privileged_critic`
+  保留纯像素策略，并让价值函数读取特权状态。视觉策略与价值函数通过
   `unilab.tasks.manipulation.franka.pixel_models.PixelModel` 使用上游网络：
   两个卷积块（先 16 个 5x5 卷积核，再 32 个 3x3 卷积核；stride 2、SAME
   padding、ELU、2x2 max pool）和一个 128x128x128 的 swish MLP
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Added the completed-episode report of a PPO playback. The playback session
   accumulates the per-term episode counts and the episode metrics that a
-  Manager-Based env publishes; `train` and `eval` print them after a
-  recorded playback and store them beside the checkpoint as
-  `play_episode_report.json`. `eval --render-mode none` evaluates without a
-  renderer: it rolls the policy out with deterministic actions over
+  Manager-Based env publishes, and counts one episode per environment that
+  reset, so an episode ended by two terms counts once; `train` and `eval`
+  print the report after a recorded playback and store it beside the
+  checkpoint as `play_episode_report.json`. `eval --render-mode none` records
+  no video and opens no viewer (a pixel policy keeps rendering its camera
+  observations): it rolls the policy out with deterministic actions over
   `training.play_env_num` environments for `training.play_steps` steps. The
   Franka owners report the success rate of floor-start and of bootstrapped
   episodes this way ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
 - 新增 PPO playback 的完结回合报告。playback session 累积 Manager-Based env
-  发布的各 termination term 回合计数与回合指标；`train` 和 `eval` 在录制
-  playback 之后打印它们，并在 checkpoint 旁保存为
-  `play_episode_report.json`。`eval --render-mode none` 无需渲染器即可评估：
-  它以确定性动作让策略在 `training.play_env_num` 个环境上运行
-  `training.play_steps` 步。Franka owner 以此报告 floor-start 回合与
-  bootstrapped 回合的成功率
+  发布的各 termination term 回合计数与回合指标，并按复位的环境计数，同一回合被
+  两个 term 结束时只计一次；`train` 和 `eval` 在录制 playback 之后打印该报告，
+  并在 checkpoint 旁保存为 `play_episode_report.json`。`eval --render-mode none`
+  不录制视频、不打开查看器（像素策略仍渲染其相机观测）即可评估：它以确定性
+  动作让策略在 `training.play_env_num` 个环境上运行 `training.play_steps` 步。
+  Franka owner 以此报告 floor-start 回合与 bootstrapped 回合的成功率
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Added a render-only visual twin for the `franka_pick_cube_vision` `mjwarp`
   owner. The camera image and the offline video render decimated copies of the
@@ -86,14 +89,19 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   instead of 135k) through `env.scene.visual_model_file`; physics keeps stepping
   `scene.model_file` with the original collision meshes.
   `scripts/tools/franka_visual_twin.py` regenerates the twin from the scene and
-  the robot file
+  the robot file, and `--decimate` the meshes from the hub copies after the
+  plan `decimation_plan.json`, which records the triangle count, bounding box
+  and SHA256 of every mesh; `--check` compares the files on disk with that
+  list and needs no decimator
   ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
 - 新增 `franka_pick_cube_vision` 的 `mjwarp` owner 的仅渲染视觉孪生场景。
   相机图像与离线视频通过 `env.scene.visual_model_file` 渲染 Panda 视觉网格的
   精简副本（`scene_pick_cube_visual.xml`，每条机械臂约 2 万个三角形，原为
   13.5 万个）；物理仍步进 `scene.model_file`，碰撞网格保持原样。
   `scripts/tools/franka_visual_twin.py` 从场景文件与机器人文件重新生成该
-  孪生场景
+  孪生场景；`--decimate` 按计划文件 `decimation_plan.json` 从 hub 上的原始
+  网格重新生成精简网格，该文件记录每个网格的三角形数、包围盒与 SHA256；
+  `--check` 把磁盘上的文件与该清单比对，不需要 decimator
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Removed / 移除
@@ -212,6 +220,18 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
   变更只添加依赖声明
   （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
+- The sim2sim contract DENYLIST covers `algo.actor.class_name`,
+  `algo.critic.class_name`, `algo.actor.activation` and
+  `algo.critic.activation`. The model class and its activation define the
+  network behind the checkpoint weights; a play config that changed either
+  passed the check before. Runs trained before this change keep playing: the
+  fields are compared when the training snapshot holds them
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- sim2sim 契约的 DENYLIST 现覆盖 `algo.actor.class_name`、
+  `algo.critic.class_name`、`algo.actor.activation` 与 `algo.critic.activation`。
+  模型类及其激活函数定义了 checkpoint 权重所属的网络，此前修改二者的 play
+  配置能通过检查。在此之前训练的运行仍可播放：仅当训练快照含这些字段时才比较
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Fixed / 修复
 
@@ -233,18 +253,38 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   该门控；`unisim-core` 2.10.0 改为依据已 await 的 step receipt 放行
   （unilabsim/unisim#621）
   （[#2723](https://github.com/Motphys/UniLab/issues/2723)）。
-- A recorded playback now fails closed when it would show more than 64
-  environments (`unilab.base.base.MAX_RECORD_ENVS`). The offline recorder
-  draws every environment into one 1280x720 MuJoCo scene and accepted any
-  `training.play_env_num`; a recording of 1024 environments made its host
-  unresponsive. The error names `training.play_env_num` and
-  `training.play_render_mode`; `SnapshotPlaybackSession` has the same limit
+- A recorded playback through the offline recorder now fails the command when
+  it would show more than 64 environments (`unilab.base.base.MAX_RECORD_ENVS`).
+  The offline recorder, which the backends without a native video capture such
+  as `mjwarp` use, draws every environment into one 1280x720 MuJoCo scene and
+  accepted any `training.play_env_num`; a recording of 1024 environments made
+  its host unresponsive. `RecordGridError` names `training.play_env_num` and
+  `training.play_render_mode` instead of ending as a warning; `SnapshotPlaybackSession`
+  has the same limit, and a backend with a native video capture is not bounded
   ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
-- 录制 playback 在环境数超过 64 个时现在会 fail closed
-  （`unilab.base.base.MAX_RECORD_ENVS`）。离线录制器把所有环境画进同一个
-  1280x720 MuJoCo 场景，此前接受任意 `training.play_env_num`；一次 1024 个
-  环境的录制使其主机失去响应。错误信息会指出 `training.play_env_num` 与
-  `training.play_render_mode`；`SnapshotPlaybackSession` 使用同一上限
+- 录制 playback 经离线录制器时，若环境数超过 64 个，现在使命令失败
+  （`unilab.base.base.MAX_RECORD_ENVS`）。离线录制器（`mjwarp` 等没有原生视频
+  采集的后端使用它）把所有环境画进同一个 1280x720 MuJoCo 场景，此前接受任意
+  `training.play_env_num`；一次 1024 个环境的录制使其主机失去响应。
+  `RecordGridError` 会指出 `training.play_env_num` 与 `training.play_render_mode`，
+  而不再只以 warning 结束；`SnapshotPlaybackSession` 使用同一上限，有原生视频
+  采集的后端不受此限制
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- The Franka mesh directory stays out of the built package:
+  `src/unilab/assets/robots/franka/assets/**` is excluded from the sdist and
+  the wheel, including the decimated meshes of the visual twin
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- Franka 网格目录不再进入构建产物：`src/unilab/assets/robots/franka/assets/**`
+  被 sdist 与 wheel 排除，视觉孪生场景的精简网格也在其中
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- An evaluation that finished no longer fails when its report cannot be
+  stored. `play_episode_report.json` is written beside the checkpoint; a log
+  directory that cannot be written, or a session that cannot finish its
+  report, prints a warning and leaves the printed report as the result
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 已完成的评估不再因报告无法保存而失败。`play_episode_report.json` 写入
+  checkpoint 旁；日志目录不可写或 session 无法完成报告时，打印 warning，
+  已打印的报告即为结果
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Site tensors of an entity that only declares pose packets, such as a robot
   observed by `mdp.CameraImage`, were read on the axis of the velocity
