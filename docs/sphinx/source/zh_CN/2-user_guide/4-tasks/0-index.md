@@ -18,6 +18,12 @@ Go2 与 G1 核心参考 owner；Unitree production 变体在下游。
 G1 motion-tracking 参考配置。
 :::
 
+:::{grid-item-card} 操作
+:link: 3-manipulation
+:link-type: doc
+从像素和从状态学习的 Franka Panda 抓取方块任务，移植自 MuJoCo Playground。
+:::
+
 ::::
 
 ```{toctree}
@@ -25,4 +31,5 @@ G1 motion-tracking 参考配置。
 
 1-locomotion
 2-motion_tracking
+3-manipulation
 ```

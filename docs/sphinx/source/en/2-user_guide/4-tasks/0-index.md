@@ -18,6 +18,12 @@ Go2 and G1 core reference owners; Unitree production variants are downstream.
 G1 motion-tracking reference profiles.
 :::
 
+:::{grid-item-card} Manipulation
+:link: 3-manipulation
+:link-type: doc
+Franka Panda pick-cube from pixels and from state, ported from MuJoCo Playground.
+:::
+
 ::::
 
 ```{toctree}
@@ -25,4 +31,5 @@ G1 motion-tracking reference profiles.
 
 1-locomotion
 2-motion_tracking
+3-manipulation
 ```
