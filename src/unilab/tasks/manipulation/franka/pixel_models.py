@@ -45,6 +45,9 @@ from tensordict import TensorDict
 _OUTPUT_CHANNELS = (16, 32)
 """Filters of the two convolution blocks."""
 
+_BLOCKS = len(_OUTPUT_CHANNELS)
+"""Convolution blocks; :meth:`PlaygroundVisionCnn.forward` unrolls them."""
+
 _KERNEL_SIZES = (5, 3)
 """Spatial kernel size of each convolution block."""
 
@@ -120,10 +123,12 @@ class PlaygroundVisionCnn(nn.Module):
             pool_paddings.append((left, right, top, bottom))
             height, width = math.ceil(height / _STRIDE), math.ceil(width / _STRIDE)
             channels = filters
-        self.conv_paddings = tuple(conv_paddings)
-        self.pool_paddings = tuple(pool_paddings)
+        if len(convs) != _BLOCKS:
+            raise RuntimeError(f"{type(self).__name__}.forward unrolls {_BLOCKS} blocks")
+        # Lists, not tuples: TorchScript indexes them by block.
+        self.conv_paddings: list[tuple[int, int, int, int]] = conv_paddings
+        self.pool_paddings: list[tuple[int, int, int, int]] = pool_paddings
         self.convs = nn.ModuleList(convs)
-        self._conv_layers = tuple(convs)
         self.activation = nn.ELU()
         self.pools = nn.ModuleList(
             [nn.MaxPool2d(kernel_size=_POOL_SIZE, stride=_STRIDE) for _ in convs]
@@ -132,19 +137,28 @@ class PlaygroundVisionCnn(nn.Module):
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
         """Encode ``image`` into a ``(batch, output_dim)`` latent."""
-        hidden = image
-        for index, conv in enumerate(self._conv_layers):
-            hidden = conv(nn.functional.pad(hidden, self.conv_paddings[index]))
-            hidden = self.pools[index](
-                nn.functional.pad(self.activation(hidden), self.pool_paddings[index])
+        # Unrolled: TorchScript indexes a ModuleList with integer literals only.
+        hidden = self.pools[0](
+            nn.functional.pad(
+                self.activation(self.convs[0](nn.functional.pad(image, self.conv_paddings[0]))),
+                self.pool_paddings[0],
             )
-        return hidden.flatten(start_dim=1)
+        )
+        return self.pools[1](
+            nn.functional.pad(
+                self.activation(self.convs[1](nn.functional.pad(hidden, self.conv_paddings[1]))),
+                self.pool_paddings[1],
+            )
+        ).flatten(start_dim=1)
 
+    # `drop=False` keeps the method callable from Python while TorchScript skips it.
+    @torch.jit.ignore(drop=False)
     def init_weights(self) -> None:
         """Initialize the kernels orthogonally and the biases to zero."""
-        for conv in self._conv_layers:
-            nn.init.orthogonal_(conv.weight, gain=_CNN_INIT_GAIN)
-            _zero_bias(conv)
+        for conv in self.convs:
+            if isinstance(conv, nn.Conv2d):
+                nn.init.orthogonal_(conv.weight, gain=_CNN_INIT_GAIN)
+                _zero_bias(conv)
 
 
 class PixelModel(CNNModel):

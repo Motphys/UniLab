@@ -71,8 +71,8 @@ def test_encoder_is_the_upstream_cnn(
         (3, 16, (5, 5), (2, 2)),
         (16, 32, (3, 3), (2, 2)),
     ]
-    assert encoder.conv_paddings == conv_paddings
-    assert encoder.pool_paddings == pool_paddings
+    assert tuple(encoder.conv_paddings) == conv_paddings
+    assert tuple(encoder.pool_paddings) == pool_paddings
     assert all(isinstance(pool, nn.MaxPool2d) and pool.kernel_size == 2 for pool in encoder.pools)
     assert isinstance(encoder.activation, nn.ELU)
     assert encoder.output_channels is None
@@ -198,6 +198,25 @@ def test_weights_follow_the_upstream_initializers() -> None:
 
     # The actor and the critic do not share an encoder.
     assert actor.cnns["actor/rgb"] is not critic.cnns["critic/rgb"]
+
+
+def test_policy_actor_exports_to_torchscript() -> None:
+    """rsl_rl's `export_policy_to_jit` scripts `as_jit()`, encoder included."""
+    torch.manual_seed(7)
+    actor = PixelModel(
+        _obs("actor/rgb", 3),
+        {"actor": ["actor/rgb"]},
+        "actor",
+        3,
+        distribution_cfg={"class_name": GaussianDistribution},
+    )
+    image = torch.rand(3, *IMAGE_SHAPE)
+    expected = actor(TensorDict({"actor/rgb": image}, batch_size=3))
+
+    scripted = torch.jit.script(actor.as_jit())
+
+    # The vector entry is empty for a pixels-only policy.
+    torch.testing.assert_close(scripted(torch.zeros(3, 0), [image]), expected)
 
 
 def test_shared_encoders_are_reused() -> None:
