@@ -34,6 +34,29 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
 Logs are grouped by `algo.algo_log_name`; the default in `src/unilab/conf/ppo/config.yaml`
 is `rsl_rl_ppo`.
 
+### Episode report, evaluation without rendering, and recording limits
+
+A playback collects the episode counts per termination term
+(`Episode_Termination/<term>`) and the episode metrics (`Episode_Metrics/<name>`)
+that a Manager-Based env publishes. After the playback, `train` and `eval` print
+them as an episode report and store it beside the checkpoint as
+`play_episode_report.json`. Only completed episodes are counted.
+
+- `--render-mode none` under `eval` evaluates without a renderer. The policy
+  runs with deterministic actions over `training.play_env_num` environments for
+  `training.play_steps` steps, and only the report is written. Use it for
+  success-rate statistics over many episodes. To get one episode per
+  environment, set `training.play_steps` just above the episode step limit.
+- `--render-mode record` writes a video of `training.play_env_num`
+  environments into the run directory. A recording shows at most 64
+  environments; a larger grid fails before any rendering, with an error that
+  names `training.play_env_num` and `training.play_render_mode`.
+
+```bash
+uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
+  --render-mode none training.play_env_num=1024 training.play_steps=200
+```
+
 ## Single-node multi-GPU training
 
 `CUDA_VISIBLE_DEVICES` (one entry per rank) enables RSL-RL's synchronous data-parallel PPO path:

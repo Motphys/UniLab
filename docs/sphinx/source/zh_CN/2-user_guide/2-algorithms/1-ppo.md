@@ -33,6 +33,26 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
 日志按 `algo.algo_log_name` 分组；`src/unilab/conf/ppo/config.yaml` 中的默认值为
 `rsl_rl_ppo`。
 
+### 回合报告、无渲染评估与录制上限
+
+playback 会收集 Manager-Based env 发布的各 termination term 回合计数
+（`Episode_Termination/<term>`）与回合指标（`Episode_Metrics/<name>`）。playback
+结束后，`train` 和 `eval` 把它们打印为回合报告，并在 checkpoint 旁保存为
+`play_episode_report.json`。只统计已完结的回合。
+
+- 在 `eval` 下使用 `--render-mode none` 无需渲染器即可评估。策略以确定性动作在
+  `training.play_env_num` 个环境上运行 `training.play_steps` 步，只写出报告。
+  大样本成功率统计请使用这种方式。若要每个环境恰好一个回合，把
+  `training.play_steps` 设为略高于单个回合的步数上限。
+- `--render-mode record` 把 `training.play_env_num` 个环境录制为视频，写入运行
+  目录。一次录制最多显示 64 个环境；更大的网格会在任何渲染开始前失败，错误信息
+  会指出 `training.play_env_num` 与 `training.play_render_mode`。
+
+```bash
+uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
+  --render-mode none training.play_env_num=1024 training.play_steps=200
+```
+
 ## 单机多卡训练
 
 `CUDA_VISIBLE_DEVICES`（每个 rank 一项）打开 RSL-RL 的同步数据并行 PPO：
