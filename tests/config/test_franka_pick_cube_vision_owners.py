@@ -279,13 +279,15 @@ def test_scene_entities_match_upstream() -> None:
 
 
 def test_all_owners_share_one_scene_and_task_terms() -> None:
-    """Only the observations, the models and the task name may differ."""
+    """Only the observations, the models, the task name and the rendered meshes may differ."""
     owners = {owner: _compose_ppo(f"{owner}/mjwarp") for owner in OWNER_TASKS}
 
     def shared(cfg: DictConfig) -> dict[str, Any]:
         env = _plain(cfg.env)
         for key in ("observations", "critic_observation_group"):
             env.pop(key, None)
+        # The pixels-only task renders the decimated visual twin; physics is the same scene.
+        env["scene"].pop("visual_model_file", None)
         # Only the pixels-only owners need the robot bodies on the read plan.
         for entity in env["scene"]["entities"].values():
             if entity.get("root_body_name") == "link0":
@@ -314,6 +316,10 @@ def test_mjwarp_leaf_only_selects_the_backend(owner: str, task_name: str) -> Non
     base_env = _plain(base.env)
     assert isinstance(leaf_env, dict) and isinstance(base_env, dict)
     del leaf_env["mjwarp_nconmax"], leaf_env["mjwarp_njmax"]
+    # The batched camera of the pixels-only task renders the decimated visual twin.
+    twin = leaf_env["scene"].pop("visual_model_file", None)
+    expected = "src/unilab/assets/robots/franka/scene_pick_cube_visual.xml"
+    assert twin == (expected if owner == "franka_pick_cube_vision" else None)
     assert leaf_env == base_env
 
 

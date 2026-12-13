@@ -80,6 +80,21 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `training.play_steps` 步。Franka owner 以此报告 floor-start 回合与
   bootstrapped 回合的成功率
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added a render-only visual twin for the `franka_pick_cube_vision` `mjwarp`
+  owner. The camera image and the offline video render decimated copies of the
+  Panda visual meshes (`scene_pick_cube_visual.xml`, about 20k triangles per arm
+  instead of 135k) through `env.scene.visual_model_file`; physics keeps stepping
+  `scene.model_file` with the original collision meshes.
+  `scripts/tools/franka_visual_twin.py` regenerates the twin from the scene and
+  the robot file
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 `franka_pick_cube_vision` 的 `mjwarp` owner 的仅渲染视觉孪生场景。
+  相机图像与离线视频通过 `env.scene.visual_model_file` 渲染 Panda 视觉网格的
+  精简副本（`scene_pick_cube_visual.xml`，每条机械臂约 2 万个三角形，原为
+  13.5 万个）；物理仍步进 `scene.model_file`，碰撞网格保持原样。
+  `scripts/tools/franka_visual_twin.py` 从场景文件与机器人文件重新生成该
+  孪生场景
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Removed / 移除
 

@@ -14,3 +14,8 @@ training:
 env:
   mjwarp_nconmax: 128
   mjwarp_njmax: 256
+  scene:
+    # The camera image and the offline video render this visual twin: about 20k
+    # triangles per arm instead of 135k, with physics and collision untouched.
+    # Set `env.scene.visual_model_file=null` to render the Menagerie meshes.
+    visual_model_file: src/unilab/assets/robots/franka/scene_pick_cube_visual.xml
