@@ -352,7 +352,11 @@ class RslRlPlaybackSession:
         """Publish the episodes still pending at the host boundary, then report."""
         poll = getattr(self.env, "poll_finite_validation", None)
         if callable(poll):
-            poll(force=True)
+            # Playback steps run under inference mode, so the deferred episode
+            # counters they allocate are inference tensors: only inference mode
+            # may drain them in place.
+            with torch.inference_mode():
+                poll(force=True)
         # A step that published at the host boundary drained the pending
         # episodes already; the forced poll leaves its log untouched.
         if not self._step_log_published:

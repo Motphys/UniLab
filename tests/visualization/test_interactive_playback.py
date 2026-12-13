@@ -84,9 +84,9 @@ def test_playback_controls_gate_single_step_and_speed() -> None:
 class _EpisodeLogEnv:
     """Env that publishes completed-episode logs like a Manager-Based env.
 
-    Every step installs a fresh log. A forced poll merges the publication
-    that is still pending into the current log, in place, exactly as
-    ``ManagerBasedRlEnv.poll_finite_validation`` does.
+    Every step installs a fresh log. A forced poll drains the deferred episode
+    counter and merges the publication that is still pending into the current
+    log, in place, exactly as ``ManagerBasedRlEnv.poll_finite_validation`` does.
     """
 
     def __init__(self, step_logs: list[dict[str, Any]], final_log: dict[str, Any]) -> None:
@@ -97,10 +97,16 @@ class _EpisodeLogEnv:
         self.step_logs = step_logs
         self.final_log = final_log
         self.forced_polls = 0
+        # The runtime allocates the counter during a rollout step, which runs
+        # under inference mode, and drains it in place.
+        with torch.inference_mode():
+            self.pending_counts = torch.ones((), dtype=torch.int64)
 
     def poll_finite_validation(self, *, force: bool = False) -> bool:
         if force:
             self.forced_polls += 1
+            if self.final_log:
+                self.pending_counts.zero_()
             self.state.info.setdefault("log", {}).update(self.final_log)
         return True
 
