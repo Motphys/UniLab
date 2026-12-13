@@ -198,10 +198,12 @@ def should_run_playback(
 ) -> bool:
     """Return whether train/eval should enter playback for the configured mode.
 
-    ``none`` renders nothing. An entry point that evaluates a policy by rolling
-    it out without a renderer passes ``render_free_eval=True``: for ``eval``
-    (``play_only``) the rollout is the evaluation, so playback is entered and
-    reports the completed episodes. After training, ``none`` skips playback.
+    ``none`` records no video and opens no viewer; the environment still runs,
+    so a pixel policy keeps rendering its camera observations. An entry point
+    that evaluates a policy by rolling it out without a video passes
+    ``render_free_eval=True``: for ``eval`` (``play_only``) the rollout is the
+    evaluation, so playback is entered and reports the completed episodes.
+    After training, ``none`` skips playback.
     """
     if is_viser_play_render_mode(play_render_mode):
         return bool(play_only) or not bool(no_play)
@@ -211,11 +213,20 @@ def should_run_playback(
 
 
 @contextmanager
-def nonfatal_play_step(step: str) -> Iterator[None]:
+def nonfatal_play_step(
+    step: str, *, fatal: type[Exception] | tuple[type[Exception], ...] = ()
+) -> Iterator[None]:
     """Keep independent post-training play artifacts (ONNX export, video render)
-    from blocking each other: log the failure and continue with the rest."""
+    from blocking each other: log the failure and continue with the rest.
+
+    ``fatal`` names exception types that must fail the command instead. A
+    recording the record path refuses is a request the user has to change;
+    a warning and exit status 0 would hide it.
+    """
     try:
         yield
+    except fatal:
+        raise
     except Exception:
         print(f"WARNING: {step} failed; continuing with the remaining play steps.")
         traceback.print_exc()

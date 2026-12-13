@@ -20,7 +20,15 @@ from .variants import FixedModelVariantCatalogCfg
 PlaybackFrameCallback = Callable[[int, np.ndarray], "np.ndarray | None"]
 
 MAX_RECORD_ENVS = 64
-"""Environments one recorded playback may show: an 8x8 grid of the 1280x720 frame."""
+"""Environments the offline recorder may draw in one playback: an 8x8 grid of the 1280x720 frame."""
+
+
+class RecordGridError(ValueError):
+    """A recording asks the offline recorder for more environments than it can draw.
+
+    The entry points let this error fail the command: the request cannot be
+    recorded, so continuing would hide a configuration mistake behind a warning.
+    """
 
 
 def check_record_grid(num_envs: int) -> None:
@@ -38,10 +46,10 @@ def check_record_grid(num_envs: int) -> None:
         num_envs: Environments the recording shows.
 
     Raises:
-        ValueError: When ``num_envs`` exceeds :data:`MAX_RECORD_ENVS`.
+        RecordGridError: When ``num_envs`` exceeds :data:`MAX_RECORD_ENVS`.
     """
     if num_envs > MAX_RECORD_ENVS:
-        raise ValueError(
+        raise RecordGridError(
             f"A recorded playback may show at most {MAX_RECORD_ENVS} environments, got "
             f"{num_envs}: the recorder draws every environment into one 1280x720 frame. "
             "Lower training.play_env_num, or set training.play_render_mode=none and "
@@ -463,7 +471,9 @@ class ABEnv(abc.ABC):
             play_steps=play_steps,
             output_video=output_video,
         )
-        if plan.record_video:
+        if plan.record_video and not self.play_capabilities.supports_native_video_capture:
+            # Only the offline recorder draws every environment into one frame; a
+            # backend with a native video capture records its own view of the scene.
             check_record_grid(self._recorded_envs(camera_kwargs))
         if on_plan is not None:
             on_plan(plan)

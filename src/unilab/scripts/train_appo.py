@@ -13,6 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from unisim.backend.base import log_playback_plan
 
 import unilab.utils.checkpoint as checkpoint_utils
+from unilab.base.base import RecordGridError
 from unilab.base.config_adapter import (
     EnvConfigAdapter,
     create_env,
@@ -263,7 +264,8 @@ def play_appo(
         return None
 
     play_video_path: str | None = None
-    with nonfatal_play_step("video rendering"):
+    # A recording the record path refuses fails the command instead of ending as a warning.
+    with nonfatal_play_step("video rendering", fatal=RecordGridError):
         with torch.inference_mode():
             play_video_path = env.run_playback_mode(
                 play_render_mode=getattr(cfg.training, "play_render_mode", "auto"),

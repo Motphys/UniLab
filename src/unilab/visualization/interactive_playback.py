@@ -230,18 +230,24 @@ class EpisodeReport:
 
     ``outcomes`` counts, per termination term, the episodes it ended: an
     episode counts once for every term that fired on its final step.
-    ``metric_means`` holds the mean episode value of every Manager metric,
-    weighted by the episodes of each publication.
+    ``unique_episodes`` is the number of episodes, one for every environment
+    row that reset; a report built from term counts alone leaves it ``None``
+    and ``episodes`` is then the sum of the terms. ``metric_means`` holds the
+    mean episode value of every Manager metric, weighted by the episodes of
+    each publication.
     """
 
     outcomes: dict[str, int] = field(default_factory=dict)
     metric_means: dict[str, float] = field(default_factory=dict)
     steps: int = 0
+    unique_episodes: int | None = None
 
     @property
     def episodes(self) -> int:
-        """Number of episode terminations (every term counts once per episode)."""
-        return sum(self.outcomes.values())
+        """Number of episodes: the reset rows when known, else the sum over the terms."""
+        if self.unique_episodes is None:
+            return sum(self.outcomes.values())
+        return self.unique_episodes
 
     def as_dict(self) -> dict[str, Any]:
         """Return the report as JSON-compatible values."""
@@ -297,6 +303,11 @@ class RslRlPlaybackSession:
         self._metric_sums: dict[str, float] = {}
         self._report_steps = 0
         self._step_log_published = False
+        # Every environment row that resets ends one episode. The per-term counts of a
+        # publication count such an episode once per term that fired, so the rows
+        # since the last publication are what a publication is weighted with.
+        self._pending_reset_rows = 0
+        self._episode_count = 0
 
     def reset(self) -> Any:
         self.obs, _info = self.wrapped_env.reset()
@@ -309,6 +320,8 @@ class RslRlPlaybackSession:
         self.obs, _reward, _done, _info = self.wrapped_env.step(actions)
         self.step_count += 1
         self._report_steps += 1
+        if torch.is_tensor(_done):
+            self._pending_reset_rows += int(_done.sum())
         self._step_log_published = self.collect_episode_log(self.info.get("log")) > 0
         return self.obs
 
@@ -323,8 +336,11 @@ class RslRlPlaybackSession:
 
         A Manager-Based env publishes per-term episode counts and episode
         metric means together, at its host boundary. Returns the number of
-        episode terminations in the publication; metric means are weighted
-        by it. Publications without episode terminations carry no episode.
+        episodes in the publication, one per environment row that reset since
+        the previous publication; metric means are weighted by it. An episode
+        ended by two terms is in both counts, so the per-term sum overcounts
+        it and is only the fallback when no step was observed. Publications
+        without episode terminations carry no episode.
         """
         if not isinstance(log, Mapping):
             return 0
@@ -333,9 +349,12 @@ class RslRlPlaybackSession:
             for key, value in log.items()
             if str(key).startswith(EPISODE_TERMINATION_PREFIX)
         }
-        episodes = sum(outcomes.values())
-        if episodes <= 0:
+        terminated = sum(outcomes.values())
+        if terminated <= 0:
             return 0
+        rows, self._pending_reset_rows = self._pending_reset_rows, 0
+        episodes = rows if 0 < rows <= terminated else terminated
+        self._episode_count += episodes
         for name, count in outcomes.items():
             self._outcome_counts[name] = self._outcome_counts.get(name, 0) + count
         for key, value in log.items():
@@ -347,11 +366,14 @@ class RslRlPlaybackSession:
 
     def episode_report(self) -> EpisodeReport:
         """Return the completed-episode outcomes and metric means collected so far."""
-        episodes = sum(self._outcome_counts.values())
         return EpisodeReport(
             outcomes=dict(self._outcome_counts),
-            metric_means={name: total / episodes for name, total in self._metric_sums.items()},
+            metric_means={
+                name: total / self._episode_count for name, total in self._metric_sums.items()
+            },
             steps=self._report_steps,
+            # Without an episode the term counts are the report, as for any empty report.
+            unique_episodes=self._episode_count or None,
         )
 
     def finish_episode_report(self) -> EpisodeReport:

@@ -13,6 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from unisim.backend.base import DebugPrimitive, RenderClosedError, log_playback_plan
 from unisim.backend.mujoco.xml import materialize_scene_visual_override
 
+from unilab.base.base import RecordGridError
 from unilab.base.config_adapter import EnvConfigAdapter, create_env
 from unilab.base.process_device import (
     configure_backend_process_device,
@@ -296,7 +297,9 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         playback_mode = plan.mode
         log_playback_plan(plan)
 
-    with nonfatal_play_step("video rendering"):
+    # A recording the record path refuses is a request to change, not a broken
+    # artifact: that error fails the command instead of ending as a warning.
+    with nonfatal_play_step("video rendering", fatal=RecordGridError):
         try:
             with torch.inference_mode():
                 play_video_path = env.run_playback_mode(
@@ -340,14 +343,17 @@ def report_play_episodes(session: Any, playback_cfg: Any, checkpoint: Path) -> P
 
     The session collects the per-term episode counts and the episode metrics
     that a Manager-Based env publishes while it steps. The report is written
-    beside the checkpoint as ``play_episode_report.json``.
+    beside the checkpoint as ``play_episode_report.json`` and its path returned;
+    when it cannot be collected or written the report is skipped, because the
+    rollout it describes is complete either way.
     """
     finish = getattr(session, "finish_episode_report", None)
     if not callable(finish):
         return None
+    report: EpisodeReport | None = None
     with nonfatal_play_step("episode report"):
         report = cast(EpisodeReport, finish())
-    if report.episodes == 0:
+    if report is None or report.episodes == 0:
         return None
     print(report.format())
     path = checkpoint.parent / "play_episode_report.json"
@@ -358,9 +364,14 @@ def report_play_episodes(session: Any, playback_cfg: Any, checkpoint: Path) -> P
         "num_envs": int(playback_cfg.num_envs),
         **report.as_dict(),
     }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"Episode report written to {path}")
-    return path
+    # The rollout is over: a log directory that cannot be written must not
+    # fail a finished evaluation.
+    written: Path | None = None
+    with nonfatal_play_step("episode report file"):
+        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Episode report written to {path}")
+        written = path
+    return written
 
 
 @graceful_keyboard_interrupt

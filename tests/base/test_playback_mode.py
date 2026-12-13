@@ -8,7 +8,7 @@ import gymnasium as gym
 import pytest
 from unisim.backend.base import CameraCfg, PlayRenderPlan
 
-from unilab.base.base import MAX_RECORD_ENVS, ABEnv, EnvCfg
+from unilab.base.base import MAX_RECORD_ENVS, ABEnv, EnvCfg, EnvPlayCapabilities, RecordGridError
 
 
 class _StubPlaybackEnv(ABEnv):
@@ -138,10 +138,9 @@ def test_record_playback_refuses_a_grid_beyond_the_record_budget() -> None:
     env = _StubPlaybackEnv(_record_plan(), num_envs=MAX_RECORD_ENVS + 1)
     announced: list[PlayRenderPlan] = []
 
-    with pytest.raises(ValueError, match="training.play_env_num") as caught:
+    with pytest.raises(RecordGridError, match="training.play_env_num"):
         _record(env, on_plan=announced.append)
 
-    assert "training.play_render_mode=none" in str(caught.value)
     # Refused before the plan is announced and before any playback work.
     assert announced == []
     assert env.calls == []
@@ -157,11 +156,24 @@ def test_record_playback_keeps_the_budget_grid_and_a_tracking_camera() -> None:
     assert _record(tracked, camera_kwargs=CameraCfg(cam_tracking=True)) is None
     assert len(tracked.calls) == 1
 
-    with pytest.raises(ValueError, match="at most"):
+    with pytest.raises(RecordGridError, match="at most"):
         _record(
             tracked,
             camera_kwargs=CameraCfg(cam_tracking=True, cam_tracking_extra_envs=MAX_RECORD_ENVS),
         )
+
+
+def test_record_playback_of_a_backend_with_native_video_capture_is_not_bounded() -> None:
+    """Only the offline recorder draws every environment into one frame."""
+
+    class _NativeCaptureEnv(_StubPlaybackEnv):
+        @property
+        def play_capabilities(self) -> EnvPlayCapabilities:
+            return EnvPlayCapabilities(supports_native_video_capture=True)
+
+    env = _NativeCaptureEnv(_record_plan(), num_envs=16 * MAX_RECORD_ENVS)
+    assert _record(env) is None
+    assert len(env.calls) == 1
 
 
 def test_playback_without_a_video_is_not_bounded() -> None:

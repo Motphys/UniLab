@@ -124,3 +124,25 @@ def test_should_run_playback_enters_a_render_free_mode_only_for_eval(
         )
         is expected
     )
+
+
+def test_nonfatal_play_step_fails_the_command_only_for_the_fatal_types(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A request the record path refuses must not end as a warning with exit status 0."""
+    from unilab.base.base import RecordGridError
+    from unilab.training.run import nonfatal_play_step
+
+    with (
+        pytest.raises(RecordGridError, match="at most 64"),
+        nonfatal_play_step("video rendering", fatal=RecordGridError),
+    ):
+        raise RecordGridError("A recorded playback may show at most 64 environments")
+    assert capsys.readouterr().out == ""
+
+    # Any other failure of the same step stays a warning, and the remaining steps run.
+    with nonfatal_play_step("video rendering", fatal=RecordGridError):
+        raise RuntimeError("renderer crashed")
+    assert "WARNING: video rendering failed; continuing with the remaining play steps." in (
+        capsys.readouterr().out
+    )

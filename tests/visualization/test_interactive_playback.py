@@ -172,6 +172,82 @@ def test_playback_session_accumulates_completed_episode_logs() -> None:
     assert session.finish_episode_report() == finished
 
 
+class _ResetRowsWrappedEnv(_EpisodeLogWrappedEnv):
+    """Episode-log env whose step reports which environment rows reset."""
+
+    def __init__(self, env: Any, dones_per_step: list[list[bool]]) -> None:
+        super().__init__(env)
+        self.dones_per_step = dones_per_step
+
+    def step(self, actions):
+        result = super().step(actions)
+        dones = torch.tensor(self.dones_per_step[self.step_calls - 1])
+        return result[0], result[1], dones, result[3]
+
+
+def test_playback_session_counts_an_episode_ended_by_two_terms_once() -> None:
+    # One row reaches the target on the step it times out: both terms count it,
+    # six rows reset, so six episodes ended and every rate is over six.
+    env = _EpisodeLogEnv(
+        [
+            {
+                "Episode_Termination/success": 6,
+                "Episode_Termination/time_out": 1,
+                "Episode_Metrics/floor_start_success": 1.0,
+            }
+        ],
+        final_log={},
+    )
+    session = RslRlPlaybackSession(
+        env=env,
+        wrapped_env=_ResetRowsWrappedEnv(env, [[True] * 6 + [False]]),
+        device="cpu",
+        action_mode="zero",
+        policy=None,
+        num_envs=7,
+    )
+    session.reset()
+    session.step_once()
+
+    report = session.finish_episode_report()
+    assert report.outcomes == {"success": 6, "time_out": 1}
+    assert report.episodes == 6
+    assert report.metric_means == {"floor_start_success": 1.0}
+    assert report.as_dict()["outcomes"] == {
+        "success": {"count": 6, "rate": 1.0},
+        "time_out": {"count": 1, "rate": pytest.approx(1 / 6)},
+    }
+
+
+def test_playback_session_weights_a_deferred_publication_by_its_reset_rows() -> None:
+    # The host boundary publishes every third step; the rows of all three steps
+    # are the episodes of that one publication.
+    env = _EpisodeLogEnv(
+        [{}, {}, {"Episode_Termination/success": 4, "Episode_Termination/time_out": 1}],
+        final_log={},
+    )
+    session = RslRlPlaybackSession(
+        env=env,
+        wrapped_env=_ResetRowsWrappedEnv(
+            env, [[True, True, False], [True, False, False], [True, False, False]]
+        ),
+        device="cpu",
+        action_mode="zero",
+        policy=None,
+        num_envs=3,
+    )
+    session.reset()
+    for _ in range(3):
+        session.step_once()
+
+    report = session.episode_report()
+    assert report.outcomes == {"success": 4, "time_out": 1}
+    assert report.episodes == 4
+    assert report.steps == 3
+    # The last publication was consumed inside its step: finishing adds nothing.
+    assert session.finish_episode_report() == report
+
+
 def test_playback_session_does_not_repeat_a_final_boundary_publication() -> None:
     # The last step is a host boundary: it published inside the step and left
     # nothing pending, so the forced poll leaves that log as it is.
