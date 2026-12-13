@@ -43,6 +43,43 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `rsl_rl.models.CNNModel`，`MLPModel` 策略仍读取展平后的像素
   （[#2727](https://github.com/Motphys/UniLab/issues/2727)、
   [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)）。
+- Added the Franka pick-cube owners for the PPO entry point, a port of MuJoCo
+  Playground's `PandaPickCubeCartesian` on `mjwarp`: `franka_pick_cube_state`
+  reads joint and box state, `franka_pick_cube_vision` reads one 64x64 RGB
+  frame of the `front` camera and nothing else, and
+  `franka_pick_cube_vision_privileged_critic` keeps the pixels-only policy
+  with a value function over privileged state. The vision policy and value
+  functions use the upstream network through
+  `unilab.tasks.manipulation.franka.pixel_models.PixelModel`: two
+  convolution blocks (16 filters at 5x5, then 32 at 3x3; stride 2, SAME
+  padding, ELU, a 2x2 max pool) and a 128x128x128 swish MLP
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 PPO 入口的 Franka 抓取方块 owner，即 MuJoCo Playground
+  `PandaPickCubeCartesian` 在 `mjwarp` 上的移植：`franka_pick_cube_state`
+  读取关节与方块状态；`franka_pick_cube_vision` 只读取 `front` 相机的一帧
+  64x64 RGB 图像；`franka_pick_cube_vision_privileged_critic` 保留纯像素策略，
+  并让价值函数读取特权状态。视觉策略与价值函数通过
+  `unilab.tasks.manipulation.franka.pixel_models.PixelModel` 使用上游网络：
+  两个卷积块（先 16 个 5x5 卷积核，再 32 个 3x3 卷积核；stride 2、SAME
+  padding、ELU、2x2 max pool）和一个 128x128x128 的 swish MLP
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added the completed-episode report of a PPO playback. The playback session
+  accumulates the per-term episode counts and the episode metrics that a
+  Manager-Based env publishes; `train` and `eval` print them after a
+  recorded playback and store them beside the checkpoint as
+  `play_episode_report.json`. `eval --render-mode none` evaluates without a
+  renderer: it rolls the policy out with deterministic actions over
+  `training.play_env_num` environments for `training.play_steps` steps. The
+  Franka owners report the success rate of floor-start and of bootstrapped
+  episodes this way ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 PPO playback 的完结回合报告。playback session 累积 Manager-Based env
+  发布的各 termination term 回合计数与回合指标；`train` 和 `eval` 在录制
+  playback 之后打印它们，并在 checkpoint 旁保存为
+  `play_episode_report.json`。`eval --render-mode none` 无需渲染器即可评估：
+  它以确定性动作让策略在 `training.play_env_num` 个环境上运行
+  `training.play_steps` 步。Franka owner 以此报告 floor-start 回合与
+  bootstrapped 回合的成功率
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Removed / 移除
 
@@ -181,6 +218,30 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   该门控；`unisim-core` 2.10.0 改为依据已 await 的 step receipt 放行
   （unilabsim/unisim#621）
   （[#2723](https://github.com/Motphys/UniLab/issues/2723)）。
+- A recorded playback now fails closed when it would show more than 64
+  environments (`unilab.base.base.MAX_RECORD_ENVS`). The offline recorder
+  draws every environment into one 1280x720 MuJoCo scene and accepted any
+  `training.play_env_num`; a recording of 1024 environments made its host
+  unresponsive. The error names `training.play_env_num` and
+  `training.play_render_mode`; `SnapshotPlaybackSession` has the same limit
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 录制 playback 在环境数超过 64 个时现在会 fail closed
+  （`unilab.base.base.MAX_RECORD_ENVS`）。离线录制器把所有环境画进同一个
+  1280x720 MuJoCo 场景，此前接受任意 `training.play_env_num`；一次 1024 个
+  环境的录制使其主机失去响应。错误信息会指出 `training.play_env_num` 与
+  `training.play_render_mode`；`SnapshotPlaybackSession` 使用同一上限
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Site tensors of an entity that only declares pose packets, such as a robot
+  observed by `mdp.CameraImage`, were read on the axis of the velocity
+  packets. With a site on a moving body that indexed past the end of the
+  narrower packet on `mjwarp` (a device-side assert on the `gripper` site).
+  Each packet field now resolves its owning bodies on its own axis
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 仅声明位姿 packet 的实体（例如被 `mdp.CameraImage` 观测的机器人）的 site
+  tensor 此前按速度 packet 的轴读取。当 site 位于运动刚体上时，在 `mjwarp`
+  上会越过较窄 packet 的末尾（`gripper` site 触发 device-side assert）。现在
+  每个 packet 字段都在自己的轴上解析所属刚体
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ## 1.6.7 (2026-12-11)
 
