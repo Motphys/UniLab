@@ -3125,6 +3125,75 @@ def test_train_rsl_rl_play_uses_shared_playback_session_factory(
     assert env_captured["play_steps"] == 5
     assert env_captured["init_obs"] == "obs_0"
     assert env_captured["next_obs"] == "obs_1"
+    # A session that publishes no completed episodes writes no report.
+    assert not (run_dir / "play_episode_report.json").exists()
+
+
+def test_train_rsl_rl_play_reports_completed_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    mod = _train_rsl_rl(monkeypatch)
+    cfg = _ppo_cfg(
+        [
+            "task=go2_joystick_flat/mujoco",
+            "training.play_only=true",
+            "training.play_render_mode=record",
+            "training.play_steps=5",
+        ]
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    checkpoint = run_dir / "model_37.pt"
+    mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    summary = {
+        "episodes": 10,
+        "steps": 5,
+        "outcomes": {"success": {"count": 9, "rate": 0.9}, "time_out": {"count": 1, "rate": 0.1}},
+        "metric_means": {"bootstrapped": 0.1},
+    }
+
+    class FakeSession:
+        def __init__(self):
+            self.env = _FakePlaybackEnv(str(run_dir / "play_video.mp4"))
+            self.runner = object()
+
+        def reset(self):
+            return "obs_0"
+
+        def step_once(self):
+            return "obs_1"
+
+        def finish_episode_report(self):
+            return types.SimpleNamespace(
+                episodes=summary["episodes"],
+                steps=summary["steps"],
+                format=lambda: "Episode report: 10 episode terminations in 5 steps",
+                as_dict=lambda: dict(summary),
+            )
+
+    monkeypatch.setattr(mod, "EXPORT_POLICY", False, raising=False)
+    monkeypatch.setattr(
+        mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_rsl_rl_playback_session",
+        lambda **kwargs: (FakeSession(), "flat", str(checkpoint)),
+    )
+
+    mod.play_ppo(cfg, device="cpu")
+
+    payload = json.loads((run_dir / "play_episode_report.json").read_text())
+    assert payload == {
+        "task": cfg.training.task_name,
+        "checkpoint": str(checkpoint),
+        "action_mode": "policy",
+        "num_envs": cfg.training.play_env_num,
+        **summary,
+    }
+    output = capsys.readouterr().out
+    assert "Episode report: 10 episode terminations in 5 steps" in output
+    assert "Episode report written to" in output
 
 
 def test_play_appo_missing_checkpoint_returns_none_without_env(

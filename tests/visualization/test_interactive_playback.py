@@ -18,6 +18,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from unilab.rl.adapters.rsl_rl.vec_env import ImageObsModels
 from unilab.visualization.interactive_playback import (
+    EpisodeReport,
     KeyboardCommander,
     OffPolicyPlaybackSession,
     PlaybackConfig,
@@ -78,6 +79,162 @@ def test_playback_controls_gate_single_step_and_speed() -> None:
     assert controls.speed > 0.0
     controls.set_speed(4.0)
     assert controls.target_dt(0.02) == pytest.approx(0.005)
+
+
+class _EpisodeLogEnv:
+    """Env that publishes completed-episode logs like a Manager-Based env.
+
+    Every step installs a fresh log. A forced poll merges the publication
+    that is still pending into the current log, in place, exactly as
+    ``ManagerBasedRlEnv.poll_finite_validation`` does.
+    """
+
+    def __init__(self, step_logs: list[dict[str, Any]], final_log: dict[str, Any]) -> None:
+        self.action_space = SimpleNamespace(
+            shape=(2,), low=np.full((2,), -1.0), high=np.full((2,), 1.0)
+        )
+        self.state = SimpleNamespace(info={})
+        self.step_logs = step_logs
+        self.final_log = final_log
+        self.forced_polls = 0
+
+    def poll_finite_validation(self, *, force: bool = False) -> bool:
+        if force:
+            self.forced_polls += 1
+            self.state.info.setdefault("log", {}).update(self.final_log)
+        return True
+
+
+class _EpisodeLogWrappedEnv(_FakeWrappedEnv):
+    def step(self, actions):
+        result = super().step(actions)
+        self.env.state.info["log"] = dict(self.env.step_logs[self.step_calls - 1])
+        return result
+
+
+def test_playback_session_accumulates_completed_episode_logs() -> None:
+    # The runtime publishes per-term episode counts and episode metric means
+    # together, at its host boundary; a step without a publication carries no
+    # episode log. The last window is still pending when the playback ends.
+    env = _EpisodeLogEnv(
+        [
+            {
+                "Episode_Termination/success": 7,
+                "Episode_Termination/time_out": 1,
+                "Episode_Metrics/bootstrapped": 0.25,
+                "Episode_Metrics/floor_start_success": 0.5,
+            },
+            {},
+            {"Episode_Termination/success": 40, "Episode_Metrics/bootstrapped": 0.1},
+            {},
+        ],
+        final_log={"Episode_Termination/out_of_bounds": 2, "Episode_Metrics/bootstrapped": 0.5},
+    )
+    session = RslRlPlaybackSession(
+        env=env,
+        wrapped_env=_EpisodeLogWrappedEnv(env),
+        device="cpu",
+        action_mode="zero",
+        policy=None,
+        num_envs=1,
+    )
+
+    session.reset()
+    assert session.episode_report() == EpisodeReport(steps=0)
+    for _ in env.step_logs:
+        session.step_once()
+
+    report = session.episode_report()
+    assert report.episodes == 48
+    assert report.outcomes == {"success": 47, "time_out": 1}
+    assert report.steps == 4
+    # Means are weighted by the episodes of each publication.
+    assert report.metric_means == {
+        "bootstrapped": pytest.approx((0.25 * 8 + 0.1 * 40) / 48),
+        "floor_start_success": pytest.approx(0.5 * 8 / 48),
+    }
+
+    finished = session.finish_episode_report()
+    assert env.forced_polls == 1
+    assert finished.outcomes == {"success": 47, "time_out": 1, "out_of_bounds": 2}
+    assert finished.episodes == 50
+    assert finished.steps == 4
+    assert finished.metric_means["bootstrapped"] == pytest.approx(
+        (0.25 * 8 + 0.1 * 40 + 0.5 * 2) / 50
+    )
+    # Finishing again does not count the last publication twice.
+    assert session.finish_episode_report() == finished
+
+
+def test_playback_session_does_not_repeat_a_final_boundary_publication() -> None:
+    # The last step is a host boundary: it published inside the step and left
+    # nothing pending, so the forced poll leaves that log as it is.
+    publication = {"Episode_Termination/success": 5, "Episode_Metrics/bootstrapped": 0.2}
+    env = _EpisodeLogEnv([{}, publication], final_log={})
+    session = RslRlPlaybackSession(
+        env=env,
+        wrapped_env=_EpisodeLogWrappedEnv(env),
+        device="cpu",
+        action_mode="zero",
+        policy=None,
+        num_envs=1,
+    )
+    session.reset()
+    session.step_once()
+    session.step_once()
+    before = session.episode_report()
+
+    assert before.outcomes == {"success": 5}
+    assert session.finish_episode_report() == before
+    assert env.forced_polls == 1
+
+
+def test_playback_session_skips_metric_publications_without_episodes() -> None:
+    env = _EpisodeLogEnv(
+        [{"Episode_Metrics/success": 1.0}, {"Episode_Termination/success": 4}],
+        final_log={},
+    )
+    session = RslRlPlaybackSession(
+        env=env,
+        wrapped_env=_EpisodeLogWrappedEnv(env),
+        device="cpu",
+        action_mode="zero",
+        policy=None,
+        num_envs=1,
+    )
+    session.reset()
+    session.step_once()
+    session.step_once()
+
+    report = session.finish_episode_report()
+    assert report.outcomes == {"success": 4}
+    assert report.metric_means == {}
+
+
+def test_episode_report_serializes_and_formats() -> None:
+    empty = EpisodeReport()
+    assert empty.episodes == 0
+    assert empty.as_dict() == {"episodes": 0, "steps": 0, "outcomes": {}, "metric_means": {}}
+    assert empty.format() == "Episode report: 0 episode terminations in 0 steps"
+
+    report = EpisodeReport(
+        outcomes={"time_out": 1, "success": 9}, metric_means={"bootstrapped": 0.1}, steps=120
+    )
+    assert report.as_dict() == {
+        "episodes": 10,
+        "steps": 120,
+        "outcomes": {
+            "success": {"count": 9, "rate": 0.9},
+            "time_out": {"count": 1, "rate": 0.1},
+        },
+        "metric_means": {"bootstrapped": 0.1},
+    }
+    assert report.format().splitlines() == [
+        "Episode report: 10 episode terminations in 120 steps",
+        "  success: 9 (90.0%)",
+        "  time_out: 1 (10.0%)",
+        "  mean Episode_Metrics/bootstrapped: 0.1000",
+    ]
 
 
 def test_playback_session_advance_respects_pause_and_single_step() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Protocol, cast
@@ -217,6 +217,57 @@ class PlaybackSession(Protocol):
     def info(self) -> dict[str, Any]: ...
 
 
+EPISODE_TERMINATION_PREFIX = "Episode_Termination/"
+"""``info["log"]`` prefix of the per-term episode counts a Manager-Based env publishes."""
+
+EPISODE_METRICS_PREFIX = "Episode_Metrics/"
+"""``info["log"]`` prefix of the episode metric means a Manager-Based env publishes."""
+
+
+@dataclass(frozen=True)
+class EpisodeReport:
+    """Completed-episode outcomes and metrics accumulated over a playback.
+
+    ``outcomes`` counts, per termination term, the episodes it ended: an
+    episode counts once for every term that fired on its final step.
+    ``metric_means`` holds the mean episode value of every Manager metric,
+    weighted by the episodes of each publication.
+    """
+
+    outcomes: dict[str, int] = field(default_factory=dict)
+    metric_means: dict[str, float] = field(default_factory=dict)
+    steps: int = 0
+
+    @property
+    def episodes(self) -> int:
+        """Number of episode terminations (every term counts once per episode)."""
+        return sum(self.outcomes.values())
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the report as JSON-compatible values."""
+        episodes = self.episodes
+        return {
+            "episodes": episodes,
+            "steps": self.steps,
+            "outcomes": {
+                name: {"count": count, "rate": count / episodes if episodes else 0.0}
+                for name, count in sorted(self.outcomes.items())
+            },
+            "metric_means": dict(sorted(self.metric_means.items())),
+        }
+
+    def format(self) -> str:
+        """Return the report as printable lines."""
+        episodes = self.episodes
+        lines = [f"Episode report: {episodes} episode terminations in {self.steps} steps"]
+        for name, count in sorted(self.outcomes.items()):
+            rate = 100.0 * count / episodes if episodes else 0.0
+            lines.append(f"  {name}: {count} ({rate:.1f}%)")
+        for name, mean in sorted(self.metric_means.items()):
+            lines.append(f"  mean {EPISODE_METRICS_PREFIX}{name}: {mean:.4f}")
+        return "\n".join(lines)
+
+
 class RslRlPlaybackSession:
     """Policy/action stepping core shared by native and web viewers."""
 
@@ -242,17 +293,72 @@ class RslRlPlaybackSession:
         self.actor = actor
         self.obs: Any | None = None
         self.step_count = 0
+        self._outcome_counts: dict[str, int] = {}
+        self._metric_sums: dict[str, float] = {}
+        self._report_steps = 0
+        self._step_log_published = False
 
     def reset(self) -> Any:
         self.obs, _info = self.wrapped_env.reset()
         self.step_count = 0
+        self._step_log_published = False
         return self.obs
 
     def step_once(self) -> Any:
         actions = self._build_actions()
         self.obs, _reward, _done, _info = self.wrapped_env.step(actions)
         self.step_count += 1
+        self._report_steps += 1
+        self._step_log_published = self.collect_episode_log(self.info.get("log")) > 0
         return self.obs
+
+    def collect_episode_log(self, log: Any) -> int:
+        """Accumulate one publication of completed-episode logs.
+
+        A Manager-Based env publishes per-term episode counts and episode
+        metric means together, at its host boundary. Returns the number of
+        episode terminations in the publication; metric means are weighted
+        by it. Publications without episode terminations carry no episode.
+        """
+        if not isinstance(log, Mapping):
+            return 0
+        outcomes = {
+            str(key)[len(EPISODE_TERMINATION_PREFIX) :]: int(value)
+            for key, value in log.items()
+            if str(key).startswith(EPISODE_TERMINATION_PREFIX)
+        }
+        episodes = sum(outcomes.values())
+        if episodes <= 0:
+            return 0
+        for name, count in outcomes.items():
+            self._outcome_counts[name] = self._outcome_counts.get(name, 0) + count
+        for key, value in log.items():
+            key = str(key)
+            if key.startswith(EPISODE_METRICS_PREFIX):
+                name = key[len(EPISODE_METRICS_PREFIX) :]
+                self._metric_sums[name] = self._metric_sums.get(name, 0.0) + float(value) * episodes
+        return episodes
+
+    def episode_report(self) -> EpisodeReport:
+        """Return the completed-episode outcomes and metric means collected so far."""
+        episodes = sum(self._outcome_counts.values())
+        return EpisodeReport(
+            outcomes=dict(self._outcome_counts),
+            metric_means={name: total / episodes for name, total in self._metric_sums.items()},
+            steps=self._report_steps,
+        )
+
+    def finish_episode_report(self) -> EpisodeReport:
+        """Publish the episodes still pending at the host boundary, then report."""
+        poll = getattr(self.env, "poll_finite_validation", None)
+        if callable(poll):
+            poll(force=True)
+        # A step that published at the host boundary drained the pending
+        # episodes already; the forced poll leaves its log untouched.
+        if not self._step_log_published:
+            self.collect_episode_log(self.info.get("log"))
+            self._step_log_published = True
+        return self.episode_report()
 
     def advance(self, controls: PlaybackControls) -> bool:
         if not controls.consume_step_permission():
@@ -1187,6 +1293,7 @@ def prepare_motion_overlay_selection(
 
 
 __all__ = [
+    "EpisodeReport",
     "KeyboardCommander",
     "MotionOverlaySelection",
     "OffPolicyPlaybackSession",

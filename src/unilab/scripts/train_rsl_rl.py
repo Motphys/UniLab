@@ -1,3 +1,4 @@
+import json
 import os
 import statistics
 import sys
@@ -68,6 +69,7 @@ from unilab.training.tensor_runtime import (
 )
 from unilab.utils.device import get_default_device
 from unilab.visualization.interactive_playback import (
+    EpisodeReport,
     create_rsl_rl_playback_session,
     infer_checkpoint_actor_input_dim,
     make_sim2sim_preflight,
@@ -316,9 +318,38 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         except RenderClosedError:
             # Interface-level signal: the user closed the backend render window.
             print("Render window closed.")
+    report_play_episodes(session, playback_cfg, checkpoint=Path(load_path))
     if playback_mode != "none" and num_steps is not None:
         print("Done.")
     return play_video_path
+
+
+def report_play_episodes(session: Any, playback_cfg: Any, checkpoint: Path) -> Path | None:
+    """Print and store the completed-episode report of a playback session.
+
+    The session collects the per-term episode counts and the episode metrics
+    that a Manager-Based env publishes while it steps. The report is written
+    beside the checkpoint as ``play_episode_report.json``.
+    """
+    finish = getattr(session, "finish_episode_report", None)
+    if not callable(finish):
+        return None
+    with nonfatal_play_step("episode report"):
+        report = cast(EpisodeReport, finish())
+    if report.episodes == 0:
+        return None
+    print(report.format())
+    path = checkpoint.parent / "play_episode_report.json"
+    payload = {
+        "task": str(playback_cfg.task),
+        "checkpoint": str(checkpoint),
+        "action_mode": str(playback_cfg.action_mode),
+        "num_envs": int(playback_cfg.num_envs),
+        **report.as_dict(),
+    }
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"Episode report written to {path}")
+    return path
 
 
 @graceful_keyboard_interrupt
