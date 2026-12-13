@@ -19,6 +19,13 @@ selection:
   configuration that selects the IK branch. Poses out of reach produce NaN
   entries; callers decide the fallback (the upstream controller keeps its
   previous joint command).
+
+The link transforms are built here and not with the rotation primitives of
+``unisim.utils.math`` (ADR-0022): a Denavit-Hartenberg link transform mixes
+the joint angle and the twist angle of one link in a single 4x4 matrix, which
+is neither the quaternion nor the Euler form those primitives take, and
+routing the closed form through them would change the float32 numbers the
+tests pin to the upstream port.
 """
 
 from __future__ import annotations

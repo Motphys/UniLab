@@ -166,6 +166,10 @@ env:
     out_of_bounds:
       func: unilab.tasks.manipulation.franka.manager_terms.BoxOutOfBounds
       params: {limit: 1.0}
+    # Upstream also ends an episode when a joint position or velocity is NaN
+    # (`jp.isnan(data.qpos).any() | jp.isnan(data.qvel).any()`); this owner has
+    # no such term. Its `no_box_collision` term is not a reward here either:
+    # upstream adds it to the metrics after the scaled reward dict is built.
   # Completed-episode metrics that `eval` reports next to the per-term episode
   # counts (Episode_Termination/*). With `reduce: last` the episode value is
   # the verdict of its final step, so the means are rates. The two success
