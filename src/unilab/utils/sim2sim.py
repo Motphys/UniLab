@@ -39,6 +39,11 @@ DENYLIST: list[str] = [
     "env.critic_observation_group",
     "algo.actor.hidden_dims",
     "algo.critic.hidden_dims",
+    # The model class and its activation define the network behind the weights.
+    "algo.actor.class_name",
+    "algo.critic.class_name",
+    "algo.actor.activation",
+    "algo.critic.activation",
     "algo.actor.obs_normalization",
     "algo.critic.obs_normalization",
     "algo.obs_normalization",
