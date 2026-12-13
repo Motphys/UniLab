@@ -23,9 +23,9 @@ target height, 0.20 m.
   joint state, no box state.
 - The action is `[dy, dz, gripper]`: the hand moves in the y-z plane, the gripper opens or
   closes. One control step is 50 ms with ten physics substeps of 5 ms.
-- An episode ends with success when the box height is within 0.05 m of the target, at
-  200 control steps (10 s), or when the box leaves the workspace. In vision mode only the
-  height is checked.
+- An episode ends with success when the centre of the box is between 0.15 m and 0.25 m high
+  (within 0.05 m of the target), at 200 control steps (10 s), or when the box leaves the
+  workspace. In vision mode only the height is checked.
 - 5 % of the episodes start with the box held between the fingers, to aid exploration.
 - Actor and critic are two separate networks with the upstream shape: two convolution layers
   (16 filters at 5x5, 32 at 3x3, stride 2, ELU, max-pool) and a 128x128x128 swish MLP.
@@ -47,8 +47,13 @@ recorded and rendered offline with MuJoCo (1280x720, H.264, 30 fps, 22 s per cli
   frame is a simulated state;
 - the grid clip uses a lighting variant of the scene in which the headlight is the only light,
   because the scene light follows the model's centre of mass and lights only the nearest env;
-- the last frame of an episode shows the box on its way up (0.11 m to 0.15 m high); the reset
-  that ends the episode comes with the next frame.
+- the last frame of an episode shows the box just below the success band, 0.11 m to 0.15 m
+  high; the episode ends on the following step, when the box has entered the band.
+
+The caption inside the video says that an episode ends when the box reaches the target height
+of 0.20 m. That is imprecise: the episode ends as soon as the box is between 0.15 m and
+0.25 m high, and the last frame before the reset shows it at about 0.15 m. The caption is
+corrected at the next rendering; the video on this page is not re-rendered for it.
 
 ## Commands
 
@@ -182,7 +187,7 @@ version.
 | Topic | Upstream | This owner |
 | --- | --- | --- |
 | PPO batch geometry | 20,480 env steps per training step (256 sequences x 10 steps x 8 minibatches), minibatches of 2,560 transitions | 10,240 env steps per iteration (10 steps x 1024 envs), minibatches of 1,280, 977 iterations: twice the gradient steps on half the batch. The 20-step variant is reported above as an alternative |
-| Action distribution | tanh-normal with a state-independent standard deviation | Gaussian with a state-independent learnable standard deviation, not squashed. Deterministic actions are not bounded to [-1, 1] (up to about 12 in the recorded rollout); the action term scales them by 0.005 and clamps the integrated hand position |
+| Action distribution | tanh-normal with a state-independent standard deviation. The action stays within -1 and 1, so the hand moves at most 0.005 m per control step | Gaussian with a state-independent learnable standard deviation (0.19, 0.24 and 1.31 for the three actions at the final checkpoint of the recorded run), neither squashed nor clipped. In the recorded rollout the actions reach 4.6 (`dy`), 15.6 (`dz`) and 43.5 (gripper), and `dz` is above 1 in 91 % of the actions. The hand therefore goes down 0.15 m and lifts the box into the band in 10 to 13 control steps (median 12); for the same vertical path a policy bounded to plus or minus 1 needs at least 55 steps, 56 for the median episode |
 | Floor in the camera image | white: upstream trains with `use_textures=False`, so the renderer draws the material colour, and its groundplane material has none | flat dark blue, rgba 0.15 0.25 0.35 |
 | Finger pads | recoloured to off-white "for increased visibility" in `modify_model` | black, as in the Menagerie model |
 | Scene light | the headlight only | the same headlight and one more light, `<light name="top" pos="0 0 2" mode="trackcom"/>` |
@@ -195,7 +200,11 @@ version.
 | Rendered meshes | the Menagerie meshes | the visual twin: decimated meshes with 20,114 triangles per arm instead of 134,264, physics and collision untouched. Switch it off with `env.scene.visual_model_file=null` |
 
 The floor and finger-pad colours are deliberate: the policies on this page were trained and
-evaluated with these images, not with upstream's. The visual twin is defined by
+evaluated with these images, not with upstream's. The action distribution has a consequence
+for the numbers: our policy is allowed to move the hand several times as fast as an upstream
+one, so a floor-start pick takes about 12 control steps here where a policy bounded to plus
+or minus 1 would need at least 55. The success rates on this page are therefore not
+comparable with an upstream number one to one. The visual twin is defined by
 `src/unilab/assets/robots/franka/decimation_plan.json`; the plan is rebuilt with
 `uv run python -m scripts.tools.franka_visual_twin --decimate` and a local copy is compared
 with it by `--check`. See {doc}`../../4-developer_guide/7-motion_assets`.
