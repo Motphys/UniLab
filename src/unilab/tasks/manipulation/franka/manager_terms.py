@@ -370,6 +370,11 @@ class CartesianIncrementActionCfg(ActionTermCfg):
     ``arm_joint_names`` order followed by the gripper actuator."""
     action_scale: float = 0.005
     """Hand displacement per unit action, in metres."""
+    tip_action_limit: float | None = None
+    """Range of the two tip actions, from minus the limit to plus the limit,
+    applied before ``action_scale``; ``None`` leaves them unbounded. ``1.0`` is
+    the range of the upstream tanh-normal policy. A clamp holds this owner's
+    Gaussian inside that range but is not the same distribution."""
     gripper_rate: float = 0.02
     """Gripper command change per step, in metres."""
     tip_position_min: tuple[float, float, float] | list[float] = (0.25, -0.32, 0.02)
@@ -396,6 +401,12 @@ class CartesianIncrementAction(ActionTerm):
     position targets for the seven arm joints. The third entry is a discrete
     gripper: negative closes, otherwise open. A requested pose without an IK
     solution keeps the previous joint command and hand position.
+
+    ``tip_action_limit`` clamps ``dy`` and ``dz`` to the range from minus the
+    limit to plus the limit before the displacement is taken; the gripper entry
+    is not clamped. ``1.0`` is the range of the upstream tanh-normal policy,
+    whose action is a tanh of a Gaussian sample. A clamp on this owner's
+    Gaussian bounds the hand the same way, but it is not the same distribution.
     """
 
     supports_reset_selection = True
@@ -405,6 +416,11 @@ class CartesianIncrementAction(ActionTerm):
         term = type(self).__name__
         self._device = torch.device(env.device)
         self._action_scale = _require_real(term, "action_scale", cfg.action_scale, minimum=0.0)
+        self._tip_action_limit = (
+            None
+            if cfg.tip_action_limit is None
+            else _require_real(term, "tip_action_limit", cfg.tip_action_limit, minimum=0.0)
+        )
         self._gripper_rate = _require_real(term, "gripper_rate", cfg.gripper_rate, minimum=0.0)
         self._tip_min = _require_vector(
             term, "tip_position_min", cfg.tip_position_min, self._device
@@ -536,10 +552,13 @@ class CartesianIncrementAction(ActionTerm):
         raw = self._raw_actions
         command = self._command
         # The hand only moves in the y-z plane: the x command stays where it is.
+        tip_actions = raw[:, :2]
+        if self._tip_action_limit is not None:
+            tip_actions = tip_actions.clamp(-self._tip_action_limit, self._tip_action_limit)
         tip = torch.cat(
             (
                 self._tip_position[:, :1],
-                self._tip_position[:, 1:] + raw[:, :2] * self._action_scale,
+                self._tip_position[:, 1:] + tip_actions * self._action_scale,
             ),
             dim=1,
         )

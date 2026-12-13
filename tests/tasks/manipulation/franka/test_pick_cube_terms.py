@@ -375,6 +375,65 @@ def test_action_clamps_the_hand_command_to_its_bounds() -> None:
     )
 
 
+def test_action_clamps_the_tip_actions_to_tip_action_limit() -> None:
+    """A limit bounds ``dy`` and ``dz`` before the scale; the gripper is not clamped."""
+    env = _make_env(3)
+    term = _action_cfg(tip_action_limit=1.0)
+    action = term.build(env)
+    start = forward_kinematics(HOME_Q.unsqueeze(0))[0][:3, 3]
+    raw = torch.tensor([[15.6, -43.5, -5.0], [0.25, 1.0, 0.5], [-15.6, 43.5, -0.5]])
+    step = 0.005 * torch.tensor([[1.0, -1.0], [0.25, 1.0], [-1.0, 1.0]])
+
+    action.process_actions(raw)
+    action.apply_actions()
+
+    torch.testing.assert_close(
+        action.tip_position,
+        torch.cat((start[0].expand(3, 1), start[1:] + step), dim=1),
+        atol=1e-5,
+        rtol=0.0,
+    )
+    # The published arm command reaches the integrated tip.
+    torch.testing.assert_close(
+        forward_kinematics(action.command[:, :7])[:, :3, 3],
+        action.tip_position,
+        atol=1e-5,
+        rtol=0.0,
+    )
+    # The gripper keeps the sign of its raw entry: one rate per row, inside its range.
+    torch.testing.assert_close(action.command[:, 7], torch.tensor([0.02, 0.04, 0.02]))
+    # The stored raw action is the policy's output, not the clamped one.
+    torch.testing.assert_close(action.raw_action, raw)
+
+
+def test_action_leaves_the_tip_actions_unbounded_without_a_limit() -> None:
+    """The default ``None`` keeps the raw action as the step, above 1 included."""
+    env = _make_env(2)
+    assert _action_cfg().tip_action_limit is None
+    term = _action_cfg(tip_action_limit=None).build(env)
+    start = forward_kinematics(HOME_Q.unsqueeze(0))[0][:3, 3]
+
+    term.process_actions(torch.tensor([[4.6, -15.6, 1.0]]).repeat(2, 1))
+    term.apply_actions()
+
+    torch.testing.assert_close(
+        term.tip_position,
+        torch.tensor([[start[0], start[1] + 0.023, start[2] - 0.078]]).repeat(2, 1),
+        atol=1e-5,
+        rtol=0.0,
+    )
+    torch.testing.assert_close(
+        forward_kinematics(term.command[:, :7])[:, :3, 3], term.tip_position, atol=1e-5, rtol=0.0
+    )
+
+
+def test_action_rejects_a_negative_tip_action_limit() -> None:
+    env = _make_env(2)
+
+    with pytest.raises(ValueError, match="tip_action_limit must be at least 0.0"):
+        _action_cfg(tip_action_limit=-1.0).build(env)
+
+
 def test_action_keeps_the_previous_command_when_the_tip_is_unreachable() -> None:
     """The clamp box has an unreachable corner (high and far to the side)."""
     env = _make_env(2)
