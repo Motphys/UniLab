@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -168,16 +169,44 @@ def test_resolve_scene_dir_returns_immediately_when_marker_exists(tmp_path: Path
     assert result == scene_dir
 
 
-def test_resolve_scene_dir_calls_snapshot_download_when_missing(tmp_path: Path):
-    """When the marker file is absent, resolve_scene_dir triggers a
-    snapshot_download with the correct arguments."""
-    fake_snapshot = MagicMock(return_value=str(tmp_path))
+# Markers of the directories the snapshot-download tests resolve.
+_MARKERS = {"scenes/teaser": "teaser.xml", "robots/g1/assets": "head_link.STL"}
+
+
+def _hub_module(snapshot_download: MagicMock) -> MagicMock:
+    """A fake ``huggingface_hub`` module with the given ``snapshot_download``."""
     fake_module = MagicMock()
-    fake_module.snapshot_download = fake_snapshot
+    fake_module.snapshot_download = snapshot_download
+    return fake_module
+
+
+def _snapshot_download_that_writes_the_marker() -> MagicMock:
+    """``snapshot_download`` of a hub that holds the directory: it writes the marker file."""
+
+    def download(**kwargs: Any) -> str:
+        directory = str(kwargs["allow_patterns"])[: -len("/**")]
+        marker = Path(str(kwargs["local_dir"])) / directory / _MARKERS[directory]
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_bytes(b"")
+        return str(kwargs["local_dir"])
+
+    return MagicMock(side_effect=download)
+
+
+def _snapshot_download_that_writes_nothing() -> MagicMock:
+    """``snapshot_download`` for a pattern that matches nothing on the hub: no file, no error."""
+    return MagicMock(return_value="")
+
+
+def test_resolve_scene_dir_calls_snapshot_download_when_missing(tmp_path: Path):
+    """The success path: when the marker file is absent, resolve_scene_dir triggers a
+    snapshot_download with the correct arguments and returns the directory once the
+    download has written the marker."""
+    fake_snapshot = _snapshot_download_that_writes_the_marker()
 
     with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
-        with patch.dict("sys.modules", {"huggingface_hub": fake_module}):
-            resolve_scene_dir("scenes/teaser")
+        with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+            result = resolve_scene_dir("scenes/teaser")
 
     fake_snapshot.assert_called_once_with(
         repo_id="unilabsim/unilab-scenes",
@@ -185,16 +214,60 @@ def test_resolve_scene_dir_calls_snapshot_download_when_missing(tmp_path: Path):
         allow_patterns="scenes/teaser/**",
         local_dir=str(tmp_path),
     )
+    assert result == tmp_path / "scenes" / "teaser"
+    assert (result / "teaser.xml").is_file()
+
+
+def test_resolve_scene_dir_fails_closed_when_the_download_writes_nothing(tmp_path: Path):
+    """A pattern that matches nothing on the hub downloads no file and raises nothing by
+    itself: the resolver then fails, naming the directory, the repository and the scene."""
+    fake_snapshot = _snapshot_download_that_writes_nothing()
+
+    with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
+        with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+            with pytest.raises(
+                FileNotFoundError,
+                match=r"'scenes/teaser' of scene 'teaser'.*unilabsim/unilab-scenes.*'teaser\.xml'",
+            ):
+                resolve_scene_dir("scenes/teaser")
+
+    assert fake_snapshot.call_count == 1
+    assert not (tmp_path / "scenes").exists()
+
+
+def test_resolve_robot_asset_dir_fails_closed_for_a_robot_missing_on_the_hub(tmp_path: Path):
+    """The error for a registered robot whose directory is not on the hub names the robot."""
+    fake_snapshot = _snapshot_download_that_writes_nothing()
+
+    with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
+        with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+            with pytest.raises(
+                FileNotFoundError,
+                match=r"'robots/franka/assets' of robot 'franka'.*unilabsim/unilab-robots.*'link0\.stl'",
+            ):
+                resolve_robot_asset_dir("robots/franka/assets", marker="link0.stl")
+
+
+def test_resolve_scene_dir_fails_closed_after_the_mirror_retry(tmp_path: Path):
+    """The marker is checked after the retry through the official endpoint."""
+    fake_snapshot = MagicMock(side_effect=[OSError("mirror unreachable"), ""])
+
+    with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
+        with patch.dict("os.environ", {"HF_ENDPOINT": "https://mirror.example"}):
+            with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+                with pytest.raises(FileNotFoundError, match="still missing its marker file"):
+                    resolve_scene_dir("scenes/teaser")
+
+    assert fake_snapshot.call_count == 2
+    assert fake_snapshot.call_args.kwargs["allow_patterns"] == "scenes/teaser/**"
 
 
 def test_resolve_scene_dir_windows_path_uses_posix_hf_pattern(tmp_path: Path):
-    fake_snapshot = MagicMock(return_value=str(tmp_path))
-    fake_module = MagicMock()
-    fake_module.snapshot_download = fake_snapshot
+    fake_snapshot = _snapshot_download_that_writes_the_marker()
 
     with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
-        with patch.dict("sys.modules", {"huggingface_hub": fake_module}):
-            resolve_scene_dir(r"scenes\teaser")
+        with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+            result = resolve_scene_dir(r"scenes\teaser")
 
     fake_snapshot.assert_called_once_with(
         repo_id="unilabsim/unilab-scenes",
@@ -202,6 +275,7 @@ def test_resolve_scene_dir_windows_path_uses_posix_hf_pattern(tmp_path: Path):
         allow_patterns="scenes/teaser/**",
         local_dir=str(tmp_path),
     )
+    assert result == tmp_path / "scenes" / "teaser"
 
 
 def test_resolve_scene_dir_raises_import_error_when_hf_hub_missing(tmp_path: Path):
@@ -214,15 +288,16 @@ def test_resolve_scene_dir_raises_import_error_when_hf_hub_missing(tmp_path: Pat
 
 
 def test_resolve_robot_asset_dir_can_disable_snapshot_progress(tmp_path: Path):
-    fake_snapshot = MagicMock(return_value=str(tmp_path))
-    fake_module = MagicMock()
-    fake_module.snapshot_download = fake_snapshot
+    fake_snapshot = _snapshot_download_that_writes_the_marker()
 
     with patch("unilab.assets.hub.ASSETS_ROOT_PATH", tmp_path):
-        with patch.dict("sys.modules", {"huggingface_hub": fake_module}):
-            resolve_robot_asset_dir("robots/g1/assets", marker="head_link.STL", show_progress=False)
+        with patch.dict("sys.modules", {"huggingface_hub": _hub_module(fake_snapshot)}):
+            result = resolve_robot_asset_dir(
+                "robots/g1/assets", marker="head_link.STL", show_progress=False
+            )
 
     fake_snapshot.assert_called_once()
+    assert result == tmp_path / "robots" / "g1" / "assets"
     kwargs = fake_snapshot.call_args.kwargs
     assert kwargs["repo_id"] == "unilabsim/unilab-robots"
     assert kwargs["repo_type"] == "dataset"

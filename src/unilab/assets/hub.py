@@ -305,6 +305,16 @@ def _snapshot_download(
     return str(snapshot_download_fn(**kwargs))
 
 
+def _directory_owner(hf_directory: str) -> str | None:
+    """Return the registered robot or scene an HF-hosted directory belongs to."""
+    for robot, specs in ROBOT_ASSET_SPECS.items():
+        if hf_directory in {spec[0] for spec in specs}:
+            return f"robot '{robot}'"
+    if hf_directory.startswith("scenes/"):
+        return f"scene '{hf_directory[len('scenes/') :].partition('/')[0]}'"
+    return None
+
+
 def _resolve_snapshot_dir(
     directory: str, *, repo_id: str, marker: str, show_progress: bool = True
 ) -> Path:
@@ -318,12 +328,20 @@ def _resolve_snapshot_dir(
             (e.g. ``"scenes/teaser"`` or ``"robots/g1/assets"``).
         repo_id: HF dataset repo to pull from.
         marker: A file inside the directory used to check completeness.
+        show_progress: Whether the snapshot download may render a progress bar.
 
     Returns:
         Absolute ``Path`` to the resolved directory.
+
+    Raises:
+        FileNotFoundError: If the marker is still missing after the download.
+            A pattern that matches nothing on the hub downloads no file and
+            raises nothing by itself, so a registered robot or scene that was
+            never uploaded, or uploaded incompletely, fails here.
     """
     hf_directory = _hf_relative_path(directory)
-    target = ASSETS_ROOT_PATH / directory
+    # Built from the POSIX form, so a Windows-style directory names the same local directory.
+    target = ASSETS_ROOT_PATH / hf_directory
     if (target / marker).is_file():
         return target
 
@@ -365,6 +383,16 @@ def _resolve_snapshot_dir(
         else:
             raise
 
+    # The download is not evidence of completeness: check the marker again.
+    if not (target / marker).is_file():
+        owner = _directory_owner(hf_directory)
+        raise FileNotFoundError(
+            f"Asset directory '{hf_directory}'"
+            + (f" of {owner}" if owner else "")
+            + " is still missing its marker file after the download from the HF repo "
+            f"{repo_id}: '{marker}' was not written. The directory is registered in this "
+            "checkout but is not on the hub, or its upload is incomplete."
+        )
     logger.info("Downloaded directory to %s", target)
     return target
 
@@ -379,6 +407,9 @@ def resolve_scene_dir(directory: str, *, marker: str = "teaser.xml") -> Path:
 
     Returns:
         Absolute ``Path`` to the resolved directory.
+
+    Raises:
+        FileNotFoundError: If the marker is still missing after the download.
     """
     return _resolve_snapshot_dir(directory, repo_id=_HF_SCENES_REPO_ID, marker=marker)
 
@@ -400,6 +431,9 @@ def resolve_robot_asset_dir(directory: str, *, marker: str, show_progress: bool 
 
     Returns:
         Absolute ``Path`` to the resolved directory.
+
+    Raises:
+        FileNotFoundError: If the marker is still missing after the download.
     """
     return _resolve_snapshot_dir(
         directory,
