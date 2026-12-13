@@ -8,14 +8,16 @@ import gymnasium as gym
 import pytest
 from unisim.backend.base import CameraCfg, PlayRenderPlan
 
-from unilab.base.base import ABEnv, EnvCfg
+from unilab.base.base import MAX_RECORD_ENVS, ABEnv, EnvCfg
 
 
 class _StubPlaybackEnv(ABEnv):
     """Minimal ABEnv driving run_playback_mode with a scripted run_playback."""
 
-    def __init__(self, plan: PlayRenderPlan):
+    def __init__(self, plan: PlayRenderPlan, num_envs: int = 1, reject_camera: bool = True):
         self._plan = plan
+        self._num_envs = num_envs
+        self._reject_camera = reject_camera
         self.calls: list[dict[str, Any]] = []
 
     def resolve_play_render_plan(self, **kwargs: Any) -> PlayRenderPlan:
@@ -24,7 +26,7 @@ class _StubPlaybackEnv(ABEnv):
     def run_playback(self, **kwargs: Any) -> str | None:
         self.calls.append(kwargs)
         camera_kwargs = kwargs.get("camera_kwargs")
-        if camera_kwargs is not None:
+        if camera_kwargs is not None and self._reject_camera:
             raise NotImplementedError(
                 "Isaac native interactive viewers do not apply camera_kwargs; "
                 "configure the view through the native viewer."
@@ -33,7 +35,7 @@ class _StubPlaybackEnv(ABEnv):
 
     @property
     def num_envs(self) -> int:
-        return 1
+        return self._num_envs
 
     @property
     def cfg(self) -> EnvCfg:
@@ -109,6 +111,73 @@ def test_interactive_playback_without_camera_kwargs_runs_directly() -> None:
     assert result is None
     assert len(env.calls) == 1
     assert env.calls[0]["camera_kwargs"] is None
+
+
+def _record_plan() -> PlayRenderPlan:
+    return PlayRenderPlan(
+        mode="record",
+        num_steps=4,
+        output_video="play_video.mp4",
+        headless=True,
+        record_video=True,
+    )
+
+
+def _record(env: _StubPlaybackEnv, **kwargs: Any) -> str | None:
+    return env.run_playback_mode(
+        play_render_mode="record",
+        play_steps=4,
+        output_video="play_video.mp4",
+        initialize=lambda: "obs_0",
+        step=lambda obs: obs,
+        **kwargs,
+    )
+
+
+def test_record_playback_refuses_a_grid_beyond_the_record_budget() -> None:
+    env = _StubPlaybackEnv(_record_plan(), num_envs=MAX_RECORD_ENVS + 1)
+    announced: list[PlayRenderPlan] = []
+
+    with pytest.raises(ValueError, match="training.play_env_num") as caught:
+        _record(env, on_plan=announced.append)
+
+    assert "training.play_render_mode=none" in str(caught.value)
+    # Refused before the plan is announced and before any playback work.
+    assert announced == []
+    assert env.calls == []
+
+
+def test_record_playback_keeps_the_budget_grid_and_a_tracking_camera() -> None:
+    env = _StubPlaybackEnv(_record_plan(), num_envs=MAX_RECORD_ENVS)
+    assert _record(env) is None
+    assert len(env.calls) == 1
+
+    # A tracking camera shows one env and its neighbours, whatever the env count.
+    tracked = _StubPlaybackEnv(_record_plan(), num_envs=4 * MAX_RECORD_ENVS, reject_camera=False)
+    assert _record(tracked, camera_kwargs=CameraCfg(cam_tracking=True)) is None
+    assert len(tracked.calls) == 1
+
+    with pytest.raises(ValueError, match="at most"):
+        _record(
+            tracked,
+            camera_kwargs=CameraCfg(cam_tracking=True, cam_tracking_extra_envs=MAX_RECORD_ENVS),
+        )
+
+
+def test_playback_without_a_video_is_not_bounded() -> None:
+    env = _StubPlaybackEnv(_interactive_plan(), num_envs=4096)
+
+    assert (
+        env.run_playback_mode(
+            play_render_mode="interactive",
+            play_steps=None,
+            output_video=None,
+            initialize=lambda: "obs_0",
+            step=lambda obs: obs,
+        )
+        is None
+    )
+    assert len(env.calls) == 1
 
 
 def test_record_playback_camera_rejection_still_fails_closed() -> None:

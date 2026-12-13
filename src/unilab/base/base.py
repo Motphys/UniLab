@@ -19,6 +19,35 @@ from .variants import FixedModelVariantCatalogCfg
 
 PlaybackFrameCallback = Callable[[int, np.ndarray], "np.ndarray | None"]
 
+MAX_RECORD_ENVS = 64
+"""Environments one recorded playback may show: an 8x8 grid of the 1280x720 frame."""
+
+
+def check_record_grid(num_envs: int) -> None:
+    """Refuse a recorded env grid that is too large to draw and to read.
+
+    The offline recorder draws every environment into one 1280x720 MuJoCo
+    scene: one ``mj_forward`` and two scene additions per environment and
+    frame in each of its worker processes. The scene holds 10,000 geoms (the
+    MuJoCo offscreen renderer default), which a robot scene of about 80
+    geoms fills at roughly 120 environments; whatever overflows is dropped
+    from the video with a warning. Past :data:`MAX_RECORD_ENVS` an
+    environment also keeps less than 160x90 pixels.
+
+    Args:
+        num_envs: Environments the recording shows.
+
+    Raises:
+        ValueError: When ``num_envs`` exceeds :data:`MAX_RECORD_ENVS`.
+    """
+    if num_envs > MAX_RECORD_ENVS:
+        raise ValueError(
+            f"A recorded playback may show at most {MAX_RECORD_ENVS} environments, got "
+            f"{num_envs}: the recorder draws every environment into one 1280x720 frame. "
+            "Lower training.play_env_num, or set training.play_render_mode=none and "
+            "evaluate without a video."
+        )
+
 
 @dataclass(frozen=True)
 class EnvPlayCapabilities:
@@ -434,6 +463,8 @@ class ABEnv(abc.ABC):
             play_steps=play_steps,
             output_video=output_video,
         )
+        if plan.record_video:
+            check_record_grid(self._recorded_envs(camera_kwargs))
         if on_plan is not None:
             on_plan(plan)
         if plan.mode == "none":
@@ -475,6 +506,13 @@ class ABEnv(abc.ABC):
                 stacklevel=2,
             )
             return self.run_playback(camera_kwargs=None, **playback_kwargs)
+
+    def _recorded_envs(self, camera_kwargs: CameraCfg | Mapping[str, Any] | None) -> int:
+        """Count the environments a recording draws: all, or a tracked env with its neighbours."""
+        camera = CameraCfg.from_kwargs(camera_kwargs)
+        if camera.cam_tracking:
+            return 1 + max(0, int(camera.cam_tracking_extra_envs))
+        return int(self.num_envs)
 
     @property
     @abc.abstractmethod
