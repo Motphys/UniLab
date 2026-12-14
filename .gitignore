@@ -45,6 +45,7 @@ runs/
 run_config.json
 run_summary.json
 .worktrees/
+.wt/
 .tmp/
 *.log
 .DS_Store
