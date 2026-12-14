@@ -4520,8 +4520,8 @@ requires-dist = [
     { name = "tqdm" },
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
-    { name = "uniraster", marker = "extra == 'render'", specifier = "==0.1.1" },
-    { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "==0.2.0" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.2.0" },
+    { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "~=0.2.0" },
     { name = "unisim-core", specifier = "~=2.10.1" },
     { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.10.1" },
     { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "~=2.10.1" },
@@ -4546,7 +4546,7 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "uniraster"
-version = "0.1.1"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -4554,11 +4554,11 @@ dependencies = [
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download-r2.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/9f/2e5d1c691ce109eaba4455475a0e6925c90d1cbdb97da30f417eee32f610/uniraster-0.1.1.tar.gz", hash = "sha256:04395286f0abf10221210dab4adecb391ee002ed2cd0ca9fa47cc7aa473f4663", size = 77363, upload-time = "2026-12-11T19:26:06.986Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/84/e9aa126485a76832c5ca429d751e618f5a791e7b67f2fdd5d150a97456df/uniraster-0.2.0.tar.gz", hash = "sha256:805361684a3922ea06bfdaf2d029db0aa5c9205477cf3a07e913f8f4d3779fcc", size = 79663, upload-time = "2026-12-14T07:58:28.114Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/f4/cd3574ee1911f5df861066bfbf2a3c197053b5b0783821b508e3b9f51a55/uniraster-0.1.1-py3-none-any.whl", hash = "sha256:f1a874abb4f4fc7932e3af2e6d501bc347b38215a47cb1c8c1cde9cc2451a1ad", size = 81702, upload-time = "2026-12-11T19:26:01.888Z" },
-    { url = "https://files.pythonhosted.org/packages/94/55/3ba678304f850ea256724691e9f78446fc419c80945e3a90513fa7072583/uniraster-0.1.1-py3-none-macosx_11_0_universal2.whl", hash = "sha256:5d6965a19727266f53064f39d01688f416373188c83c8e290e8ec431bfaa7b6f", size = 116782, upload-time = "2026-12-11T19:26:03.579Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/13/66c7cdefff50808db332f3ebc11b283f64fcf4bd70006b2720e2fb96c2ff/uniraster-0.1.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:15ff92569350350b8309e35ae111df0f5e54d0faa1842d6668c85573cf4d93d6", size = 670329, upload-time = "2026-12-11T19:26:05.129Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/3f/2167d12ffe2588053f0b67db309df2d94e0c60ed965a06526acb02516ea8/uniraster-0.2.0-py3-none-any.whl", hash = "sha256:77e588c3070ab2412089b729bd511722a284d2e009e296f3b284a5e56ea3e060", size = 82411, upload-time = "2026-12-14T07:58:23.729Z" },
+    { url = "https://files.pythonhosted.org/packages/55/03/cb66eb3582f219242b41e9eb80b83e97534a64d1871146782a22eaca19b6/uniraster-0.2.0-py3-none-macosx_11_0_universal2.whl", hash = "sha256:d9153604c230aae1716a6955f38445ff51207e3cfee636e764536dcc310b12f3", size = 118118, upload-time = "2026-12-14T07:58:25.094Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/1e/89b276c01c9664b213a50cbf8f2e82386bf84e7675cda477c1c65a3611bb/uniraster-0.2.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7386fb7b3c664c2964fa1fee7facc996c36250e4311b3dde6379d9930dae4eea", size = 712158, upload-time = "2026-12-14T07:58:26.562Z" },
 ]
 
 [[package]]

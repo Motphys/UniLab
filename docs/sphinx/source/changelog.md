@@ -189,6 +189,24 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   在 `num_envs=1` 时 broadphase 溢出（unilabsim/unisim#611），以及 variant
   改变 world 子树 COM 时 authored light 与 `trackcom` 相机被拒绝
   （unilabsim/unisim#612）（[#2735](https://github.com/Motphys/UniLab/pull/2735)）。
+- Relaxed the two perception-plugin extras from exact pins to compatible
+  releases: `ray` now requires `uniray[warp]~=0.2.0` (was `==0.2.0`) and
+  `render` requires `uniraster~=0.2.0` (was `==0.1.1`). `uv.lock` moves
+  uniraster to 0.2.0, released on 2026-12-14 with a fused dynamic-mesh
+  projection, shading, culling, and tile-binning path on CUDA and Metal for
+  triangle-soup meshes and unchanged rendering output
+  (unilabsim/uniraster `v0.2.0`); uniray stays at 0.2.0. Both extras keep
+  installing the locked version through `uv sync`, and only a re-lock moves
+  inside the ranges. The ROCm profile declares neither extra, so
+  `uv.rocm.lock` is unchanged.
+  将两个感知插件 extra 从精确钉定放宽为兼容版本：`ray` 现在要求
+  `uniray[warp]~=0.2.0`（原为 `==0.2.0`），`render` 要求 `uniraster~=0.2.0`
+  （原为 `==0.1.1`）。`uv.lock` 将 uniraster 移到 0.2.0；该版本于
+  2026-12-14 发布，在 CUDA 与 Metal 上为 triangle-soup mesh 融合了动态 mesh
+  的投影、着色、剔除与 tile 分箱路径，渲染输出不变
+  （unilabsim/uniraster `v0.2.0`）；uniray 仍为 0.2.0。两个 extra 通过
+  `uv sync` 继续安装 lock 钉定的版本，只有重新 resolve lock 才会在范围内
+  移动。ROCm profile 不声明这两个 extra，因此 `uv.rocm.lock` 不变。
 
 ### Fixed / 修复
 
