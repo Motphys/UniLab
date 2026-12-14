@@ -179,6 +179,11 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
+- Fixed `Entity.bind_geom_friction_write()` warning on read-only NumPy geom IDs
+  ([#2565](https://github.com/Motphys/UniLab/issues/2565)).
+- 修复 `Entity.bind_geom_friction_write()` 接收只读 NumPy 几何体索引时的警告
+  （[#2565](https://github.com/Motphys/UniLab/issues/2565)）。
+
 - PPO training no longer crashes in `env.close()` with "Inplace update to
   inference tensor outside InferenceMode is not allowed". The deferred command
   reset-metric accumulators were first allocated inside rsl_rl's
@@ -251,6 +256,53 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   模型类及其激活函数定义了 checkpoint 权重所属的网络，此前修改二者的 play
   配置能通过检查。在此之前训练的运行仍可播放：仅当训练快照含这些字段时才比较
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Moved the `unisim-core` requirement from the exact pin `==2.10.0` to the
+  compatible release `~=2.10.1` (`>=2.10.1, ==2.10.*`) in both dependency
+  tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
+  profile; base and `motrix` in the ROCm profile) and regenerated `uv.lock`
+  and `uv.rocm.lock`, which now pin 2.10.1. A published `unilab` accepts
+  later 2.10.x patch releases; 2.11 and newer still do not satisfy it. The
+  lockfiles keep installing the pinned version through `uv sync` and CI
+  (`UV_FROZEN`), and only a re-lock moves inside the range. unisim-core
+  2.10.1 fixes three MJWarp fixed-variant regressions: pooled non-convex
+  mesh hulls (unilabsim/unisim#610), absent optional mesh slots overflowing
+  broadphase at `num_envs=1` (unilabsim/unisim#611), and authored lights or
+  `trackcom` cameras rejected when variants change the world subtree COM
+  (unilabsim/unisim#612) ([#2735](https://github.com/Motphys/UniLab/pull/2735)).
+  将两条依赖轨道（默认 profile 的 base、`motrix`、`mtxwarp`、`superdex`
+  extras；ROCm profile 的 base 与 `motrix`）中的 `unisim-core` 从精确钉定
+  `==2.10.0` 改为兼容版本 `~=2.10.1`（`>=2.10.1, ==2.10.*`），并重新生成
+  `uv.lock` 与 `uv.rocm.lock`，两者现在钉定 2.10.1。发布到 PyPI 的 `unilab`
+  可以安装后续的 2.10.x patch 版本；2.11 及以上仍不满足要求。`uv sync` 与
+  CI（`UV_FROZEN`）通过 lockfile 继续安装钉定的版本，只有重新 resolve lock
+  才会在该范围内移动。unisim-core 2.10.1 修复了三个 MJWarp fixed-variant
+  回归：池化非凸 mesh 的 hull（unilabsim/unisim#610）、缺失的可选 mesh slot
+  在 `num_envs=1` 时 broadphase 溢出（unilabsim/unisim#611），以及 variant
+  改变 world 子树 COM 时 authored light 与 `trackcom` 相机被拒绝
+  （unilabsim/unisim#612）（[#2735](https://github.com/Motphys/UniLab/pull/2735)）。
+- Relaxed the two perception-plugin extras from exact pins to compatible
+  releases: `ray` now requires `uniray[warp]~=0.2.1` (was `==0.2.0`) and
+  `render` requires `uniraster~=0.2.0` (was `==0.1.1`). `uv.lock` moves
+  uniray to 0.2.1 and uniraster to 0.2.0, both released on 2026-12-14.
+  uniray 0.2.1 adds a native Apple Metal backend with a `metal` extra and
+  prebuilt Apple-silicon wheels, and optimizes the Warp batch ray tracing
+  (unilabsim/uniray `v0.2.1`); uniraster 0.2.0 fuses dynamic-mesh projection,
+  shading, culling, and tile binning on CUDA and Metal for triangle-soup
+  meshes with unchanged rendering output (unilabsim/uniraster `v0.2.0`). Both
+  extras keep installing the locked version through `uv sync`, and only a
+  re-lock moves inside the ranges. The ROCm profile declares neither extra,
+  so `uv.rocm.lock` is unchanged ([#2736](https://github.com/Motphys/UniLab/pull/2736)).
+  将两个感知插件 extra 从精确钉定放宽为兼容版本：`ray` 现在要求
+  `uniray[warp]~=0.2.1`（原为 `==0.2.0`），`render` 要求 `uniraster~=0.2.0`
+  （原为 `==0.1.1`）。`uv.lock` 将 uniray 移到 0.2.1、uniraster 移到 0.2.0，
+  两者均于 2026-12-14 发布。uniray 0.2.1 新增原生 Apple Metal 后端（含
+  `metal` extra 与预编译的 Apple 芯片 wheel），并优化了 Warp 批量光线追踪
+  （unilabsim/uniray `v0.2.1`）；uniraster 0.2.0 在 CUDA 与 Metal 上为
+  triangle-soup mesh 融合了动态 mesh 的投影、着色、剔除与 tile 分箱路径，
+  渲染输出不变（unilabsim/uniraster `v0.2.0`）。两个 extra 通过 `uv sync`
+  继续安装 lock 钉定的版本，只有重新 resolve lock 才会在范围内移动。ROCm
+  profile 不声明这两个 extra，因此 `uv.rocm.lock` 不变
+  （[#2736](https://github.com/Motphys/UniLab/pull/2736)）。
 
 ### Fixed / 修复
 

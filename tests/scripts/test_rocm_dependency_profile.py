@@ -4,8 +4,14 @@ import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Requirements declared as compatible releases: pyproject states the range and
+# each lockfile pins the tested version inside it.
+_COMPATIBLE_RELEASE_PACKAGES = ("unisim-core", "uniray", "uniraster")
 
 
 def _dependencies(path: Path) -> dict[str, Requirement]:
@@ -21,6 +27,14 @@ def _project_scripts(path: Path) -> dict[str, str]:
 
 def _project(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _specifiers(project: dict, name: str) -> list[SpecifierSet]:
+    project_table = project["project"]
+    requirements = [Requirement(value) for value in project_table["dependencies"]]
+    for extra_requirements in project_table["optional-dependencies"].values():
+        requirements.extend(Requirement(value) for value in extra_requirements)
+    return [requirement.specifier for requirement in requirements if requirement.name == name]
 
 
 def test_rocm_profile_preserves_non_substituted_runtime_dependencies() -> None:
@@ -74,7 +88,7 @@ def test_rl_dependency_group_is_default_in_both_profiles() -> None:
 
 def test_ray_optional_dependencies_use_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]==0.2.0"]
+    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]~=0.2.1"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "ray" not in rocm_project["project"]["optional-dependencies"]
@@ -87,7 +101,7 @@ def test_ray_optional_dependencies_use_published_packages() -> None:
 
 def test_render_optional_dependency_uses_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster==0.1.1"]
+    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.2.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "render" not in rocm_project["project"]["optional-dependencies"]
@@ -96,3 +110,56 @@ def test_render_optional_dependency_uses_published_packages() -> None:
         sources = project["tool"]["uv"]["sources"]
         assert "unisim-core" not in sources
         assert "uniraster" not in sources
+
+
+def test_compatible_release_packages_use_one_range_per_profile() -> None:
+    # `~=`, not `==`: a published `unilab` accepts the patch releases of the
+    # required line. Where a profile declares the package at all, the base
+    # dependency and every extra share one range, so no extra narrows or widens
+    # it.
+    for path in (ROOT / "pyproject.toml", ROOT / "pyproject.rocm.toml"):
+        project = _project(path)
+
+        for name in _COMPATIBLE_RELEASE_PACKAGES:
+            specifiers = _specifiers(project, name)
+
+            # unisim-core is a base dependency of both profiles; the plugin
+            # packages are extras of the default profile only.
+            assert specifiers or name != "unisim-core", (path, name)
+            if not specifiers:
+                continue
+            assert len({str(specifier) for specifier in specifiers}) == 1, (path, name)
+            assert {operator.operator for operator in specifiers[0]} == {"~="}, (path, name)
+
+
+def test_locks_pin_one_version_inside_the_range() -> None:
+    # pyproject states the allowed range; each lockfile still pins the tested
+    # version, so `uv sync` (UV_FROZEN in CI) installs it unless someone
+    # re-locks. The ROCm profile declares neither plugin package, so its lock
+    # must not require them either.
+    for project_path, lock_path in (
+        (ROOT / "pyproject.toml", ROOT / "uv.lock"),
+        (ROOT / "pyproject.rocm.toml", ROOT / "uv.rocm.lock"),
+    ):
+        project = _project(project_path)
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        packages = lock["package"]
+        root = next(package for package in packages if package["name"] == "unilab")
+
+        for name in _COMPATIBLE_RELEASE_PACKAGES:
+            specifiers = _specifiers(project, name)
+            locked_ranges = {
+                entry["specifier"]
+                for entry in root["metadata"]["requires-dist"]
+                if entry["name"] == name
+            }
+            locked_versions = [
+                package["version"] for package in packages if package["name"] == name
+            ]
+
+            if not specifiers:
+                assert not locked_ranges, (lock_path, name)
+                continue
+            assert locked_ranges == {str(specifiers[0])}, (lock_path, name)
+            assert len(locked_versions) == 1, (lock_path, name)
+            assert Version(locked_versions[0]) in specifiers[0], (lock_path, name)

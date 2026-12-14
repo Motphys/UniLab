@@ -4520,12 +4520,12 @@ requires-dist = [
     { name = "tqdm" },
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
-    { name = "uniraster", marker = "extra == 'render'", specifier = "==0.1.1" },
-    { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "==0.2.0" },
-    { name = "unisim-core", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.10.0" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.2.0" },
+    { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "~=0.2.1" },
+    { name = "unisim-core", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "~=2.10.1" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
     { name = "warp-lang", marker = "extra == 'mjwarp'", specifier = ">=1.15" },
@@ -4546,7 +4546,7 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "uniraster"
-version = "0.1.1"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -4554,24 +4554,27 @@ dependencies = [
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download-r2.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/9f/2e5d1c691ce109eaba4455475a0e6925c90d1cbdb97da30f417eee32f610/uniraster-0.1.1.tar.gz", hash = "sha256:04395286f0abf10221210dab4adecb391ee002ed2cd0ca9fa47cc7aa473f4663", size = 77363, upload-time = "2026-12-11T19:26:06.986Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/84/e9aa126485a76832c5ca429d751e618f5a791e7b67f2fdd5d150a97456df/uniraster-0.2.0.tar.gz", hash = "sha256:805361684a3922ea06bfdaf2d029db0aa5c9205477cf3a07e913f8f4d3779fcc", size = 79663, upload-time = "2026-12-14T07:58:28.114Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/f4/cd3574ee1911f5df861066bfbf2a3c197053b5b0783821b508e3b9f51a55/uniraster-0.1.1-py3-none-any.whl", hash = "sha256:f1a874abb4f4fc7932e3af2e6d501bc347b38215a47cb1c8c1cde9cc2451a1ad", size = 81702, upload-time = "2026-12-11T19:26:01.888Z" },
-    { url = "https://files.pythonhosted.org/packages/94/55/3ba678304f850ea256724691e9f78446fc419c80945e3a90513fa7072583/uniraster-0.1.1-py3-none-macosx_11_0_universal2.whl", hash = "sha256:5d6965a19727266f53064f39d01688f416373188c83c8e290e8ec431bfaa7b6f", size = 116782, upload-time = "2026-12-11T19:26:03.579Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/13/66c7cdefff50808db332f3ebc11b283f64fcf4bd70006b2720e2fb96c2ff/uniraster-0.1.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:15ff92569350350b8309e35ae111df0f5e54d0faa1842d6668c85573cf4d93d6", size = 670329, upload-time = "2026-12-11T19:26:05.129Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/3f/2167d12ffe2588053f0b67db309df2d94e0c60ed965a06526acb02516ea8/uniraster-0.2.0-py3-none-any.whl", hash = "sha256:77e588c3070ab2412089b729bd511722a284d2e009e296f3b284a5e56ea3e060", size = 82411, upload-time = "2026-12-14T07:58:23.729Z" },
+    { url = "https://files.pythonhosted.org/packages/55/03/cb66eb3582f219242b41e9eb80b83e97534a64d1871146782a22eaca19b6/uniraster-0.2.0-py3-none-macosx_11_0_universal2.whl", hash = "sha256:d9153604c230aae1716a6955f38445ff51207e3cfee636e764536dcc310b12f3", size = 118118, upload-time = "2026-12-14T07:58:25.094Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/1e/89b276c01c9664b213a50cbf8f2e82386bf84e7675cda477c1c65a3611bb/uniraster-0.2.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7386fb7b3c664c2964fa1fee7facc996c36250e4311b3dde6379d9930dae4eea", size = 712158, upload-time = "2026-12-14T07:58:26.562Z" },
 ]
 
 [[package]]
 name = "uniray"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/73/a54bcdd9aec7c27c5b6102af24511bc66adf3989bb159d3ce5045e4c23c9/uniray-0.2.0.tar.gz", hash = "sha256:9fec0b72403e1f4e2d53c5b91582b0703e99b1b9be8230403ce792d8742a2c37", size = 29279, upload-time = "2026-12-11T19:19:45.986Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/10/0f079c98f2602c7dd270800e0bf650ea577d5d93c3fef04b0f55937713cc/uniray-0.2.1.tar.gz", hash = "sha256:22c6d7c6453481342243df266de6bdd7fc51518443c6a6eccdd4baef0a23586a", size = 61580, upload-time = "2026-12-14T09:46:38.709Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/68/f0df35d1d2b8471648cb038f6412a8627b53d50fd54864c85a36f3643ead/uniray-0.2.0-py3-none-any.whl", hash = "sha256:d3533571b857f209ad3b81979e81ce085d6347b78b9908f9838907c9529e5213", size = 33243, upload-time = "2026-12-11T19:19:44.782Z" },
+    { url = "https://files.pythonhosted.org/packages/81/f7/ba6bfa1cc73f2a9b46581e96e21bec6bd59d1d76cd55a2f36ebf6dbcabf2/uniray-0.2.1-cp311-cp311-macosx_26_0_arm64.whl", hash = "sha256:a07952d4c70d875c3be960f45420b835aca7a380c4242953f94a8409d9817dcd", size = 331657, upload-time = "2026-12-14T09:46:33.977Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/b3/933f674bb8b4a6185a1492037b82318bd2d5c6ddf9a926a5a5fb126266f3/uniray-0.2.1-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:960d033b5d74418bf3f35c0bac65ddef841464bb10e3affe8f0294bec3ce29cd", size = 336151, upload-time = "2026-12-14T09:46:35.206Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/d9/587f4c3b90240f11cd742b6afec19326a99243fa7ce61b8c531c3c739f72/uniray-0.2.1-cp313-cp313-macosx_26_0_arm64.whl", hash = "sha256:180435c52d785f695323231e885dde1c341b8058d0b1d21e383ab1dc86d2db32", size = 336189, upload-time = "2026-12-14T09:46:36.573Z" },
+    { url = "https://files.pythonhosted.org/packages/df/96/86cc31a17a9369ad859f323840e659467ae5398662a5153632550f576573/uniray-0.2.1-py3-none-any.whl", hash = "sha256:e52124f945e3c20410a71444bd9c7f1f3f72afad8c6a0e78710b4883b2879197", size = 71086, upload-time = "2026-12-14T09:46:37.745Z" },
 ]
 
 [package.optional-dependencies]
@@ -4582,14 +4585,14 @@ warp = [
 
 [[package]]
 name = "unisim-core"
-version = "2.10.0"
+version = "2.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f3/be/1d9f338b13d73c19bc5b2cf7ecf34a6e3bc409b466e1683cb83ba58b5042/unisim_core-2.10.0.tar.gz", hash = "sha256:30272bd554ea3d6577f1c1f6c61234dae934342ba47766cba77230b597e44793", size = 922087, upload-time = "2026-12-11T18:54:41.66Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/83/d4403e57593bcd17ebc099bacf0cb062862b01d6c8cc024e9c78504f65c0/unisim_core-2.10.1.tar.gz", hash = "sha256:024760a48d48698469df8f3147c87af1324563c5bb45c85520cfc112462ac81e", size = 922488, upload-time = "2026-12-14T04:01:40.173Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/a7/d249f63b3dcbdd4229e081173c2a004e4f848a8f3742d37dc72e9af604f3/unisim_core-2.10.0-py3-none-any.whl", hash = "sha256:82cb7426597ba4b0cc84518bd0d8693a0e5edbc74af3aa13472d561552fa1860", size = 986714, upload-time = "2026-12-11T18:54:39.9Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/72/16d22fc0eea8cd9464b30e0819ffdc8a884c84f90e14d821323c175446cf/unisim_core-2.10.1-py3-none-any.whl", hash = "sha256:fe1c17f58e3e8301bf89c438e937a1e50e5c0b90141188840c117778cd4084fa", size = 987119, upload-time = "2026-12-14T04:01:38.47Z" },
 ]
 
 [package.optional-dependencies]
