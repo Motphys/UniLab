@@ -7,6 +7,7 @@ swish MLP over one 64x64 RGB frame.
 
 from __future__ import annotations
 
+import copy
 import math
 
 import pytest
@@ -79,6 +80,31 @@ def test_encoder_is_the_upstream_cnn(
     assert encoder.output_dim == latent_dim
     torch.testing.assert_close(encoder(image), _upstream_pipeline(image, encoder))
     assert encoder(image).shape == (4, latent_dim)
+
+
+def test_skipped_pool_padding_and_in_place_elu_keep_the_upstream_cnn() -> None:
+    """The empty pool padding is skipped and the ELU runs in place: the forward
+    is the same to the last bit, and the gradient up to summation order."""
+    torch.manual_seed(11)
+    encoder = PlaygroundVisionCnn(IMAGE_SHAPE[1:], IMAGE_SHAPE[0])
+    reference = copy.deepcopy(encoder)
+    assert tuple(encoder.pool_paddings[0]) == (0, 0, 0, 0)
+    assert isinstance(encoder.activation, nn.ELU) and encoder.activation.inplace
+    image = torch.rand(4, *IMAGE_SHAPE, requires_grad=True)
+    reference_image = image.detach().clone().requires_grad_(True)
+    cotangent = torch.rand(4, encoder.output_dim)
+
+    latent = encoder(image)
+    reference_latent = _upstream_pipeline(reference_image, reference)
+    (latent * cotangent).sum().backward()
+    (reference_latent * cotangent).sum().backward()
+
+    torch.testing.assert_close(latent, reference_latent, rtol=0, atol=0)
+    torch.testing.assert_close(image.grad, reference_image.grad)
+    for conv, reference_conv in zip(encoder.convs, reference.convs, strict=True):
+        assert conv.weight.grad is not None and reference_conv.weight.grad is not None
+        torch.testing.assert_close(conv.weight.grad, reference_conv.weight.grad)
+        torch.testing.assert_close(conv.bias.grad, reference_conv.bias.grad)
 
 
 def test_stock_encoder_cannot_express_the_upstream_pool() -> None:

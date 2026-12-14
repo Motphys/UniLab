@@ -12,3 +12,7 @@ training:
 env:
   mjwarp_nconmax: 128
   mjwarp_njmax: 256
+  scene:
+    # The camera image renders the visual twin of the pixels-only owner: about
+    # 20k triangles per arm instead of 135k, with physics and collision untouched.
+    visual_model_file: src/unilab/assets/robots/franka/scene_pick_cube_visual.xml

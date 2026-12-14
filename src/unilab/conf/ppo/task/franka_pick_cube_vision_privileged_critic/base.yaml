@@ -17,6 +17,11 @@ algo:
     hidden_dims: [128, 128, 128]
     activation: elu
     obs_normalization: true
+  algorithm:
+    # The value function over state needs fewer passes over each batch than the
+    # pixels-only one: four epochs reach the success criterion in as few
+    # iterations as eight, at about 0.38 s instead of 0.50 s per iteration.
+    num_learning_epochs: 4
 
 env:
   observations:

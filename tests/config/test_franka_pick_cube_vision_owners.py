@@ -279,24 +279,32 @@ def test_scene_entities_match_upstream() -> None:
 
 
 def test_all_owners_share_one_scene_and_task_terms() -> None:
-    """Only the observations, the models, the task name and the rendered meshes may differ."""
+    """Only the observations, the models, the epochs, the task name and the rendered meshes may differ."""
     owners = {owner: _compose_ppo(f"{owner}/mjwarp") for owner in OWNER_TASKS}
 
     def shared(cfg: DictConfig) -> dict[str, Any]:
         env = _plain(cfg.env)
         for key in ("observations", "critic_observation_group"):
             env.pop(key, None)
-        # The pixels-only task renders the decimated visual twin; physics is the same scene.
+        # The pixels-only owners render the decimated visual twin; physics is the same scene.
         env["scene"].pop("visual_model_file", None)
         # Only the pixels-only owners need the robot bodies on the read plan.
         for entity in env["scene"]["entities"].values():
             if entity.get("root_body_name") == "link0":
                 entity.pop("body_names", None)
-        return {"env": env, "reward": _plain(cfg.reward), "algorithm": _plain(cfg.algo.algorithm)}
+        # Only the privileged-critic variant trains on four epochs per batch.
+        algorithm = _plain(cfg.algo.algorithm)
+        algorithm.pop("num_learning_epochs")
+        return {"env": env, "reward": _plain(cfg.reward), "algorithm": algorithm}
 
     reference = shared(owners["franka_pick_cube_vision"])
     for owner, cfg in owners.items():
         assert shared(cfg) == reference, owner
+    assert {owner: cfg.algo.algorithm.num_learning_epochs for owner, cfg in owners.items()} == {
+        "franka_pick_cube_vision": 8,
+        "franka_pick_cube_vision_privileged_critic": 4,
+        "franka_pick_cube_state": 8,
+    }
     assert {cfg.training.task_name for cfg in owners.values()} == set(OWNER_TASKS.values())
 
 
@@ -316,10 +324,11 @@ def test_mjwarp_leaf_only_selects_the_backend(owner: str, task_name: str) -> Non
     base_env = _plain(base.env)
     assert isinstance(leaf_env, dict) and isinstance(base_env, dict)
     del leaf_env["mjwarp_nconmax"], leaf_env["mjwarp_njmax"]
-    # The batched camera of the pixels-only task renders the decimated visual twin.
+    # The batched camera of both pixels-only owners renders the decimated
+    # visual twin; the Menagerie meshes triple the collection time.
     twin = leaf_env["scene"].pop("visual_model_file", None)
     expected = "src/unilab/assets/robots/franka/scene_pick_cube_visual.xml"
-    assert twin == (expected if owner == "franka_pick_cube_vision" else None)
+    assert twin == (expected if owner in PIXEL_ONLY_ACTOR_OWNERS else None)
     assert leaf_env == base_env
 
 
@@ -339,7 +348,11 @@ def test_algo_follows_the_upstream_vision_recipe(owner: str) -> None:
     assert algorithm.clip_param == pytest.approx(0.3)
     assert algorithm.gamma == pytest.approx(0.97)
     assert algorithm.lam == pytest.approx(0.95)
-    assert (algorithm.num_learning_epochs, algorithm.num_mini_batches) == (8, 8)
+    # Eight epochs over eight minibatches upstream and in the pixels-only
+    # owner; the state value function of the privileged-critic variant needs
+    # four passes over each batch only.
+    epochs = 4 if owner == "franka_pick_cube_vision_privileged_critic" else 8
+    assert (algorithm.num_learning_epochs, algorithm.num_mini_batches) == (epochs, 8)
     assert algorithm.max_grad_norm == pytest.approx(1.0)
 
 

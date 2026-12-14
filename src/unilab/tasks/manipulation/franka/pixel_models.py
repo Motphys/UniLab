@@ -129,7 +129,10 @@ class PlaygroundVisionCnn(nn.Module):
         self.conv_paddings: list[tuple[int, int, int, int]] = conv_paddings
         self.pool_paddings: list[tuple[int, int, int, int]] = pool_paddings
         self.convs = nn.ModuleList(convs)
-        self.activation = nn.ELU()
+        # In place on the convolution output: the same values without a second
+        # activation-sized write, and the convolution needs only its input to
+        # differentiate.
+        self.activation = nn.ELU(inplace=True)
         self.pools = nn.ModuleList(
             [nn.MaxPool2d(kernel_size=_POOL_SIZE, stride=_STRIDE) for _ in convs]
         )
@@ -138,18 +141,30 @@ class PlaygroundVisionCnn(nn.Module):
     def forward(self, image: torch.Tensor) -> torch.Tensor:
         """Encode ``image`` into a ``(batch, output_dim)`` latent."""
         # Unrolled: TorchScript indexes a ModuleList with integer literals only.
-        hidden = self.pools[0](
-            nn.functional.pad(
-                self.activation(self.convs[0](nn.functional.pad(image, self.conv_paddings[0]))),
-                self.pool_paddings[0],
-            )
+        hidden = self._pool0(
+            self.activation(self.convs[0](nn.functional.pad(image, self.conv_paddings[0])))
         )
-        return self.pools[1](
-            nn.functional.pad(
-                self.activation(self.convs[1](nn.functional.pad(hidden, self.conv_paddings[1]))),
-                self.pool_paddings[1],
-            )
+        return self._pool1(
+            self.activation(self.convs[1](nn.functional.pad(hidden, self.conv_paddings[1])))
         ).flatten(start_dim=1)
+
+    def _pool0(self, hidden: torch.Tensor) -> torch.Tensor:
+        """Max-pool the first block, padding first only when its SAME padding is not empty.
+
+        For a 64x64 image the padding is empty, and an explicit pad would only
+        copy the activation.
+        """
+        left, right, top, bottom = self.pool_paddings[0]
+        if left == 0 and right == 0 and top == 0 and bottom == 0:
+            return self.pools[0](hidden)
+        return self.pools[0](nn.functional.pad(hidden, self.pool_paddings[0]))
+
+    def _pool1(self, hidden: torch.Tensor) -> torch.Tensor:
+        """Max-pool the second block the way :meth:`_pool0` pools the first."""
+        left, right, top, bottom = self.pool_paddings[1]
+        if left == 0 and right == 0 and top == 0 and bottom == 0:
+            return self.pools[1](hidden)
+        return self.pools[1](nn.functional.pad(hidden, self.pool_paddings[1]))
 
     # `drop=False` keeps the method callable from Python while TorchScript skips it.
     @torch.jit.ignore(drop=False)
