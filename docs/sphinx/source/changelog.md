@@ -53,7 +53,10 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   functions use the upstream network through
   `unilab.tasks.manipulation.franka.pixel_models.PixelModel`: two
   convolution blocks (16 filters at 5x5, then 32 at 3x3; stride 2, SAME
-  padding, ELU, a 2x2 max pool) and a 128x128x128 swish MLP
+  padding, ELU, a 2x2 max pool) and a 128x128x128 swish MLP. The three owners
+  train `algo.max_iterations: 147` by default, 1,505,280 env steps (1.5M);
+  upstream's budget of 10M env steps is
+  `training.stop_on_success=null algo.max_iterations=977`
   ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
 - 新增 PPO 入口的 Franka 抓取方块 owner，即 MuJoCo Playground
   `PandaPickCubeCartesian` 在 `mjwarp` 上的移植：`franka_pick_cube_state`
@@ -62,7 +65,9 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   保留纯像素策略，并让价值函数读取特权状态。视觉策略与价值函数通过
   `unilab.tasks.manipulation.franka.pixel_models.PixelModel` 使用上游网络：
   两个卷积块（先 16 个 5x5 卷积核，再 32 个 3x3 卷积核；stride 2、SAME
-  padding、ELU、2x2 max pool）和一个 128x128x128 的 swish MLP
+  padding、ELU、2x2 max pool）和一个 128x128x128 的 swish MLP。三个 owner 默认训练
+  `algo.max_iterations: 147`，即 1,505,280 env steps（1.5M）；上游的 10M env steps 预算对应
+  `training.stop_on_success=null algo.max_iterations=977`
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Added the completed-episode report of a PPO playback. The playback session
   accumulates the per-term episode counts and the episode metrics that a
@@ -201,6 +206,67 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 ### Changed / 变更
 
+- Added `training.stop_on_success` to the PPO entry point: a run ends when the
+  deterministic policy passes a task's success metric on a probe. From
+  `warmup_iterations` on, every `interval` iterations, the policy rolls out on
+  the training environments for a `steps`-step screen; a screen below
+  `threshold` but at least `confirm_rate` goes on to `confirm_steps`, the
+  horizon of the evaluation, so late successes count. A success rate of
+  `threshold` over the rows an optional `cohort_metric` does not leave out
+  saves `model_<iteration>.pt` and completes the run with
+  `completion_reason: success_criterion_met`. `algo.max_iterations` stays the
+  cap, `null` keeps the step budget, and the rule needs one process.
+  `MetricsManager.step_values` exposes the per-environment value of one metric
+  for the probe. The `franka_pick_cube_vision` owner stops at a floor-start
+  success rate of 99 %: on an RTX 4090 four of five seeds met the criterion in
+  54 s to 85 s instead of about 618 s for the 10M budget, and the fifth
+  reached the default budget of 1.5M env steps without passing. Its vision
+  encoder skips the empty padding of its first max-pool and applies ELU in
+  place, which takes an iteration from 0.77 s to 0.71 s with an unchanged
+  forward ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `franka_pick_cube_vision_privileged_critic` now renders the visual twin of the
+  pixels-only owner instead of the Menagerie meshes, which make an iteration
+  about three times slower, and trains on four epochs per batch instead of
+  eight. With the stop rule it reaches the success criterion in 20 s to 44 s on
+  an RTX 4090 (eight runs, median 32 s), against the roughly seven minutes that
+  MuJoCo Playground's vision notebook reports for its training
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `mdp.CameraImage` renders only the rows that a reset selects when
+  `reset_render_max_envs` is set. The selected-row autoreset reads the camera
+  term once more at the reset boundary of almost every control step, and that
+  read rendered the whole batch again. On the Franka pick-cube vision task a
+  control step of the training loop takes 20.4 ms instead of 26.2 ms with the
+  pixels-only critic and 19.6 ms instead of 23.4 ms with the privileged one
+  (same seed, renderer on and off). A larger reset, a full reset and a
+  `ResetSelection` still render every row, and the reset-boundary image equals
+  a full render bit for bit. A value of `num_envs` or more is cut to
+  `num_envs - 1`, so the 128 of the Franka vision owners also serves a
+  playback of 16 envs ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 为 PPO 入口新增 `training.stop_on_success`：确定性策略在探测中通过任务的成功指标时，
+  训练结束。从 `warmup_iterations` 起，每隔 `interval` 次迭代，策略在训练 env 上做一次
+  `steps` 步的初筛；低于 `threshold` 但不低于 `confirm_rate` 的初筛继续到 `confirm_steps`
+  （评估的步数），此时较晚成功的回合也计入。在可选的 `cohort_metric` 未排除的行上成功率达到
+  `threshold` 时，保存 `model_<iteration>.pt`，并以 `completion_reason: success_criterion_met`
+  结束训练。`algo.max_iterations` 仍是上限，`null` 保持步数预算，该规则只支持单进程。
+  `MetricsManager.step_values` 为探测提供单个指标的逐 env 数值。
+  `franka_pick_cube_vision` owner 在地面起点成功率达到 99 % 时停止：在 RTX 4090 上，
+  五个 seed 中有四个在 54 s 到 85 s 达标，而 10M 预算约需 618 s；第五个跑完 1.5M
+  env steps 的默认预算仍未达标。其视觉编码器不再补第一个 max-pool 的空 padding，
+  并原地应用 ELU，一次迭代从 0.77 s 降到 0.71 s，前向不变
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `franka_pick_cube_vision_privileged_critic` 现在与纯像素 owner 一样渲染视觉孪生，而不是
+  使一次迭代慢约三倍的 Menagerie 网格，并且每批数据训练 4 个 epoch 而不是 8 个。配合停止
+  规则，它在 RTX 4090 上用 20 s 到 44 s 到达成功标准（八次训练，中位数 32 s）；
+  MuJoCo Playground 的视觉 notebook 报告其训练约需七分钟
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `mdp.CameraImage` 在设置 `reset_render_max_envs` 时只渲染重置选中的行。选定行自动重置
+  几乎在每个控制步都会在重置边界再读取一次相机 term，而这次读取此前会把整个批次再渲染
+  一遍。在 Franka 抓取方块视觉任务上，训练回路的一个控制步在纯像素 critic 下为
+  20.4 ms（不设时 26.2 ms），在特权 critic 下为 19.6 ms（不设时 23.4 ms；同一
+  seed，渲染器开与关）。行数更多的重置、整批重置与 `ResetSelection` 仍渲染所有行，
+  重置边界的图像与整批渲染逐位一致。不小于 `num_envs` 的取值会被截到
+  `num_envs - 1`，因此 Franka 视觉 owner 的 128 同样适用于 16 个 env 的 playback
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Updated the `unisim-core` pin from 2.9.3 to 2.10.0 in both dependency
   tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
   profile; base and `motrix` in the ROCm profile) and regenerated
