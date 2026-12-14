@@ -165,6 +165,30 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
   变更只添加依赖声明
   （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
+- Moved the `unisim-core` requirement from the exact pin `==2.10.0` to the
+  compatible release `~=2.10.1` (`>=2.10.1, ==2.10.*`) in both dependency
+  tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
+  profile; base and `motrix` in the ROCm profile) and regenerated `uv.lock`
+  and `uv.rocm.lock`, which now pin 2.10.1. A published `unilab` accepts
+  later 2.10.x patch releases; 2.11 and newer still do not satisfy it. The
+  lockfiles keep installing the pinned version through `uv sync` and CI
+  (`UV_FROZEN`), and only a re-lock moves inside the range. unisim-core
+  2.10.1 fixes three MJWarp fixed-variant regressions: pooled non-convex
+  mesh hulls (unilabsim/unisim#610), absent optional mesh slots overflowing
+  broadphase at `num_envs=1` (unilabsim/unisim#611), and authored lights or
+  `trackcom` cameras rejected when variants change the world subtree COM
+  (unilabsim/unisim#612).
+  将两条依赖轨道（默认 profile 的 base、`motrix`、`mtxwarp`、`superdex`
+  extras；ROCm profile 的 base 与 `motrix`）中的 `unisim-core` 从精确钉定
+  `==2.10.0` 改为兼容版本 `~=2.10.1`（`>=2.10.1, ==2.10.*`），并重新生成
+  `uv.lock` 与 `uv.rocm.lock`，两者现在钉定 2.10.1。发布到 PyPI 的 `unilab`
+  可以安装后续的 2.10.x patch 版本；2.11 及以上仍不满足要求。`uv sync` 与
+  CI（`UV_FROZEN`）通过 lockfile 继续安装钉定的版本，只有重新 resolve lock
+  才会在该范围内移动。unisim-core 2.10.1 修复了三个 MJWarp fixed-variant
+  回归：池化非凸 mesh 的 hull（unilabsim/unisim#610）、缺失的可选 mesh slot
+  在 `num_envs=1` 时 broadphase 溢出（unilabsim/unisim#611），以及 variant
+  改变 world 子树 COM 时 authored light 与 `trackcom` 相机被拒绝
+  （unilabsim/unisim#612）。
 
 ### Fixed / 修复
 

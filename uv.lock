@@ -4522,10 +4522,10 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "uniraster", marker = "extra == 'render'", specifier = "==0.1.1" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "==0.2.0" },
-    { name = "unisim-core", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "==2.10.0" },
-    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "==2.10.0" },
+    { name = "unisim-core", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["motrix-gpu"], marker = "extra == 'mtxwarp'", specifier = "~=2.10.1" },
+    { name = "unisim-core", extras = ["superdex"], marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'superdex'", specifier = "~=2.10.1" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
     { name = "warp-lang", marker = "extra == 'mjwarp'", specifier = ">=1.15" },
@@ -4582,14 +4582,14 @@ warp = [
 
 [[package]]
 name = "unisim-core"
-version = "2.10.0"
+version = "2.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f3/be/1d9f338b13d73c19bc5b2cf7ecf34a6e3bc409b466e1683cb83ba58b5042/unisim_core-2.10.0.tar.gz", hash = "sha256:30272bd554ea3d6577f1c1f6c61234dae934342ba47766cba77230b597e44793", size = 922087, upload-time = "2026-12-11T18:54:41.66Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/83/d4403e57593bcd17ebc099bacf0cb062862b01d6c8cc024e9c78504f65c0/unisim_core-2.10.1.tar.gz", hash = "sha256:024760a48d48698469df8f3147c87af1324563c5bb45c85520cfc112462ac81e", size = 922488, upload-time = "2026-12-14T04:01:40.173Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/a7/d249f63b3dcbdd4229e081173c2a004e4f848a8f3742d37dc72e9af604f3/unisim_core-2.10.0-py3-none-any.whl", hash = "sha256:82cb7426597ba4b0cc84518bd0d8693a0e5edbc74af3aa13472d561552fa1860", size = 986714, upload-time = "2026-12-11T18:54:39.9Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/72/16d22fc0eea8cd9464b30e0819ffdc8a884c84f90e14d821323c175446cf/unisim_core-2.10.1-py3-none-any.whl", hash = "sha256:fe1c17f58e3e8301bf89c438e937a1e50e5c0b90141188840c117778cd4084fa", size = 987119, upload-time = "2026-12-14T04:01:38.47Z" },
 ]
 
 [package.optional-dependencies]
