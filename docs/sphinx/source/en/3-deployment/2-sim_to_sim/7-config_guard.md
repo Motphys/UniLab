@@ -49,7 +49,7 @@ The authoritative lists are in `src/unilab/utils/sim2sim.py`.
 
 | Tier | Behavior | Current fields |
 |---|---|---|
-| **DENYLIST** | A value mismatch raises `CrossBackendIncompatibleError` in strict mode | `algo.obs_groups`; `env.observations`; `env.actions`; `env.policy_observation_group`; `env.critic_observation_group`; `env.control_config.action_scale`; `env.ctrl_dt`; `env.commands.vel_limit`; `env.commands.motion.params.sampling_mode`; `algo.actor.hidden_dims`; `algo.critic.hidden_dims`; `algo.actor.obs_normalization`; `algo.critic.obs_normalization`; `algo.obs_normalization` |
+| **DENYLIST** | A value mismatch raises `CrossBackendIncompatibleError` in strict mode | `algo.obs_groups`; `env.observations`; `env.actions`; `env.policy_observation_group`; `env.critic_observation_group`; `env.control_config.action_scale`; `env.ctrl_dt`; `env.commands.vel_limit`; `env.commands.motion.params.sampling_mode`; `algo.actor.hidden_dims`; `algo.critic.hidden_dims`; `algo.actor.class_name`; `algo.critic.class_name`; `algo.actor.activation`; `algo.critic.activation`; `algo.actor.obs_normalization`; `algo.critic.obs_normalization`; `algo.obs_normalization` |
 | **WARNING_LIST** | Prints a warning and continues | `reward.scales`, `reward.base_height_target`, `reward.max_tilt_deg`, `reward.min_base_height`, `env.control_config.simulate_action_latency` |
 | **ALLOWLIST** | Excluded from the snapshot | `training.sim_backend`, `env.scene`, `training.play_steps`, `env.noise_config` |
 

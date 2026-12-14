@@ -187,7 +187,8 @@ camera and the visual scene come from the public `SimBackend` render
 projection, the renderer plugin is named by `renderer`, and the poses of the
 rendered bodies are refreshed from the Manager packed read plan on every read.
 Coverage lives in `tests/envs/mdp/test_camera_observation.py` and
-`tests/envs/test_manager_based_rl_env.py`.
+`tests/envs/test_manager_based_rl_env.py`; `tests/envs/test_mjwarp_camera_observation.py`
+covers the real `uniraster` renderer on a CUDA device.
 
 ```{list-table}
 :header-rows: 1
@@ -201,7 +202,8 @@ Coverage lives in `tests/envs/mdp/test_camera_observation.py` and
   - `unilab.envs.mdp.camera_observation.CameraImage` (class)
   - `camera: str` (required); `width: int = 64`; `height: int = 64`;
     `depth: bool = False`; `far: float = 50.0`; `textures: str = "reject"`;
-    `renderer: str = "uniraster"`; `renderer_options: dict = {}`
+    `renderer: str = "uniraster"`; `renderer_options: dict = {}`;
+    `reset_render_max_envs: int | None = None`
   - `height * width * channels` values: a row-major image with RGB in
     `[0, 1]`, plus z-depth in metres as the last channel when `depth` is set.
 ```
@@ -213,6 +215,23 @@ row-major `(height, width, channels)` image; channels are RGB, then depth.
 alongside RGB, so one term keeps one renderer per camera. `history_length > 1`
 stacks frames oldest first inside the same flat vector, which keeps the
 two-dimensional group shape of `obs_groups_spec`.
+
+**Reset boundary.** Every per-step read renders all rows. The selected-row
+autoreset of a control step resets some rows and reads the term once more at the
+reset boundary, so by default that second read renders the whole batch for the
+sake of a few rows. `reset_render_max_envs` binds a second renderer of that many
+rows, cut to `num_envs - 1`: when `reset` selected at most that many rows and a
+full image is already published, the reset-boundary read renders only those rows
+and every other row keeps its published image. A larger reset, a full reset, and
+a `ResetSelection` render every row. A value of `num_envs` or more is cut to
+`num_envs - 1`, so an owner's capacity carries over to a play run of fewer
+environments; one environment has no partial reset. On the Franka pick-cube
+vision task (1024 environments, a
+64x64 camera, uniraster 0.2.0) the reset-boundary render of 128 rows costs about
+1.4 ms against 6.9 ms for the whole batch, measured between two device syncs.
+The renderer must keep the image of a row independent
+of the batch it is rendered in; `tests/envs/test_mjwarp_camera_observation.py`
+checks that for `uniraster` bit for bit.
 
 `ManagerBasedRlEnv.obs_image_spec` (or `unilab.base.contracts.get_obs_image_spec`)
 maps every published group to its image terms as

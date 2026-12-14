@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from unisim.backend.base import CameraCfg, DebugPrimitive
 
-from unilab.base.base import EnvPlayCapabilities
+from unilab.base.base import MAX_RECORD_ENVS, EnvPlayCapabilities
 from unilab.visualization.playback import camera_cfg_from_training
 from unilab.visualization.playback_session import SnapshotPlaybackSession
 
@@ -143,6 +143,26 @@ def test_render_snapshots_tracking_camera_uses_tracking_renderer(
         camera=CameraCfg(cam_tracking=True, cam_tracking_env_idx=1),
     )
     assert log["render_states_get_frames_tracking"]["kwargs"]["tracking_env_idx"] == 1
+
+
+def test_render_snapshots_refuses_a_grid_beyond_the_record_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = _patch_render_pipeline(monkeypatch)
+    session = SnapshotPlaybackSession(_FakeEnv(num_envs=MAX_RECORD_ENVS + 1))
+    session.snapshot()
+
+    with pytest.raises(ValueError, match="training.play_env_num"):
+        session.render_snapshots(output_video="too_wide.mp4")
+
+    # Refused before the render pipeline is touched.
+    assert log == {}
+
+    # A tracking camera shows one env and its neighbours, whatever the env count.
+    session.render_snapshots(
+        output_video="tracked.mp4", camera=CameraCfg(cam_tracking=True, cam_tracking_env_idx=1)
+    )
+    assert "render_states_get_frames_tracking" in log
 
 
 def test_render_snapshots_applies_on_frame_and_overlay_getter(

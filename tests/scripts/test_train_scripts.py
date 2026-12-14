@@ -145,6 +145,22 @@ def _train_rsl_rl(monkeypatch: pytest.MonkeyPatch):
     return _load_script("train_rsl_rl")
 
 
+def _stub_image_obs_models(mod, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stubbed `rsl_rl` package has no `models` module for the lazy resolver.
+
+    The script holds its own reference to the resolver, and `play_ppo` reaches
+    it through the playback session factory, which imports it lazily from the
+    owner module; both are replaced.
+    """
+
+    def resolve(_cfg) -> types.SimpleNamespace:
+        return types.SimpleNamespace(actor=False, critic=False)
+
+    monkeypatch.setattr(mod, "resolve_image_obs_models", resolve)
+    owner = sys.modules["unilab.rl.adapters.rsl_rl.vec_env"]
+    monkeypatch.setattr(owner, "resolve_image_obs_models", resolve)
+
+
 def _train_appo():
     return _load_script("train_appo")
 
@@ -605,6 +621,7 @@ def _build_rsl_lifecycle_case(
     run_complete: bool = False,
     close_exception: Exception | None = None,
     play_only: bool = False,
+    render_mode: str = "record",
 ) -> tuple[Any, Any, dict[str, Any], Exception | None]:
     mod = _train_rsl_rl(monkeypatch)
     if run_complete:
@@ -620,7 +637,7 @@ def _build_rsl_lifecycle_case(
             "training.logger=none",
             "training.nan_guard.enabled=false",
             "training.no_play=false",
-            "training.play_render_mode=record",
+            f"training.play_render_mode={render_mode}",
             f"training.play_only={str(play_only).lower()}",
         ]
     )
@@ -656,8 +673,8 @@ def _build_rsl_lifecycle_case(
                 raise close_exception
 
     class FakeWrapper:
-        def __init__(self, env: Any, device: str) -> None:
-            del env, device
+        def __init__(self, env: Any, device: str, **kwargs: Any) -> None:
+            del env, device, kwargs
 
     class FakeRunner:
         logger = types.SimpleNamespace(
@@ -713,6 +730,7 @@ def _build_rsl_lifecycle_case(
 
     monkeypatch.setattr(mod, "create_env", create_env)
     monkeypatch.setattr(mod, "algo_config_dict", lambda _cfg: {})
+    _stub_image_obs_models(mod, monkeypatch)
     monkeypatch.setattr(mod, "RslRlVecEnvAdapter", FakeWrapper)
     monkeypatch.setattr(mod, "patch_rsl_rl_resume_state", lambda: None)
     monkeypatch.setattr(mod, "OnPolicyRunner", FakeRunner)
@@ -835,11 +853,31 @@ def test_train_rsl_rl_play_only_keeps_single_cleanup_and_runs_playback(
     assert captured["summaries"] == []
 
 
-def test_train_rsl_rl_explicit_collection_target_rejects_multi_rank_before_launch(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("play_only", "expected"), [(True, 1), (False, 0)])
+def test_train_rsl_rl_render_mode_none_reaches_playback_only_for_eval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, play_only: bool, expected: int
+) -> None:
+    """The entry routes `eval --render-mode none` to its render-free rollout; `train` skips it."""
+    mod, cfg, captured, _ = _build_rsl_lifecycle_case(
+        monkeypatch, tmp_path, None, play_only=play_only, render_mode="none"
+    )
+
+    assert mod.main.__wrapped__(cfg) is None
+    assert captured["playback"] == expected
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "+env.grasp_collection_target=1",
+        "+training.stop_on_success={success_metric: floor_start_success}",
+    ],
+)
+def test_train_rsl_rl_run_completion_rule_rejects_multi_rank_before_launch(
+    monkeypatch: pytest.MonkeyPatch, override: str
 ) -> None:
     mod = _train_rsl_rl(monkeypatch)
-    cfg = _ppo_cfg(["task=g1_walk_flat/mujoco", "+env.grasp_collection_target=1"])
+    cfg = _ppo_cfg(["task=g1_walk_flat/mujoco", override])
     monkeypatch.setattr(mod, "current_torch_distributed_rank", lambda: 0)
     monkeypatch.setattr(mod, "current_torch_distributed_local_rank", lambda: 0)
     monkeypatch.setattr(mod, "current_torch_distributed_world_size", lambda: 2)
@@ -2494,6 +2532,7 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
     from unilab.base.base import EnvPlayCapabilities
 
     mod = _train_rsl_rl(monkeypatch)
+    _stub_image_obs_models(mod, monkeypatch)
     cfg = _ppo_cfg(
         [
             "task=go2_joystick_flat/mujoco",
@@ -2512,6 +2551,8 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
         def __init__(self):
             self.cfg = type("Cfg", (), {"render_spacing": 2.5, "render_offset_mode": "zero"})()
             self.obs_groups_spec = {"obs": 1}
+            # The playback reads the step log through `env.state.info`.
+            self.state = types.SimpleNamespace(info={})
             self.action_space = type("Space", (), {"shape": (1,)})()
             self.play_capabilities = EnvPlayCapabilities(supports_debug_overlay=False)
 
@@ -2540,7 +2581,7 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
             return None
 
     class FakeWrapper:
-        def __init__(self, env, device, policy_obs_mode="flat"):
+        def __init__(self, env, device, policy_obs_mode="flat", **kwargs):
             self.env = env
             self.device = device
             self.policy_obs_mode = policy_obs_mode
@@ -2599,6 +2640,7 @@ def test_train_rsl_rl_record_play_uses_backend_plan(
     from unilab.base.base import EnvPlayCapabilities
 
     mod = _train_rsl_rl(monkeypatch)
+    _stub_image_obs_models(mod, monkeypatch)
     cfg = _ppo_cfg(
         [
             "task=go2_joystick_flat/mujoco",
@@ -2617,6 +2659,8 @@ def test_train_rsl_rl_record_play_uses_backend_plan(
         def __init__(self):
             self.cfg = type("Cfg", (), {"render_spacing": 1.0, "render_offset_mode": "grid"})()
             self.obs_groups_spec = {"obs": 1}
+            # The playback reads the step log through `env.state.info`.
+            self.state = types.SimpleNamespace(info={})
             self.action_space = type("Space", (), {"shape": (1,)})()
             self.play_capabilities = EnvPlayCapabilities(supports_debug_overlay=False)
             self.action_space = type("Space", (), {"shape": (1,)})()
@@ -2646,7 +2690,7 @@ def test_train_rsl_rl_record_play_uses_backend_plan(
             return str(plan.output_video)
 
     class FakeWrapper:
-        def __init__(self, env, device, policy_obs_mode="flat"):
+        def __init__(self, env, device, policy_obs_mode="flat", **kwargs):
             self.env = env
             self.device = device
             self.policy_obs_mode = policy_obs_mode
@@ -3153,6 +3197,146 @@ def test_train_rsl_rl_play_uses_shared_playback_session_factory(
     assert env_captured["play_steps"] == 5
     assert env_captured["init_obs"] == "obs_0"
     assert env_captured["next_obs"] == "obs_1"
+    # A session that publishes no completed episodes writes no report.
+    assert not (run_dir / "play_episode_report.json").exists()
+
+
+def test_train_rsl_rl_play_reports_completed_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    mod = _train_rsl_rl(monkeypatch)
+    cfg = _ppo_cfg(
+        [
+            "task=go2_joystick_flat/mujoco",
+            "training.play_only=true",
+            "training.play_render_mode=record",
+            "training.play_steps=5",
+        ]
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    checkpoint = run_dir / "model_37.pt"
+    mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    summary = {
+        "episodes": 10,
+        "steps": 5,
+        "outcomes": {"success": {"count": 9, "rate": 0.9}, "time_out": {"count": 1, "rate": 0.1}},
+        "metric_means": {"bootstrapped": 0.1},
+    }
+
+    class FakeSession:
+        def __init__(self):
+            self.env = _FakePlaybackEnv(str(run_dir / "play_video.mp4"))
+            self.runner = object()
+
+        def reset(self):
+            return "obs_0"
+
+        def step_once(self):
+            return "obs_1"
+
+        def finish_episode_report(self):
+            return types.SimpleNamespace(
+                episodes=summary["episodes"],
+                steps=summary["steps"],
+                format=lambda: "Episode report: 10 episode terminations in 5 steps",
+                as_dict=lambda: dict(summary),
+            )
+
+    monkeypatch.setattr(mod, "EXPORT_POLICY", False, raising=False)
+    monkeypatch.setattr(
+        mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_rsl_rl_playback_session",
+        lambda **kwargs: (FakeSession(), "flat", str(checkpoint)),
+    )
+
+    mod.play_ppo(cfg, device="cpu")
+
+    payload = json.loads((run_dir / "play_episode_report.json").read_text())
+    assert payload == {
+        "task": cfg.training.task_name,
+        "checkpoint": str(checkpoint),
+        "action_mode": "policy",
+        "num_envs": cfg.training.play_env_num,
+        **summary,
+    }
+    output = capsys.readouterr().out
+    assert "Episode report: 10 episode terminations in 5 steps" in output
+    assert "Episode report written to" in output
+
+
+@pytest.mark.parametrize(("play_only", "expected_steps"), [(True, [5]), (False, [])])
+def test_train_rsl_rl_render_mode_none_rolls_out_only_for_eval(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    play_only: bool,
+    expected_steps: list[int],
+):
+    """`eval --render-mode none` steps the policy and reports; `train` skips playback."""
+    mod = _train_rsl_rl(monkeypatch)
+    cfg = _ppo_cfg(
+        [
+            "task=go2_joystick_flat/mujoco",
+            f"training.play_only={str(play_only).lower()}",
+            "training.play_render_mode=none",
+            "training.play_steps=5",
+        ]
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    checkpoint = run_dir / "model_37.pt"
+    mod.torch.save({"actor_state_dict": {}}, checkpoint)
+    rollouts: list[int] = []
+
+    class SkippedPlaybackEnv(_FakePlaybackEnv):
+        def run_playback_mode(self, **kwargs: Any) -> None:
+            # A `none` plan announces itself and steps nothing.
+            kwargs["on_plan"](types.SimpleNamespace(mode="none"))
+            return None
+
+    class FakeSession:
+        def __init__(self):
+            self.env = SkippedPlaybackEnv(str(run_dir / "play_video.mp4"))
+            self.runner = object()
+            self.resets = 0
+
+        def reset(self) -> None:
+            self.resets += 1
+
+        def rollout(self, num_steps: int) -> None:
+            rollouts.append(num_steps)
+
+        def finish_episode_report(self):
+            return types.SimpleNamespace(
+                episodes=0 if not expected_steps else 12,
+                steps=0 if not expected_steps else 5,
+                format=lambda: "Episode report: 12 episode terminations in 5 steps",
+                as_dict=lambda: {"episodes": 12, "steps": 5, "outcomes": {}, "metric_means": {}},
+            )
+
+    monkeypatch.setattr(mod, "EXPORT_POLICY", False, raising=False)
+    monkeypatch.setattr(
+        mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_rsl_rl_playback_session",
+        lambda **kwargs: (FakeSession(), "flat", str(checkpoint)),
+    )
+
+    mod.play_ppo(cfg, device="cpu")
+
+    # No renderer is involved: the evaluation is one render-free rollout.
+    assert rollouts == expected_steps
+    report = run_dir / "play_episode_report.json"
+    assert report.exists() is bool(expected_steps)
+    output = capsys.readouterr().out
+    assert ("Episode report: 12 episode terminations in 5 steps" in output) is bool(expected_steps)
+    assert not (run_dir / "play_video.mp4").exists()
 
 
 def test_play_appo_missing_checkpoint_returns_none_without_env(
@@ -3439,3 +3623,86 @@ def test_playback_debug_overlay_getter_disabled_without_capability(monkeypatch):
     )
 
     assert mod._playback_debug_overlay_getter(env) is None
+
+
+def test_train_rsl_rl_play_fails_when_the_record_path_refuses_the_grid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """An over-wide recording is a request to change: it fails the command, not a warning."""
+    mod = _train_rsl_rl(monkeypatch)
+    # The script is loaded with fresh `unilab` modules: take the error class of that load.
+    record_grid_error = mod.RecordGridError
+    cfg = _ppo_cfg(
+        [
+            "task=go2_joystick_flat/mujoco",
+            "training.play_only=true",
+            "training.play_render_mode=record",
+            "training.play_steps=5",
+        ]
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    checkpoint = run_dir / "model_37.pt"
+    mod.torch.save({"actor_state_dict": {}}, checkpoint)
+
+    class RefusingEnv(_FakePlaybackEnv):
+        def run_playback_mode(self, **kwargs: Any) -> str:
+            raise record_grid_error("A recorded playback may show at most 64 environments")
+
+    class FakeSession:
+        env = RefusingEnv(str(run_dir / "play_video.mp4"))
+        runner = object()
+
+        def reset(self) -> str:
+            return "obs_0"
+
+    monkeypatch.setattr(mod, "EXPORT_POLICY", False, raising=False)
+    monkeypatch.setattr(
+        mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_rsl_rl_playback_session",
+        lambda **kwargs: (FakeSession(), "flat", str(checkpoint)),
+    )
+
+    with pytest.raises(record_grid_error, match="at most 64"):
+        mod.play_ppo(cfg, device="cpu")
+
+
+def test_train_rsl_rl_play_report_is_skipped_when_it_cannot_be_collected_or_stored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The rollout is over when its report is handled: neither failure fails the evaluation."""
+    mod = _train_rsl_rl(monkeypatch)
+    checkpoint = tmp_path / "run" / "model_37.pt"
+    playback_cfg = types.SimpleNamespace(task="task", action_mode="policy", num_envs=4)
+
+    class UnfinishedSession:
+        def finish_episode_report(self):
+            raise RuntimeError("no episode state")
+
+    assert (
+        mod.report_play_episodes(UnfinishedSession(), playback_cfg, checkpoint=checkpoint) is None
+    )
+    assert "WARNING: episode report failed; continuing" in capsys.readouterr().out
+
+    class ReportedSession:
+        def finish_episode_report(self):
+            return types.SimpleNamespace(
+                episodes=10,
+                steps=5,
+                format=lambda: "Episode report: 10 episode terminations in 5 steps",
+                as_dict=lambda: {"episodes": 10, "steps": 5, "outcomes": {}, "metric_means": {}},
+            )
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> int:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+    assert mod.report_play_episodes(ReportedSession(), playback_cfg, checkpoint=checkpoint) is None
+
+    output = capsys.readouterr().out
+    assert "Episode report: 10 episode terminations in 5 steps" in output
+    assert "WARNING: episode report file failed; continuing" in output
+    assert "Episode report written to" not in output

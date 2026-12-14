@@ -414,6 +414,44 @@ def test_metrics_reductions_substeps_reset_and_finite_failure(fake_env: FakeEnv)
     assert NullMetricsManager().reset(torch.empty(0, dtype=torch.int64)) == {}
 
 
+def test_metrics_step_values_keep_the_terminal_value_of_reset_rows(fake_env: FakeEnv) -> None:
+    """`step_values` is the per-environment value the success stop rule reads."""
+    manager = MetricsManager(
+        {
+            "success": MetricsTermCfg(func=lambda env: env.value.clone(), reduce="last"),
+            "cohort": MetricsTermCfg(func=lambda env: 1.0 - env.value, reduce="last"),
+        },
+        fake_env,
+    )
+
+    # Before the first step there is nothing to read but zeros.
+    torch.testing.assert_close(manager.step_values("success"), torch.zeros(4))
+    torch.testing.assert_close(manager.step_values("cohort"), torch.zeros(4))
+
+    succeeded = torch.tensor([1.0, 0.0, 1.0, 0.0])
+    fake_env.value = succeeded
+    manager.compute()
+    torch.testing.assert_close(manager.step_values("success"), succeeded)
+    torch.testing.assert_close(manager.step_values("cohort"), 1.0 - succeeded)
+
+    # Rows 0 and 2 end here. Their episode verdict survives their reset until
+    # the next step overwrites it; a reset alone clears no step value.
+    manager.reset(torch.tensor([0, 2], dtype=torch.int64))
+    torch.testing.assert_close(manager.step_values("success"), succeeded)
+
+    failed = 1.0 - succeeded
+    fake_env.value = failed
+    manager.compute()
+    torch.testing.assert_close(manager.step_values("success"), failed)
+
+    with pytest.raises(
+        KeyError, match="no metric 'reward'; active terms: \\['success', 'cohort'\\]"
+    ):
+        manager.step_values("reward")
+    with pytest.raises(KeyError, match="defines no metrics"):
+        NullMetricsManager().step_values("success")
+
+
 def test_metrics_deferred_finite_verdict_is_polled_at_boundary(fake_env: FakeEnv) -> None:
     setattr(fake_env, "defer_finite_validation", True)
     manager = MetricsManager(

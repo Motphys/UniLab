@@ -1,0 +1,574 @@
+{
+  "description": "Decimation recipe and manifest of assets/decimated/, the meshes the render-only visual twin scene_pick_cube_visual.xml draws. A target below the triangle count of the Menagerie mesh (source_triangles) collapses it to about that many triangles; a target at or above it keeps the file byte for byte. The large links keep about 9% of their triangles, the fingertips and the hand more, because they fill most of the 64x64 policy camera. triangles, bounds and sha256 record what --decimate wrote; --check compares the files on disk with sha256.",
+  "decimator": {
+    "package": "fast-simplification",
+    "version": "0.2.0"
+  },
+  "parameters": {
+    "weld_vertices": true,
+    "clamp_to_source_bounds": true,
+    "crease_angle_deg": 60.0
+  },
+  "meshes": [
+    {
+      "file": "finger_0.obj",
+      "source_triangles": 362,
+      "target_triangles": 300,
+      "triangles": 300,
+      "shared_with_collision": true,
+      "welded_vertices": 185,
+      "bounds": [[-0.010501, 0.002482, 0.000133], [0.010502, 0.026345, 0.053858]],
+      "sha256": "6ad9cfe444ba3e2d74ca96795e60941393f2e8e9efc2df9794b1012b19a3d81d"
+    },
+    {
+      "file": "finger_1.obj",
+      "source_triangles": 262,
+      "target_triangles": 220,
+      "triangles": 220,
+      "shared_with_collision": false,
+      "welded_vertices": 133,
+      "bounds": [[-0.008931, -8.4e-05, 0.03609], [0.008931, 0.010907, 0.0539]],
+      "sha256": "90b62a2c96f1f6f571c75c6a4c92d997e8b269a4663235eb267dfe1f82b745ba"
+    },
+    {
+      "file": "hand_0.obj",
+      "source_triangles": 42,
+      "target_triangles": 42,
+      "triangles": 42,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[-0.015256, -0.071973, 0.011061], [0.015256, 0.071962, 0.026441]],
+      "sha256": "b94aab901086f85df04c019b30f43bf9aa23a7ad0443ec80a8c14662a41cabd2"
+    },
+    {
+      "file": "hand_1.obj",
+      "source_triangles": 488,
+      "target_triangles": 300,
+      "triangles": 300,
+      "shared_with_collision": false,
+      "welded_vertices": 246,
+      "bounds": [[-0.002011, -0.103946, -0.022249], [0.002041, -0.081, 0.018695]],
+      "sha256": "546c042773bccb7f9e7b40a68e76a4172198dea9c90166ba777d68f8a9b3f980"
+    },
+    {
+      "file": "hand_2.obj",
+      "source_triangles": 2310,
+      "target_triangles": 900,
+      "triangles": 900,
+      "shared_with_collision": false,
+      "welded_vertices": 1151,
+      "bounds": [[-0.00574, -0.088766, -0.025946], [0.005747, -0.04549, -0.014405]],
+      "sha256": "dd010feb858122ec611fc29d3d9ea67ca104cff93c46823af7bb2d344d3cc6dd"
+    },
+    {
+      "file": "hand_3.obj",
+      "source_triangles": 3548,
+      "target_triangles": 1700,
+      "triangles": 1700,
+      "shared_with_collision": false,
+      "welded_vertices": 1860,
+      "bounds": [[-0.028616, -0.102962, -0.01449], [0.028616, 0.10057, 0.065909]],
+      "sha256": "7ff7d53857c3289c8676108014cbb697ff6dbeb2033ac8e8d130c8451f04d673"
+    },
+    {
+      "file": "hand_4.obj",
+      "source_triangles": 690,
+      "target_triangles": 690,
+      "triangles": 690,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[-0.03152, -0.054849, -0.002501], [0.031525, 0.05485, 0.010115]],
+      "sha256": "21f96ef6a8de082e41b1ea9834f1043de359e5d60305541bcb63539581f53bff"
+    },
+    {
+      "file": "link0_0.obj",
+      "source_triangles": 1202,
+      "target_triangles": 180,
+      "triangles": 179,
+      "shared_with_collision": false,
+      "welded_vertices": 634,
+      "bounds": [[-0.032303, 0.062549, 0.027986], [-0.015236, 0.076614, 0.046019]],
+      "sha256": "3b07761b2db5c41ccc4f641627a8d609007700e3d763257187786dcea8e9deb3"
+    },
+    {
+      "file": "link0_1.obj",
+      "source_triangles": 428,
+      "target_triangles": 150,
+      "triangles": 149,
+      "shared_with_collision": false,
+      "welded_vertices": 260,
+      "bounds": [[-0.029277, 0.067905, 0.033058], [-0.020193, 0.076486, 0.041048]],
+      "sha256": "dec76fc9d51b10005bf677927f67311fcfdf703eb9036fd984df1b3d61f6e1d4"
+    },
+    {
+      "file": "link0_10.obj",
+      "source_triangles": 1371,
+      "target_triangles": 200,
+      "triangles": 200,
+      "shared_with_collision": false,
+      "welded_vertices": 708,
+      "bounds": [[-0.032337, -0.076608, 0.023986], [-0.015236, -0.055633, 0.042014]],
+      "sha256": "9291b038c9a0cef9d5f788418e35a3478ac91ea85a99339e84acfda1755d23f8"
+    },
+    {
+      "file": "link0_11.obj",
+      "source_triangles": 92,
+      "target_triangles": 92,
+      "triangles": 92,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.001971, 0.068709, 0.010044], [0.020778, 0.075258, 0.084673]],
+      "sha256": "f0adec78d6677b7799d25121981270e8bfe119b5c18d08a91ee37a54ad75f65c"
+    },
+    {
+      "file": "link0_2.obj",
+      "source_triangles": 2352,
+      "target_triangles": 300,
+      "triangles": 300,
+      "shared_with_collision": false,
+      "welded_vertices": 1221,
+      "bounds": [[-0.031661, -0.076464, 0.054417], [-0.015236, -0.05562, 0.071931]],
+      "sha256": "12d42ecaaa014b6c1fb720c8dbe94dd2510c41de1e106f96056db7370a330ad6"
+    },
+    {
+      "file": "link0_3.obj",
+      "source_triangles": 188,
+      "target_triangles": 80,
+      "triangles": 80,
+      "shared_with_collision": false,
+      "welded_vertices": 119,
+      "bounds": [[-0.02879, -0.076366, 0.058902], [-0.020755, -0.066825, 0.066604]],
+      "sha256": "7784d15570ab7022f4d0144ec78e76f8a06e99d13e7fe41bb8ee86b5260a232f"
+    },
+    {
+      "file": "link0_4.obj",
+      "source_triangles": 1020,
+      "target_triangles": 150,
+      "triangles": 149,
+      "shared_with_collision": false,
+      "welded_vertices": 532,
+      "bounds": [[-0.076563, -0.078061, 0.036467], [-0.052949, -0.050879, 0.059551]],
+      "sha256": "41ea51c6ddd08ce58a3aeb5cef58797da8536991e2d01810ae3eab7013aaf088"
+    },
+    {
+      "file": "link0_5.obj",
+      "source_triangles": 69,
+      "target_triangles": 69,
+      "triangles": 69,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[-0.071609, 0.055816, 0.02522], [-0.048288, 0.059775, 0.04878]],
+      "sha256": "9361b104e93743045107aa5b15fb1a0835ba9c1f355aae71f56403cf6a9c33f6"
+    },
+    {
+      "file": "link0_7.obj",
+      "source_triangles": 124,
+      "target_triangles": 124,
+      "triangles": 124,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.001998, -0.075256, 0.010045], [0.020778, -0.068716, 0.084691]],
+      "sha256": "2dc0b8ebbbc80e4c065d71e195adbc384f673438641fac82b07b801b4d2837cb"
+    },
+    {
+      "file": "link0_8.obj",
+      "source_triangles": 13185,
+      "target_triangles": 1220,
+      "triangles": 1220,
+      "shared_with_collision": false,
+      "welded_vertices": 6575,
+      "bounds": [[-0.154086, -0.094596, 0.0], [0.071354, 0.094573, 0.14]],
+      "sha256": "5f3a0ce8c7c2b038663c14b4161d0807d5d5e91e4156f99d579b100f33bf8b4b"
+    },
+    {
+      "file": "link0_9.obj",
+      "source_triangles": 416,
+      "target_triangles": 150,
+      "triangles": 149,
+      "shared_with_collision": false,
+      "welded_vertices": 228,
+      "bounds": [[-0.029419, -0.077089, 0.029071], [-0.02102, -0.067201, 0.036848]],
+      "sha256": "63dba54911e3b537278bb77ce325a81960ea5f08c23f9377a8ab1cfef3e40f34"
+    },
+    {
+      "file": "link1.obj",
+      "source_triangles": 12516,
+      "target_triangles": 1170,
+      "triangles": 1170,
+      "shared_with_collision": false,
+      "welded_vertices": 6260,
+      "bounds": [[-0.055015, -0.129363, -0.192], [0.055001, 0.055014, 0.055002]],
+      "sha256": "e875cc5ea94a74407c88108a9cb68264e212fc8268b576be0ec7906b0632d48e"
+    },
+    {
+      "file": "link2.obj",
+      "source_triangles": 12716,
+      "target_triangles": 1170,
+      "triangles": 1170,
+      "shared_with_collision": false,
+      "welded_vertices": 6360,
+      "bounds": [[-0.05503, -0.194, -0.055001], [0.055003, 0.055024, 0.129255]],
+      "sha256": "fddd69f3d583b16f7cff15b90bd3147aa17b13d7fdab86daf07782fd795efbe0"
+    },
+    {
+      "file": "link3_0.obj",
+      "source_triangles": 11835,
+      "target_triangles": 1120,
+      "triangles": 1119,
+      "shared_with_collision": false,
+      "welded_vertices": 5920,
+      "bounds": [[-0.055013, -0.055006, -0.121], [0.137498, 0.111057, 0.055002]],
+      "sha256": "bf7e331ea7c4d75956f8c564340a8b09d26bdf3fc81100efeb93618cb26cfe55"
+    },
+    {
+      "file": "link3_1.obj",
+      "source_triangles": 259,
+      "target_triangles": 100,
+      "triangles": 99,
+      "shared_with_collision": false,
+      "welded_vertices": 146,
+      "bounds": [[0.008998, -0.018397, -0.024144], [0.030404, 0.0005, -0.002231]],
+      "sha256": "58a0686e454556745ff42ea25750683a1e20ccbaf34e6e380f0a2451d5bfca98"
+    },
+    {
+      "file": "link3_2.obj",
+      "source_triangles": 332,
+      "target_triangles": 200,
+      "triangles": 199,
+      "shared_with_collision": false,
+      "welded_vertices": 187,
+      "bounds": [[0.042239, -0.018398, -0.091045], [0.069989, 0.0005, -0.04107]],
+      "sha256": "1e86dab2c7c1197867b8a2d4a567a55388bac66d694c485e93dc44ec65a039df"
+    },
+    {
+      "file": "link3_3.obj",
+      "source_triangles": 1807,
+      "target_triangles": 300,
+      "triangles": 300,
+      "shared_with_collision": false,
+      "welded_vertices": 977,
+      "bounds": [[0.014844, 0.053483, -0.063358], [0.135112, 0.100962, 0.052589]],
+      "sha256": "2051b36aef44ed6bd1e5f7ce1cbc38473b6f71ad0c5f2eae1cda9c9862011685"
+    },
+    {
+      "file": "link4_0.obj",
+      "source_triangles": 333,
+      "target_triangles": 200,
+      "triangles": 200,
+      "shared_with_collision": false,
+      "welded_vertices": 186,
+      "bounds": [[-0.040253, 0.040956, -0.018401], [-0.012439, 0.091044, 0.0005]],
+      "sha256": "2a2fa8215c741963bd91da8facf2a3c881fc6f99c9221c43180e9a1db3f6a350"
+    },
+    {
+      "file": "link4_1.obj",
+      "source_triangles": 12229,
+      "target_triangles": 1120,
+      "triangles": 1119,
+      "shared_with_collision": false,
+      "welded_vertices": 6117,
+      "bounds": [[-0.137509, -0.055, -0.054995], [0.054998, 0.124, 0.111015]],
+      "sha256": "e71623e87eccdafa7cdacef3e963096c8b8e7e5ada46e9b52897db8db5d6ebe6"
+    },
+    {
+      "file": "link4_2.obj",
+      "source_triangles": 1794,
+      "target_triangles": 320,
+      "triangles": 320,
+      "shared_with_collision": false,
+      "welded_vertices": 968,
+      "bounds": [[-0.067564, -0.052533, 0.053481], [0.052115, 0.06335, 0.100962]],
+      "sha256": "382cc93c076b8e717f8235a67fa6f126dee04c35a0b8c3c427fdbd5670ed826b"
+    },
+    {
+      "file": "link4_3.obj",
+      "source_triangles": 265,
+      "target_triangles": 100,
+      "triangles": 99,
+      "shared_with_collision": false,
+      "welded_vertices": 149,
+      "bounds": [[-0.073499, 0.002119, -0.018398], [-0.052153, 0.02416, 0.0005]],
+      "sha256": "97646fbdbf9a215dc85f320000c627afafbb645bd7441d856e6616c5763e22f2"
+    },
+    {
+      "file": "link5_0.obj",
+      "source_triangles": 3253,
+      "target_triangles": 450,
+      "triangles": 450,
+      "shared_with_collision": false,
+      "welded_vertices": 1820,
+      "bounds": [[-0.050299, 0.065795, -0.21254], [0.050401, 0.125691, 0.052178]],
+      "sha256": "740f5553c4067e559fb8c2bc90b70ae34bf150c37b811216650bc9146690a8e8"
+    },
+    {
+      "file": "link5_1.obj",
+      "source_triangles": 250,
+      "target_triangles": 100,
+      "triangles": 100,
+      "shared_with_collision": false,
+      "welded_vertices": 264,
+      "bounds": [[-0.01546, 0.098913, -0.133034], [-0.002997, 0.107423, -0.091897]],
+      "sha256": "a226dc3a12629f46af277daaa86941b6d761612badf63c8ac632e5b6182adb5c"
+    },
+    {
+      "file": "link5_2.obj",
+      "source_triangles": 14824,
+      "target_triangles": 1420,
+      "triangles": 1420,
+      "shared_with_collision": false,
+      "welded_vertices": 7414,
+      "bounds": [[-0.054562, -0.054287, -0.259], [0.054905, 0.129935, 0.047896]],
+      "sha256": "74f81d6a523c784883deb132ec80ceae78542aafb7a10b80df80fab6aee59ae8"
+    },
+    {
+      "file": "link6_0.obj",
+      "source_triangles": 746,
+      "target_triangles": 300,
+      "triangles": 300,
+      "shared_with_collision": false,
+      "welded_vertices": 516,
+      "bounds": [[-0.047904, -0.0512, -0.041], [0.128995, 0.04792, 0.040961]],
+      "sha256": "c667b0f9a484d134d23e33f76539c58cd21be0e66af85f57e1fc789ecf28c971"
+    },
+    {
+      "file": "link6_1.obj",
+      "source_triangles": 117,
+      "target_triangles": 117,
+      "triangles": 117,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[-0.011036, -0.012869, 0.051471], [0.011458, 0.011927, 0.054]],
+      "sha256": "45f7ca77695198b6d86ec2417ad4e42e6275044f0f96266699ee8e1057757ac1"
+    },
+    {
+      "file": "link6_10.obj",
+      "source_triangles": 1472,
+      "target_triangles": 220,
+      "triangles": 220,
+      "shared_with_collision": false,
+      "welded_vertices": 932,
+      "bounds": [[0.05843, 0.065206, -0.029382], [0.120984, 0.081584, 0.029979]],
+      "sha256": "771904973dc7130219099e2cdb6d3ac0d8a9275d89474ddea2e26d6550edf620"
+    },
+    {
+      "file": "link6_11.obj",
+      "source_triangles": 134,
+      "target_triangles": 134,
+      "triangles": 134,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.083128, 0.075998, -0.005], [0.092976, 0.077737, 0.005]],
+      "sha256": "8ae61e08b3ad064f25bbf03b22e59cc15d65883b5a7ce92711aff29df2493901"
+    },
+    {
+      "file": "link6_12.obj",
+      "source_triangles": 16,
+      "target_triangles": 16,
+      "triangles": 16,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.087053, 0.077189, -0.02655], [0.089745, 0.077825, -0.023156]],
+      "sha256": "f28d1bfd62b0244ffd19fb35fe9edefdf583d3c9167db944e87185d919e1d021"
+    },
+    {
+      "file": "link6_13.obj",
+      "source_triangles": 16,
+      "target_triangles": 16,
+      "triangles": 16,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.086557, 0.076921, 0.023409], [0.089756, 0.077948, 0.026591]],
+      "sha256": "0a55fa92dccb261d07200e6565fca4c850fd17f0c1ecf38821c0b97d51796c7d"
+    },
+    {
+      "file": "link6_14.obj",
+      "source_triangles": 1756,
+      "target_triangles": 250,
+      "triangles": 250,
+      "shared_with_collision": false,
+      "welded_vertices": 948,
+      "bounds": [[-0.046397, -0.043208, 0.028465], [0.064077, 0.043215, 0.056254]],
+      "sha256": "b6bfc3ef56515c5fb5319b62d8136ec3760a034d86e37a46af9fb7e468b3d3a2"
+    },
+    {
+      "file": "link6_15.obj",
+      "source_triangles": 2662,
+      "target_triangles": 350,
+      "triangles": 350,
+      "shared_with_collision": false,
+      "welded_vertices": 1643,
+      "bounds": [[0.054104, 0.062107, -0.03398], [0.12351, 0.080983, 0.033985]],
+      "sha256": "81055eb3d2ba2d4f0abb91f691c9c53de5b3a2911b567d74647c31409565e727"
+    },
+    {
+      "file": "link6_16.obj",
+      "source_triangles": 14325,
+      "target_triangles": 1370,
+      "triangles": 1370,
+      "shared_with_collision": false,
+      "welded_vertices": 7245,
+      "bounds": [[-0.047837, -0.0512, -0.04399], [0.132021, 0.079699, 0.054576]],
+      "sha256": "d4882810b580360b832ff825b1bded441ec53d57b5afce0b9be179ceea6159e7"
+    },
+    {
+      "file": "link6_2.obj",
+      "source_triangles": 41,
+      "target_triangles": 41,
+      "triangles": 41,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.053537, 0.060833, -0.034575], [0.123858, 0.079162, 0.034636]],
+      "sha256": "e54eee4d8232947ee8af65afd5a067e09dac2da6e7e585cb1dccb65496457da0"
+    },
+    {
+      "file": "link6_3.obj",
+      "source_triangles": 49,
+      "target_triangles": 49,
+      "triangles": 49,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.087143, 0.077057, -0.012807], [0.089169, 0.078235, -0.008484]],
+      "sha256": "d4f6a25ef32fa1fa4734146981994ee760232cb077c80fea6487d78a077c7f27"
+    },
+    {
+      "file": "link6_4.obj",
+      "source_triangles": 57,
+      "target_triangles": 57,
+      "triangles": 57,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.096469, 0.075465, -0.001001], [0.100804, 0.076275, 0.001]],
+      "sha256": "be353480fe71d46f7a96f0a3cbb7e112caaf8d88368826f321a36a253c8749b2"
+    },
+    {
+      "file": "link6_5.obj",
+      "source_triangles": 49,
+      "target_triangles": 49,
+      "triangles": 49,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.087138, 0.077058, 0.008472], [0.08916, 0.078223, 0.012801]],
+      "sha256": "7c87664623c3e1a6cb330db273227a69626dc5e53b4caff1d4ee7911eb3340c6"
+    },
+    {
+      "file": "link6_6.obj",
+      "source_triangles": 52,
+      "target_triangles": 52,
+      "triangles": 52,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.075584, 0.078631, -0.001001], [0.079721, 0.080282, 0.001001]],
+      "sha256": "8fbc031e0d07b795ebf99115c75223141caaba317cab569159f3d477a7821681"
+    },
+    {
+      "file": "link6_7.obj",
+      "source_triangles": 18,
+      "target_triangles": 18,
+      "triangles": 18,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.061967, 0.081543, -0.00135], [0.064778, 0.081645, 0.00135]],
+      "sha256": "7dc5ebb799fe281aab27d6e84e7a4efa0a8e42da2369ec83de3ea3f206f62d73"
+    },
+    {
+      "file": "link6_8.obj",
+      "source_triangles": 38,
+      "target_triangles": 38,
+      "triangles": 38,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[0.112922, 0.069942, -0.001647], [0.115915, 0.071902, 0.001648]],
+      "sha256": "e3f77381817a341030f9dcc4c4aa7c559f80411b453fd87eb0fefecca82151bf"
+    },
+    {
+      "file": "link6_9.obj",
+      "source_triangles": 72,
+      "target_triangles": 72,
+      "triangles": 72,
+      "shared_with_collision": false,
+      "welded_vertices": 0,
+      "bounds": [[-0.016275, -0.016315, 0.050559], [0.016317, 0.016305, 0.053915]],
+      "sha256": "25a56ea9b02a03b6cb5a81f31c54f54d0185e1a0b3937c37e4289d896e50215a"
+    },
+    {
+      "file": "link7_0.obj",
+      "source_triangles": 5374,
+      "target_triangles": 800,
+      "triangles": 799,
+      "shared_with_collision": false,
+      "welded_vertices": 2850,
+      "bounds": [[-0.013716, -0.013699, 0.060485], [0.081307, 0.081274, 0.096793]],
+      "sha256": "e0d53905d366042a2faaf38340ce86355571d7c8d501eac766540b59b1465ac7"
+    },
+    {
+      "file": "link7_1.obj",
+      "source_triangles": 491,
+      "target_triangles": 150,
+      "triangles": 150,
+      "shared_with_collision": false,
+      "welded_vertices": 257,
+      "bounds": [[0.053528, 0.006471, 0.069572], [0.075005, 0.031703, 0.094379]],
+      "sha256": "bfb4e5f7f77dbdb8801469655cbd2424377e00ca38aa03feef98a53c7d713d82"
+    },
+    {
+      "file": "link7_2.obj",
+      "source_triangles": 838,
+      "target_triangles": 250,
+      "triangles": 250,
+      "shared_with_collision": false,
+      "welded_vertices": 452,
+      "bounds": [[-0.039489, -0.039481, 0.080052], [-0.023713, -0.023735, 0.091595]],
+      "sha256": "726cfef5934e051af7cf2a2720a3fabeb7f1cd660db483793b95cd0c3a07e49a"
+    },
+    {
+      "file": "link7_3.obj",
+      "source_triangles": 487,
+      "target_triangles": 150,
+      "triangles": 150,
+      "shared_with_collision": false,
+      "welded_vertices": 286,
+      "bounds": [[-0.040078, -0.040037, 0.081568], [-0.033811, -0.033804, 0.09004]],
+      "sha256": "7c7e6fbc32fb098089b598110517bc33ce20f922a26931fecc5e573050045c2f"
+    },
+    {
+      "file": "link7_4.obj",
+      "source_triangles": 339,
+      "target_triangles": 110,
+      "triangles": 110,
+      "shared_with_collision": false,
+      "welded_vertices": 200,
+      "bounds": [[-0.040673, -0.040491, 0.081765], [-0.034701, -0.034594, 0.089875]],
+      "sha256": "2f082c8c462a839a4e2032c05c7ca114e9816b116c08611b599701ddb1058ae1"
+    },
+    {
+      "file": "link7_5.obj",
+      "source_triangles": 906,
+      "target_triangles": 250,
+      "triangles": 249,
+      "shared_with_collision": false,
+      "welded_vertices": 467,
+      "bounds": [[0.006482, 0.05348, 0.069601], [0.031437, 0.075031, 0.09439]],
+      "sha256": "0c6bd478cf1dd9b1583d4c1cc38158e38f6eda12b2e9e7020b1a03c1df182a6c"
+    },
+    {
+      "file": "link7_6.obj",
+      "source_triangles": 403,
+      "target_triangles": 130,
+      "triangles": 129,
+      "shared_with_collision": false,
+      "welded_vertices": 222,
+      "bounds": [[0.029657, 0.029437, 0.064988], [0.051411, 0.051121, 0.071787]],
+      "sha256": "96cfcf8887b594d2a83daf2e55ce1346965125364edbe9b296f6e5f7117de199"
+    },
+    {
+      "file": "link7_7.obj",
+      "source_triangles": 3244,
+      "target_triangles": 500,
+      "triangles": 500,
+      "shared_with_collision": false,
+      "welded_vertices": 1624,
+      "bounds": [[-0.044026, -0.044023, 0.052], [0.044017, 0.044017, 0.1068]],
+      "sha256": "ef163852389520c85c3f649c6b71ecc166df00010bccb3c63efed4aa2718affd"
+    }
+  ]
+}

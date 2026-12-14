@@ -43,6 +43,90 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `rsl_rl.models.CNNModel`，`MLPModel` 策略仍读取展平后的像素
   （[#2727](https://github.com/Motphys/UniLab/issues/2727)、
   [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)）。
+- Added the Franka pick-cube owners for the PPO entry point, a port of MuJoCo
+  Playground's `PandaPickCubeCartesian` on `mjwarp`: in `franka_pick_cube_state`
+  the policy reads the joint state and the value function the box state as
+  well, `franka_pick_cube_vision` reads one 64x64 RGB frame of the `front`
+  camera and nothing else, and
+  `franka_pick_cube_vision_privileged_critic` keeps the pixels-only policy
+  with a value function over privileged state. The vision policy and value
+  functions use the upstream network through
+  `unilab.tasks.manipulation.franka.pixel_models.PixelModel`: two
+  convolution blocks (16 filters at 5x5, then 32 at 3x3; stride 2, SAME
+  padding, ELU, a 2x2 max pool) and a 128x128x128 swish MLP. The three owners
+  train `algo.max_iterations: 147` by default, 1,505,280 env steps (1.5M);
+  upstream's budget of 10M env steps is
+  `training.stop_on_success=null algo.max_iterations=977`
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 PPO 入口的 Franka 抓取方块 owner，即 MuJoCo Playground
+  `PandaPickCubeCartesian` 在 `mjwarp` 上的移植：`franka_pick_cube_state`
+  的策略读取关节状态，价值函数另读方块状态；`franka_pick_cube_vision` 只读取
+  `front` 相机的一帧 64x64 RGB 图像；`franka_pick_cube_vision_privileged_critic`
+  保留纯像素策略，并让价值函数读取特权状态。视觉策略与价值函数通过
+  `unilab.tasks.manipulation.franka.pixel_models.PixelModel` 使用上游网络：
+  两个卷积块（先 16 个 5x5 卷积核，再 32 个 3x3 卷积核；stride 2、SAME
+  padding、ELU、2x2 max pool）和一个 128x128x128 的 swish MLP。三个 owner 默认训练
+  `algo.max_iterations: 147`，即 1,505,280 env steps（1.5M）；上游的 10M env steps 预算对应
+  `training.stop_on_success=null algo.max_iterations=977`
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added the completed-episode report of a PPO playback. The playback session
+  accumulates the per-term episode counts and the episode metrics that a
+  Manager-Based env publishes, and counts one episode per environment that
+  reset, so an episode ended by two terms counts once; `train` and `eval`
+  print the report after a recorded playback and store it beside the
+  checkpoint as `play_episode_report.json`. `eval --render-mode none` records
+  no video and opens no viewer (a pixel policy keeps rendering its camera
+  observations): it rolls the policy out with deterministic actions over
+  `training.play_env_num` environments for `training.play_steps` steps. The
+  Franka owners report the success rate of floor-start and of bootstrapped
+  episodes this way ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 PPO playback 的完结回合报告。playback session 累积 Manager-Based env
+  发布的各 termination term 回合计数与回合指标，并按复位的环境计数，同一回合被
+  两个 term 结束时只计一次；`train` 和 `eval` 在录制 playback 之后打印该报告，
+  并在 checkpoint 旁保存为 `play_episode_report.json`。`eval --render-mode none`
+  不录制视频、不打开查看器（像素策略仍渲染其相机观测）即可评估：它以确定性
+  动作让策略在 `training.play_env_num` 个环境上运行 `training.play_steps` 步。
+  Franka owner 以此报告 floor-start 回合与 bootstrapped 回合的成功率
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added a render-only visual twin for the `franka_pick_cube_vision` `mjwarp`
+  owner. The camera image and the offline video render decimated copies of the
+  Panda visual meshes (`scene_pick_cube_visual.xml`, about 20k triangles per arm
+  instead of 135k) through `env.scene.visual_model_file`; physics keeps stepping
+  `scene.model_file` with the original collision meshes.
+  `scripts/tools/franka_visual_twin.py` regenerates the twin from the scene and
+  the robot file, and `--decimate` the meshes from the hub copies after the
+  plan `decimation_plan.json`, which records the triangle count, bounding box
+  and SHA256 of every mesh; `--check` compares the files on disk with that
+  list and needs no decimator
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 `franka_pick_cube_vision` 的 `mjwarp` owner 的仅渲染视觉孪生场景。
+  相机图像与离线视频通过 `env.scene.visual_model_file` 渲染 Panda 视觉网格的
+  精简副本（`scene_pick_cube_visual.xml`，每条机械臂约 2 万个三角形，原为
+  13.5 万个）；物理仍步进 `scene.model_file`，碰撞网格保持原样。
+  `scripts/tools/franka_visual_twin.py` 从场景文件与机器人文件重新生成该
+  孪生场景；`--decimate` 按计划文件 `decimation_plan.json` 从 hub 上的原始
+  网格重新生成精简网格，该文件记录每个网格的三角形数、包围盒与 SHA256；
+  `--check` 把磁盘上的文件与该清单比对，不需要 decimator
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added `tip_action_limit` to the Franka pick-cube action term
+  (`CartesianIncrementActionCfg`). When it is a number, the two tip actions
+  are clamped to the range from minus the limit to plus the limit before
+  `action_scale` is applied; the gripper action is not clamped. `None`, the
+  default, keeps the actions unbounded, so no owner changes. The key is not in
+  the owner YAML and takes Hydra's append form,
+  `+env.actions.arm.tip_action_limit=1.0`. `1.0` is the range of upstream's
+  tanh-normal policy, but a clamp on this owner's Gaussian is not that
+  distribution: with it, two of three seeds reach at least 99.66 % floor-start
+  success at the final checkpoint and the third does not learn
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 新增 Franka 抓取方块动作 term（`CartesianIncrementActionCfg`）的
+  `tip_action_limit`。它为数时，两个手部动作在应用 `action_scale` 之前被限制在
+  负该值到正该值的范围内；夹爪动作不受限制。默认值 `None` 保持动作无界，因此
+  owner 不变。owner YAML 中没有这个键，因此使用 Hydra 的追加形式
+  `+env.actions.arm.tip_action_limit=1.0`。`1.0` 是上游 tanh-normal 策略的范围，
+  但加在本 owner 高斯分布上的限制不是那种分布：使用它时三个 seed 中有两个在最终
+  checkpoint 上达到至少 99.66 % 的地面起点成功率，第三个没有学会
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ### Removed / 移除
 
@@ -122,6 +206,85 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 ### Changed / 变更
 
+- The offline recording and the viewer of the Franka pick-cube tasks render a
+  showcase scene after the look of the Isaac Lab lift task: a floor grid, an
+  amber outline of every pick bay, a stand under the `front` camera, a riser
+  with spare blocks, and a key light with shadows and a fill light. The
+  decoration is a visual-only body in geom group 1 outside the view of the
+  `front` camera, so the policy image does not change: on an RTX 4090 the
+  difference between the images uniraster renders before and after lies within
+  its own run-to-run jitter, and one batch render of 1024 rows takes 3.67 ms
+  either way. The owners pin `training.render_spacing` to the 2 m tile of the
+  decoration and set the recording camera to a front-right view from above
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- Franka pick-cube 任务的离线录制与查看器渲染带展示装饰的第三视角，参照 Isaac Lab lift
+  任务的外观：地面网格线、每条抓取通道的琥珀色标线、`front` 相机下的支架、放有备用方块的
+  低台，以及带阴影的主光和补光。装饰是 geom group 1 中位于 `front` 相机视野之外的纯视觉
+  body，因此 policy 图像不变：在 RTX 4090 上，uniraster 渲染的改动前后图像的差异处于它自身
+  连渲两次的抖动之内，1024 行的一批渲染前后都是 3.67 ms。各 owner 把
+  `training.render_spacing` 固定为装饰的 2 m 瓦片，并把录制相机设为右前方俯视
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added `training.stop_on_success` to the PPO entry point: a run ends when the
+  deterministic policy passes a task's success metric on a probe. From
+  `warmup_iterations` on, every `interval` iterations, the policy rolls out on
+  the training environments for a `steps`-step screen; a screen below
+  `threshold` but at least `confirm_rate` goes on to `confirm_steps`, the
+  horizon of the evaluation, so late successes count. A success rate of
+  `threshold` over the rows an optional `cohort_metric` does not leave out
+  saves `model_<iteration>.pt` and completes the run with
+  `completion_reason: success_criterion_met`. `algo.max_iterations` stays the
+  cap, `null` keeps the step budget, and the rule needs one process.
+  `MetricsManager.step_values` exposes the per-environment value of one metric
+  for the probe. The `franka_pick_cube_vision` owner stops at a floor-start
+  success rate of 99 %: on an RTX 4090 four of five seeds met the criterion in
+  54 s to 85 s instead of about 618 s for the 10M budget, and the fifth
+  reached the default budget of 1.5M env steps without passing. Its vision
+  encoder skips the empty padding of its first max-pool and applies ELU in
+  place, which takes an iteration from 0.77 s to 0.71 s with an unchanged
+  forward ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `franka_pick_cube_vision_privileged_critic` now renders the visual twin of the
+  pixels-only owner instead of the Menagerie meshes, which make an iteration
+  about three times slower, and trains on four epochs per batch instead of
+  eight. With the stop rule it reaches the success criterion in 20 s to 44 s on
+  an RTX 4090 (eight runs, median 32 s), against the roughly seven minutes that
+  MuJoCo Playground's vision notebook reports for its training
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `mdp.CameraImage` renders only the rows that a reset selects when
+  `reset_render_max_envs` is set. The selected-row autoreset reads the camera
+  term once more at the reset boundary of almost every control step, and that
+  read rendered the whole batch again. On the Franka pick-cube vision task a
+  control step of the training loop takes 20.4 ms instead of 26.2 ms with the
+  pixels-only critic and 19.6 ms instead of 23.4 ms with the privileged one
+  (same seed, renderer on and off). A larger reset, a full reset and a
+  `ResetSelection` still render every row, and the reset-boundary image equals
+  a full render bit for bit. A value of `num_envs` or more is cut to
+  `num_envs - 1`, so the 128 of the Franka vision owners also serves a
+  playback of 16 envs ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 为 PPO 入口新增 `training.stop_on_success`：确定性策略在探测中通过任务的成功指标时，
+  训练结束。从 `warmup_iterations` 起，每隔 `interval` 次迭代，策略在训练 env 上做一次
+  `steps` 步的初筛；低于 `threshold` 但不低于 `confirm_rate` 的初筛继续到 `confirm_steps`
+  （评估的步数），此时较晚成功的回合也计入。在可选的 `cohort_metric` 未排除的行上成功率达到
+  `threshold` 时，保存 `model_<iteration>.pt`，并以 `completion_reason: success_criterion_met`
+  结束训练。`algo.max_iterations` 仍是上限，`null` 保持步数预算，该规则只支持单进程。
+  `MetricsManager.step_values` 为探测提供单个指标的逐 env 数值。
+  `franka_pick_cube_vision` owner 在地面起点成功率达到 99 % 时停止：在 RTX 4090 上，
+  五个 seed 中有四个在 54 s 到 85 s 达标，而 10M 预算约需 618 s；第五个跑完 1.5M
+  env steps 的默认预算仍未达标。其视觉编码器不再补第一个 max-pool 的空 padding，
+  并原地应用 ELU，一次迭代从 0.77 s 降到 0.71 s，前向不变
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `franka_pick_cube_vision_privileged_critic` 现在与纯像素 owner 一样渲染视觉孪生，而不是
+  使一次迭代慢约三倍的 Menagerie 网格，并且每批数据训练 4 个 epoch 而不是 8 个。配合停止
+  规则，它在 RTX 4090 上用 20 s 到 44 s 到达成功标准（八次训练，中位数 32 s）；
+  MuJoCo Playground 的视觉 notebook 报告其训练约需七分钟
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `mdp.CameraImage` 在设置 `reset_render_max_envs` 时只渲染重置选中的行。选定行自动重置
+  几乎在每个控制步都会在重置边界再读取一次相机 term，而这次读取此前会把整个批次再渲染
+  一遍。在 Franka 抓取方块视觉任务上，训练回路的一个控制步在纯像素 critic 下为
+  20.4 ms（不设时 26.2 ms），在特权 critic 下为 19.6 ms（不设时 23.4 ms；同一
+  seed，渲染器开与关）。行数更多的重置、整批重置与 `ResetSelection` 仍渲染所有行，
+  重置边界的图像与整批渲染逐位一致。不小于 `num_envs` 的取值会被截到
+  `num_envs - 1`，因此 Franka 视觉 owner 的 128 同样适用于 16 个 env 的 playback
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Updated the `unisim-core` pin from 2.9.3 to 2.10.0 in both dependency
   tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
   profile; base and `motrix` in the ROCm profile) and regenerated
@@ -165,6 +328,18 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
   变更只添加依赖声明
   （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
+- The sim2sim contract DENYLIST covers `algo.actor.class_name`,
+  `algo.critic.class_name`, `algo.actor.activation` and
+  `algo.critic.activation`. The model class and its activation define the
+  network behind the checkpoint weights; a play config that changed either
+  passed the check before. Runs trained before this change keep playing: the
+  fields are compared when the training snapshot holds them
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- sim2sim 契约的 DENYLIST 现覆盖 `algo.actor.class_name`、
+  `algo.critic.class_name`、`algo.actor.activation` 与 `algo.critic.activation`。
+  模型类及其激活函数定义了 checkpoint 权重所属的网络，此前修改二者的 play
+  配置能通过检查。在此之前训练的运行仍可播放：仅当训练快照含这些字段时才比较
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Moved the `unisim-core` requirement from the exact pin `==2.10.0` to the
   compatible release `~=2.10.1` (`>=2.10.1, ==2.10.*`) in both dependency
   tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
@@ -233,6 +408,63 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   该门控；`unisim-core` 2.10.0 改为依据已 await 的 step receipt 放行
   （unilabsim/unisim#621）
   （[#2723](https://github.com/Motphys/UniLab/issues/2723)）。
+- A recorded playback through the offline recorder now fails the command when
+  it would show more than 64 environments (`unilab.base.base.MAX_RECORD_ENVS`).
+  The offline recorder, which the backends without a native video capture such
+  as `mjwarp` use, draws every environment into one 1280x720 MuJoCo scene and
+  accepted any `training.play_env_num`; a recording of 1024 environments made
+  its host unresponsive. `RecordGridError` names `training.play_env_num` and
+  `training.play_render_mode` instead of ending as a warning; `SnapshotPlaybackSession`
+  has the same limit, and a backend with a native video capture is not bounded
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 录制 playback 经离线录制器时，若环境数超过 64 个，现在使命令失败
+  （`unilab.base.base.MAX_RECORD_ENVS`）。离线录制器（`mjwarp` 等没有原生视频
+  采集的后端使用它）把所有环境画进同一个 1280x720 MuJoCo 场景，此前接受任意
+  `training.play_env_num`；一次 1024 个环境的录制使其主机失去响应。
+  `RecordGridError` 会指出 `training.play_env_num` 与 `training.play_render_mode`，
+  而不再只以 warning 结束；`SnapshotPlaybackSession` 使用同一上限，有原生视频
+  采集的后端不受此限制
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- The Franka mesh directory stays out of the built package:
+  `src/unilab/assets/robots/franka/assets/**` is excluded from the sdist and
+  the wheel, including the decimated meshes of the visual twin
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- Franka 网格目录不再进入构建产物：`src/unilab/assets/robots/franka/assets/**`
+  被 sdist 与 wheel 排除，视觉孪生场景的精简网格也在其中
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- An evaluation that finished no longer fails when its report cannot be
+  stored. `play_episode_report.json` is written beside the checkpoint; a log
+  directory that cannot be written, or a session that cannot finish its
+  report, prints a warning and leaves the printed report as the result
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 已完成的评估不再因报告无法保存而失败。`play_episode_report.json` 写入
+  checkpoint 旁；日志目录不可写或 session 无法完成报告时，打印 warning，
+  已打印的报告即为结果
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Site tensors of an entity that only declares pose packets, such as a robot
+  observed by `mdp.CameraImage`, were read on the axis of the velocity
+  packets. With a site on a moving body that indexed past the end of the
+  narrower packet on `mjwarp` (a device-side assert on the `gripper` site).
+  Each packet field now resolves its owning bodies on its own axis
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- 仅声明位姿 packet 的实体（例如被 `mdp.CameraImage` 观测的机器人）的 site
+  tensor 此前按速度 packet 的轴读取。当 site 位于运动刚体上时，在 `mjwarp`
+  上会越过较窄 packet 的末尾（`gripper` site 触发 device-side assert）。现在
+  每个 packet 字段都在自己的轴上解析所属刚体
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- `unilab-pull-assets` and the asset resolvers now fail closed when a
+  registered directory is not on the hub. `_resolve_snapshot_dir` returned
+  after a download that wrote nothing, because a pattern that matches nothing
+  on the hub raises nothing, so a robot that was registered but never uploaded
+  pulled with exit code 0. The marker is now checked again after the download,
+  and one `FileNotFoundError` names the directory, the repository and the
+  robot or scene ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- `unilab-pull-assets` 与 asset resolver 现在在已注册的目录不在 hub 上时 fail
+  closed。`_resolve_snapshot_dir` 此前在什么也没写入的下载之后直接返回，因为在
+  hub 上匹配不到任何文件的模式不会抛出异常，于是已注册但从未上传的机器人会以
+  退出码 0 完成拉取。现在下载之后会再次检查标记文件，并抛出一个指明目录、仓库与
+  机器人或场景的 `FileNotFoundError`
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 
 ## 1.6.7 (2026-12-11)
 

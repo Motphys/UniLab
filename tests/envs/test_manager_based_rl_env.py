@@ -2013,11 +2013,21 @@ def test_mujoco_camera_image_observation_publishes_flat_images(tmp_path: Path) -
         backend.close()
 
 
+@pytest.mark.parametrize("reset_render_max_envs", [None, 1], ids=["full-render", "reset-renderer"])
 def test_mujoco_camera_image_observation_tracks_steps_and_partial_reset(
-    tmp_path: Path,
+    tmp_path: Path, reset_render_max_envs: int | None
 ) -> None:
-    env, backend = _build_camera_env(tmp_path, policy_terms={"rgb": _camera_term()})
+    """The autoreset re-renders its rows, through the whole batch or the reset renderer."""
+    env, backend = _build_camera_env(
+        tmp_path,
+        policy_terms={"rgb": _camera_term(params={"reset_render_max_envs": reset_render_max_envs})},
+    )
     try:
+        if reset_render_max_envs is not None:
+            assert (
+                env.observation_manager.get_term_cfg("policy", "rgb").func._reset_renderer
+                is not None
+            )
         first = env.init_state().obs["obs"].clone()
         last = first
         for _ in range(12):

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from unisim.backend.base import torch_device_matches
 from unisim.errors import BackendError, OptionalDependencyError
+from unisim.perception.descriptors import PoseTensorView
 
 from unilab.envs.mdp.full_scene_pose import PoseSources, gather_pose, resolve_pose_sources
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
@@ -29,6 +30,7 @@ _CAMERA_IMAGE_PARAMS = frozenset(
         "textures",
         "renderer",
         "renderer_options",
+        "reset_render_max_envs",
     }
 )
 
@@ -73,6 +75,14 @@ class CameraImage(ManagerTermBase):
     - ``renderer_options`` (``{}``): extra keyword arguments of the renderer
       factory; ``num_envs``, ``num_cameras``, ``width`` and ``height`` are
       owned by the term.
+    - ``reset_render_max_envs`` (``None``): size of a second renderer that
+      serves the reset boundary, with at most ``num_envs - 1`` rows. Every
+      per-step read renders all rows. When ``reset`` selected at most that many
+      rows and a full image is published, the next read renders only those rows
+      and every other row keeps its published image; a larger reset, a full
+      reset, or a ``ResetSelection`` renders all rows. The renderer must keep
+      the image of a row independent of the batch it is rendered in, as
+      ``uniraster`` does.
     """
 
     # Requests every entity's body pose in the packed read plan (pose only).
@@ -133,11 +143,24 @@ class CameraImage(ManagerTermBase):
         self.textures = textures
         self.renderer = renderer
         self.renderer_options = dict(options)
+        reset_render_max_envs = params.get("reset_render_max_envs")
+        if reset_render_max_envs is not None:
+            reset_render_max_envs = _positive_int("reset_render_max_envs", reset_render_max_envs)
+        self.reset_render_max_envs = reset_render_max_envs
+        # A full reset renders every row through the main renderer, so the second
+        # renderer never needs more than num_envs - 1 rows: an owner's value carries
+        # over to a play run of fewer envs. One env has no partial reset.
+        self._reset_capacity = (
+            min(reset_render_max_envs, env.num_envs - 1) if reset_render_max_envs is not None else 0
+        )
         self.channels = 3 + int(depth)
         self.image_shape = (self.channels, self.height, self.width)
         self.observation_width = self.channels * self.height * self.width
         self._device = torch.device(env.device)
         self._renderer: Any = None
+        self._reset_renderer: Any = None
+        self._reset_rows: torch.Tensor | None = None
+        self._published = False
         self._bound = False
         self._closed = False
         self._observation: torch.Tensor | None = None
@@ -145,6 +168,9 @@ class CameraImage(ManagerTermBase):
         self._pose_body_names: tuple[str, ...] = ()
         self._pose_pos: torch.Tensor | None = None
         self._pose_quat: torch.Tensor | None = None
+        self._reset_index: torch.Tensor | None = None
+        self._reset_pose_pos: torch.Tensor | None = None
+        self._reset_pose_quat: torch.Tensor | None = None
 
     def bind_read_phase(self) -> None:
         """Materialize and bind the renderer after packed pose reads compile."""
@@ -178,6 +204,21 @@ class CameraImage(ManagerTermBase):
             dtype=torch.float32,
             device=self._device,
         )
+        if self._reset_renderer is not None:
+            assert self._reset_capacity
+            self._reset_index = torch.zeros(
+                (self._reset_capacity,), dtype=torch.int64, device=self._device
+            )
+            self._reset_pose_pos = torch.zeros(
+                (self._reset_capacity, len(self._pose_body_names), 3),
+                dtype=torch.float32,
+                device=self._device,
+            )
+            self._reset_pose_quat = torch.zeros(
+                (self._reset_capacity, len(self._pose_body_names), 4),
+                dtype=torch.float32,
+                device=self._device,
+            )
         self._bound = True
 
     def _bind(self) -> None:
@@ -210,9 +251,22 @@ class CameraImage(ManagerTermBase):
                     "read; list these bodies in the entity body_names. Uncovered bodies: "
                     f"{sorted(uncovered)}"
                 )
+        self._renderer = self._create_bound_renderer(scene, camera_spec, self._env.num_envs)
+        if self._reset_capacity:
+            try:
+                self._reset_renderer = self._create_bound_renderer(
+                    scene, camera_spec, self._reset_capacity
+                )
+            except Exception:
+                renderer, self._renderer = self._renderer, None
+                renderer.close()
+                raise
+
+    def _create_bound_renderer(self, scene: Any, camera_spec: Any, num_envs: int) -> Any:
+        """Create one renderer of ``num_envs`` rows and negotiate, materialize, and bind it."""
         renderer = _create_batch_renderer(
             self.renderer,
-            num_envs=self._env.num_envs,
+            num_envs=num_envs,
             num_cameras=1,
             width=self.width,
             height=self.height,
@@ -232,10 +286,10 @@ class CameraImage(ManagerTermBase):
                     f"pose/render/output profile on {self._device}"
                 )
             shape = (renderer.num_envs, renderer.num_cameras, renderer.width, renderer.height)
-            if shape != (self._env.num_envs, 1, self.width, self.height):
+            if shape != (num_envs, 1, self.width, self.height):
                 raise NotImplementedError(
                     f"CameraImage renderer '{self.renderer}' reports shape {shape}, but the "
-                    f"term requested {(self._env.num_envs, 1, self.width, self.height)}"
+                    f"term requested {(num_envs, 1, self.width, self.height)}"
                 )
             renderer.materialize(scene)
             renderer.bind_pose_layout(self._pose_body_names)
@@ -243,7 +297,7 @@ class CameraImage(ManagerTermBase):
         except Exception:
             renderer.close()
             raise
-        self._renderer = renderer
+        return renderer
 
     def __call__(
         self,
@@ -256,12 +310,15 @@ class CameraImage(ManagerTermBase):
         textures: str | None = None,
         renderer: str | None = None,
         renderer_options: Mapping[str, Any] | None = None,
+        reset_render_max_envs: int | None = None,
     ) -> torch.Tensor:
         """Render the camera and return the flattened image tensor.
 
         Refreshes the full-scene pose from the packed read plan, publishes it
         to the renderer with the environment origins, and copies the
-        renderer-owned RGB-D views into the term-owned carrier.
+        renderer-owned RGB-D views into the term-owned carrier. On the reset
+        boundary only the selected rows are rendered when ``reset_render_max_envs``
+        admits them.
         """
         for name, value in (
             ("camera", camera),
@@ -272,6 +329,7 @@ class CameraImage(ManagerTermBase):
             ("textures", textures),
             ("renderer", renderer),
             ("renderer_options", renderer_options),
+            ("reset_render_max_envs", reset_render_max_envs),
         ):
             if value is not None and value != getattr(self, name):
                 raise ValueError(
@@ -282,22 +340,28 @@ class CameraImage(ManagerTermBase):
             raise NotImplementedError("CameraImage must bind its read phase before compute")
         assert self._pose_pos is not None
         assert self._pose_quat is not None
+        rows, self._reset_rows = self._reset_rows, None
         try:
+            pose = None
             if self._pose_body_names:
                 read_plan = getattr(env.scene, "read_plan", None)
                 if read_plan is None or not read_plan.ready:
                     raise RuntimeError("CameraImage requires a refreshed packed read phase")
-                self._renderer.update_pose_tensor(
-                    gather_pose(
-                        read_plan,
-                        self._pose_sources,
-                        self._pose_body_names,
-                        self._pose_pos,
-                        self._pose_quat,
-                    )
+                pose = gather_pose(
+                    read_plan,
+                    self._pose_sources,
+                    self._pose_body_names,
+                    self._pose_pos,
+                    self._pose_quat,
                 )
-            result = self._renderer.render_tensor(self._env_origins(), None)
-            self._observation.copy_(result.rgbd[:, 0, :, :, : self.channels])
+            if rows is not None and self._reset_renderer is not None:
+                assert self._reset_index is not None
+                self._render_rows(self._reset_renderer, self._reset_index, rows, pose)
+            else:
+                if pose is not None:
+                    self._renderer.update_pose_tensor(pose)
+                self._publish(self._renderer, self._env_origins())
+                self._published = True
         except (
             AttributeError,
             KeyError,
@@ -308,6 +372,44 @@ class CameraImage(ManagerTermBase):
         ) as exc:
             raise type(exc)(f"CameraImage tensor render failed: {exc}") from exc
         return self._observation.reshape(self._env.num_envs, -1)
+
+    def _publish(self, renderer: Any, env_origins: torch.Tensor) -> None:
+        """Render every row and copy the renderer-owned RGB-D view into the carrier."""
+        assert self._observation is not None
+        result = renderer.render_tensor(env_origins, None)
+        self._observation.copy_(result.rgbd[:, 0, :, :, : self.channels])
+
+    def _render_rows(
+        self, renderer: Any, index: torch.Tensor, rows: torch.Tensor, pose: Any
+    ) -> None:
+        """Render ``rows`` with a fixed-size renderer; every other row keeps its image.
+
+        The renderer has a fixed row count, so the row index is padded with row
+        zero up to that count and the padded image is never published. ``rows``
+        may live on another device; the padded index carries it. ``pose`` is the
+        refreshed full-width body pose, or ``None`` for a static scene.
+        """
+        assert self._observation is not None
+        count = rows.numel()
+        index[:count].copy_(rows)
+        if count < index.numel():
+            index[count:].fill_(0)
+        if pose is not None:
+            assert self._reset_pose_pos is not None
+            assert self._reset_pose_quat is not None
+            torch.index_select(pose.pos_w, 0, index, out=self._reset_pose_pos)
+            torch.index_select(pose.quat_w, 0, index, out=self._reset_pose_quat)
+            renderer.update_pose_tensor(
+                PoseTensorView(
+                    body_names=pose.body_names,
+                    pos_w=self._reset_pose_pos,
+                    quat_w=self._reset_pose_quat,
+                )
+            )
+        result = renderer.render_tensor(self._env_origins().index_select(0, index), None)
+        self._observation.index_copy_(
+            0, index[:count], result.rgbd[:count, 0, :, :, : self.channels].to(torch.float32)
+        )
 
     def _env_origins(self) -> torch.Tensor:
         """Return the per-environment frame origins as a contiguous float32 batch."""
@@ -320,12 +422,27 @@ class CameraImage(ManagerTermBase):
         """Release renderer resources before the scene read plan closes."""
         self._closed = True
         renderer, self._renderer = self._renderer, None
+        reset_renderer, self._reset_renderer = self._reset_renderer, None
         if renderer is not None:
             renderer.close()
+        if reset_renderer is not None:
+            reset_renderer.close()
 
     def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
-        """Retain renderer state; observations refresh from the next read phase."""
-        del env_ids
+        """Select the rows that the reset-boundary read re-renders.
+
+        Without ``reset_render_max_envs`` the term retains its state and the
+        next read renders every row.
+        """
+        self._reset_rows = None
+        if (
+            self._reset_renderer is None
+            or not self._published
+            or not isinstance(env_ids, torch.Tensor)
+            or not 0 < env_ids.numel() <= self._reset_capacity
+        ):
+            return
+        self._reset_rows = env_ids
 
 
 def _create_batch_renderer(renderer: str, **options: Any) -> Any:

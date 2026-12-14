@@ -1,0 +1,151 @@
+<!--
+  Franka Panda pick-cube scene with the training camera.
+  Derived from google-deepmind/mujoco_playground @ 6f0fd18,
+  rss2025/mujoco_playground/_src/manipulation/franka_emika_panda/xmls/
+  mjx_single_cube_camera.xml and sensor.xml. Copyright 2026 Google LLC.
+  Apache-2.0. Modified by UniLab:
+    - the robot include and the task sensors are inlined in this one fragment;
+    - the MJX-only max_contact_points numeric is dropped (mjwarp capacities are
+      owner config: env.mjwarp_nconmax / env.mjwarp_njmax);
+    - the checker groundplane texture is a flat-colour material, because the
+      camera-image observation projects geoms without textures (upstream trains
+      with use_textures=False);
+    - the box init-line marker is a thin box instead of a finite plane, because
+      the uniraster camera renderer intersects planes as unbounded;
+    - the ten off_white materials used only by the sim2real domain randomizer
+      are dropped;
+    - the mocap target is a static marker in hidden geom group 4. The target
+      position is a task constant (x_plane, 0, 0.20) and mjwarp tensor resets
+      do not support mocap models;
+    - the showcase decoration, the lights and the visual settings serve the
+      MuJoCo render of the third-person view only (offline video, viewer). The
+      decoration lies outside the view of the `front` camera.
+-->
+<mujoco model="franka pick cube scene">
+  <include file="franka.xml"/>
+
+  <!-- The showcase decoration never collides. -->
+  <default>
+    <default class="showcase">
+      <geom group="1" contype="0" conaffinity="0"/>
+    </default>
+  </default>
+
+  <statistic center="0.3 0 0.4" extent="1"/>
+
+  <option timestep="0.005" iterations="5" ls_iterations="8" integrator="implicitfast">
+    <flag eulerdamp="disable"/>
+  </option>
+
+  <!-- Look of the MuJoCo render (offline video, viewer). The camera image is
+       rasterized by uniraster from geometry and colour alone: it reads no
+       light, skybox or visual setting. -->
+  <visual>
+    <headlight diffuse="0.22 0.22 0.22" ambient="0.30 0.30 0.31" specular="0 0 0"/>
+    <rgba haze="0.047 0.078 0.11 1" fog="0.047 0.078 0.11 1"/>
+    <global azimuth="120" elevation="-20"/>
+    <!-- The default 4096 shadow map speckles the far floor under the key light. -->
+    <quality shadowsize="8192"/>
+    <map znear="0.02" zfar="60"/>
+    <scale contactwidth="0.075" contactheight="0.025" forcewidth="0.05" com="0.05" framewidth="0.01" framelength="0.2"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.03 0.05 0.075" rgb2="0.064 0.106 0.145" width="64" height="256"/>
+    <material name="groundplane" rgba="0.15 0.25 0.35 1" reflectance="0.2"/>
+    <material name="showcase_beacon" rgba="0.25 1 0.45 1" emission="0.7"/>
+  </asset>
+
+  <worldbody>
+    <!-- Lights of the MuJoCo render: a key with shadows from the front right
+         and a fill from the back left. The offline recorder adds the lights
+         once for the whole env grid, so both are wide spots from high above
+         the 16-env recording; their quadratic attenuation fades the floor
+         beyond the grid into the dark. -->
+    <light name="top" pos="6 -5 7" dir="-0.45 0.42 -1" cutoff="80" exponent="0"
+           diffuse="1.5 1.5 1.5" specular="0.22 0.22 0.22" attenuation="1 0 0.012" castshadow="true"/>
+    <light name="fill" pos="-3 8 6" dir="0.45 -0.75 -1" cutoff="85" exponent="0"
+           diffuse="0.42 0.44 0.47" specular="0 0 0" attenuation="1 0 0.012" castshadow="false"/>
+    <!-- Matching the Realsense D435. Fixed world camera: the policy observation view. -->
+    <camera fovy="42" name="front" pos="1.176 0.001 0.483" xyaxes="0.006 1.000 -0.000 -0.720 0.004 0.694"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" contype="1"/>
+    <!-- White strip marking the box init line; never collides. A thin box
+         instead of upstream's finite plane: uniraster intersects plane geoms
+         as unbounded, which would hide the floor behind the strip. Geom group
+         1, which the camera image renders like group 0: the offline recorder
+         copies group-1 statics under every env of the grid, whereas a group-0
+         box in the worldbody makes it copy the unbounded floor plane too. -->
+    <geom name="init_space" size="0.02 1 0.0005" type="box" pos="0.631 0 0.0015" rgba="1 1 1 1"
+     group="1" contype="0" conaffinity="0"/>
+    <body name="box" pos="1 0 0.03">
+      <freejoint name="box_joint"/>
+      <geom type="box" name="box" size="0.02 0.02 0.03" condim="3"
+       friction="1 .03 .003" rgba="1 0 0 1" contype="2" conaffinity="1" solref="0.01 1"/>
+    </body>
+    <!-- Goal marker at the target height. Group 4 keeps it out of the default
+         view and out of the camera-image observation (geom groups 0-2). -->
+    <body name="target" pos="0.631 0 0.20">
+      <geom type="box" name="target" size="0.02 0.02 0.03" rgba="1 0 0 0.2" group="4" contype="0" conaffinity="0"/>
+    </body>
+    <!-- Showcase decoration of the third-person view: a floor grid, the amber
+         outline of the pick bay, a stand under the `front` camera and a riser
+         with spare blocks. Visual-only geom group 1 on 2 m tiles that start at
+         the robot base: an offline recording tiles them with
+         `training.render_spacing=2.0`. No geom lies in the view of the `front`
+         camera, so the policy image is the one of the bare scene; a unit test
+         keeps it so. -->
+    <body name="showcase" childclass="showcase">
+      <geom name="showcase_grid_x" type="box" size="0.012 1 0.0005" pos="-1 0 0.0005"
+       rgba="0.60 0.66 0.74 1"/>
+      <geom name="showcase_grid_y" type="box" size="1 0.012 0.0005" pos="0 -1 0.0005"
+       rgba="0.60 0.66 0.74 1"/>
+      <!-- Rear line of the bay and its two side lines; the tile border at x=1
+           closes the bay at the front. -->
+      <geom name="showcase_bay_rear" type="box" size="0.012 1 0.0005" pos="0.08 0 0.0005"
+       rgba="0.95 0.66 0.12 1"/>
+      <geom name="showcase_bay_left" type="box" size="0.46 0.012 0.0005" pos="0.54 0.5 0.0005"
+       rgba="0.95 0.66 0.12 1"/>
+      <geom name="showcase_bay_right" type="box" size="0.46 0.012 0.0005" pos="0.54 -0.5 0.0005"
+       rgba="0.95 0.66 0.12 1"/>
+      <!-- Stand of the `front` camera, which looks toward -x and down: the post
+         and the head are behind its lens, the arm reaches under it. -->
+      <geom name="showcase_cam_base" type="cylinder" size="0.07 0.008" pos="1.27 0 0.008"
+       rgba="0.12 0.12 0.13 1"/>
+      <geom name="showcase_cam_post" type="cylinder" size="0.013 0.245" pos="1.27 0 0.26"
+       rgba="0.16 0.16 0.17 1"/>
+      <geom name="showcase_cam_arm" type="box" size="0.034 0.011 0.009" pos="1.238 0 0.505"
+       rgba="0.16 0.16 0.17 1"/>
+      <geom name="showcase_cam_head" type="box" size="0.045 0.013 0.012" pos="1.190 0.001 0.497"
+       xyaxes="0.006 1.000 0 -0.720 0.004 0.694" rgba="0.10 0.10 0.11 1"/>
+      <geom name="showcase_cam_beacon" type="cylinder" size="0.016 0.02" pos="1.27 0 0.535"
+       material="showcase_beacon"/>
+      <geom name="showcase_cam_cap" type="cylinder" size="0.019 0.005" pos="1.27 0 0.56"
+       rgba="0.10 0.10 0.11 1"/>
+      <!-- Parts riser behind the robot's left shoulder. -->
+      <geom name="showcase_riser" type="box" size="0.30 0.22 0.05" pos="-0.55 0.62 0.05"
+       rgba="0.08 0.08 0.09 1"/>
+      <geom name="showcase_block_orange" type="box" size="0.035 0.035 0.035" pos="-0.66 0.55 0.135"
+       rgba="0.95 0.55 0.08 1"/>
+      <geom name="showcase_block_blue" type="box" size="0.035 0.035 0.035" pos="-0.50 0.62 0.135"
+       quat="0.9238795 0 0 0.3826834" rgba="0.12 0.45 0.85 1"/>
+      <geom name="showcase_block_green" type="box" size="0.035 0.035 0.035" pos="-0.58 0.72 0.135"
+       rgba="0.15 0.65 0.35 1"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <contact name="left_finger_pad_floor_found" geom1="left_finger_pad" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="right_finger_pad_floor_found" geom1="right_finger_pad" geom2="floor" reduce="mindist" num="1" data="found"/>
+    <contact name="hand_capsule_floor_found" geom1="hand_capsule" geom2="floor" reduce="mindist" num="1" data="found"/>
+  </sensor>
+
+  <keyframe>
+    <key name="low_home"
+      qpos="-0.00002 0.47804 -0.00055 -1.81309 -0.00161 2.34597 0.78501 0.04000 0.04000 0.70000 0.00000 0.03000 1.00000 0.00000 0.00000 0.00000"
+      ctrl="-0.00002 0.47804 -0.00055 -1.81309 -0.00161 2.34597 0.78501 0.04000"/>
+    <!-- Exploration bootstrap: the box held between the fingers. -->
+    <key name="picked"
+      qpos="0.0481 0.5604 -0.0417 -1.8459 0.0342 2.3654 0.7852 0.0198 0.0200 0.6368 0.0064 0.1179 1.0000 0.0001 -0.0010 -0.0063"
+      ctrl="0.0481 0.5604 -0.0417 -1.8459 0.0342 2.3654 0.7852 0.0000"/>
+  </keyframe>
+</mujoco>

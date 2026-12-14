@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -18,6 +19,7 @@ from unilab.base.entity import EntityCfg
 from unilab.base.scene import SceneCfg
 from unilab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg, mdp
 from unilab.managers import (
+    EventTermCfg,
     ObservationGroupCfg,
     ObservationTermCfg,
     RewardTermCfg,
@@ -41,8 +43,10 @@ def _image(flat: torch.Tensor) -> torch.Tensor:
     return flat[:, 1 : 1 + _FRAME].reshape(_NUM_ENVS, _SIZE, _SIZE, 4)
 
 
-def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Path) -> None:
-    _require_uniraster_mjwarp()
+def _uniraster_env(
+    tmp_path: Path, *, events: dict[str, EventTermCfg] | None = None, **camera: Any
+) -> tuple[Any, ManagerBasedRlEnv]:
+    """A slide-joint sphere under an environment-fixed camera, rendered by uniraster."""
     # A named dynamic body on a slide joint under an environment-fixed camera.
     model = tmp_path / "camera-uniraster.xml"
     model.write_text(
@@ -83,6 +87,7 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
                             "width": _SIZE,
                             "height": _SIZE,
                             "depth": True,
+                            **camera,
                         },
                     ),
                 }
@@ -91,6 +96,7 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
         actions={"effort": mdp.JointEffortActionCfg(entity_name="robot", actuator_names=(".*",))},
         rewards={"alive": RewardTermCfg(func=mdp.is_alive, weight=1.0)},
         terminations={"time_out": TerminationTermCfg(func=mdp.time_out, time_out=True)},
+        **({} if events is None else {"events": events}),
         policy_observation_group="policy",
     )
     backend = create_backend(
@@ -101,6 +107,12 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
     except BaseException:
         backend.close()
         raise
+    return backend, env
+
+
+def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Path) -> None:
+    _require_uniraster_mjwarp()
+    backend, env = _uniraster_env(tmp_path)
     try:
         assert env.device.type == "cuda"
         assert env.obs_groups_spec == {"obs": 1 + _FRAME}
@@ -129,6 +141,40 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
         # The slide moved the sphere: the rendered image follows the pose.
         assert not torch.equal(first, last)
         assert bool(torch.isfinite(last).all())
+    finally:
+        env.close()
+        backend.close()
+
+
+@pytest.mark.parametrize("reset_render_max_envs", [1, 128], ids=["one-row", "owner-value-cut"])
+def test_mjwarp_camera_reset_boundary_rows_match_a_full_render(
+    tmp_path: Path, reset_render_max_envs: int
+) -> None:
+    """The reset-boundary image equals a full render; an owner's 128 rows serve two envs too."""
+    _require_uniraster_mjwarp()
+    backend, env = _uniraster_env(
+        tmp_path,
+        reset_render_max_envs=reset_render_max_envs,
+        events={"reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")},
+    )
+    try:
+        term = env.observation_manager.get_term_cfg("policy", "rgb").func
+        assert (term._renderer.num_envs, term._reset_renderer.num_envs) == (_NUM_ENVS, 1)
+        env.init_state()
+        for _ in range(12):
+            env.step(torch.ones((_NUM_ENVS, 1), device=env.device))
+        before = _image(env.state.obs["obs"])
+
+        # The reset puts the sphere of row 1 back to its default state.
+        obs, _ = env.reset(torch.tensor([1], device=env.device))
+        at_boundary = _image(obs["obs"])
+
+        assert not torch.equal(at_boundary[1], before[1])
+        # The other row keeps its image, and a render of every row at the same
+        # state agrees with the reset-boundary image bit for bit.
+        assert torch.equal(at_boundary[0], before[0])
+        full = term(env).reshape(_NUM_ENVS, _SIZE, _SIZE, 4)
+        assert torch.equal(full, at_boundary)
     finally:
         env.close()
         backend.close()
