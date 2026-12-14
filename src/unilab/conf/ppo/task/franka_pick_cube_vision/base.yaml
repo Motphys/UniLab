@@ -29,8 +29,10 @@ training:
   # `--render-mode none`). The showcase decoration of the scene tiles the floor
   # in 2 m cells around the robot base, so the recording lays its env grid out
   # with the same pitch. The front-right view from above keeps the horizon out
-  # of the frame and every pick bay in sight.
+  # of the frame and every pick bay in sight; the distance keeps the nearest
+  # robots whole, where the automatic framing of the recorder cuts them.
   render_spacing: 2.0
+  cam_distance: 12.0
   cam_elevation: -38.0
   cam_azimuth: -50.0
 algo:
