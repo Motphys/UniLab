@@ -261,6 +261,7 @@ def test_camera_image_declares_flat_image_layout_and_defaults() -> None:
     assert term.textures == "reject"
     assert term.renderer == "uniraster"
     assert term.renderer_options == {}
+    assert term.reset_render_max_envs is None
     assert term.image_shape == (3, 64, 64)
     assert term.observation_width == 64 * 64 * 3
     assert CameraImage.reads_full_scene_pose is True
@@ -285,6 +286,10 @@ def test_camera_image_declares_flat_image_layout_and_defaults() -> None:
         {"renderer_options": []},
         {"renderer_options": {"num_envs": 4}},
         {"renderer_options": {"width": 8}},
+        {"reset_render_max_envs": 0},
+        {"reset_render_max_envs": -1},
+        {"reset_render_max_envs": 2.5},
+        {"reset_render_max_envs": True},
         {"depht": True},
     ],
 )
@@ -540,6 +545,242 @@ def test_camera_image_reset_retains_the_bound_renderer_and_close_is_idempotent(s
     assert spy.closed == 1
     with pytest.raises(NotImplementedError, match="must bind its read phase"):
         _render(term, values)
+
+
+# --------------------------------------------------------------------------
+# Reset boundary
+# --------------------------------------------------------------------------
+
+_ROWS = 4
+
+
+class _FourEnvs(_Env):
+    """Four environments whose origins spread along the second axis."""
+
+    num_envs = _ROWS
+
+    def __init__(self, backend: _Backend, read_plan: Any):
+        super().__init__(backend, read_plan)
+        self.origins = torch.zeros((_ROWS, 3), dtype=torch.float32)
+        self.origins[:, 1] = torch.arange(_ROWS, dtype=torch.float32)
+
+
+def _pose_four() -> tuple[torch.Tensor, torch.Tensor]:
+    pos, quat = _pose()
+    return pos.repeat(_ROWS // _NUM_ENVS, 1, 1), quat.repeat(_ROWS // _NUM_ENVS, 1, 1)
+
+
+def _four_env(heights: list[float] | None = None) -> _FourEnvs:
+    """Four environments over the slab scene, optionally with per-row slab heights."""
+    read_plan = _ReadPlan(*_pose_four())
+    if heights is not None:
+        read_plan.pos_w[:, 0, 2] = torch.tensor(heights)
+    return _FourEnvs(_Backend(_slab_scene()), read_plan)
+
+
+def _frames(flat: torch.Tensor, channels: int = 3) -> torch.Tensor:
+    return flat.reshape(_ROWS, _HEIGHT, _WIDTH, channels)
+
+
+def _renderer_factory(monkeypatch: pytest.MonkeyPatch) -> list[_SpyRenderer]:
+    """One fresh spy per created renderer, in creation order."""
+    created: list[_SpyRenderer] = []
+
+    def factory(name, **options):
+        renderer = _SpyRenderer(
+            num_envs=options["num_envs"],
+            num_cameras=options["num_cameras"],
+            width=options["width"],
+            height=options["height"],
+        )
+        created.append(renderer)
+        return renderer
+
+    monkeypatch.setattr("unilab.envs.mdp.camera_observation._create_batch_renderer", factory)
+    return created
+
+
+def test_camera_image_reset_boundary_renders_only_the_selected_rows(monkeypatch) -> None:
+    read_plan = _ReadPlan(*_pose_four())
+    env = _FourEnvs(_Backend(_slab_scene()), read_plan)
+    renders: list[int] = []
+    original = FakeBatchRenderer.render_tensor
+
+    def record(self, env_origins=None, env_ids=None):
+        renders.append(self.num_envs)
+        return original(self, env_origins, env_ids)
+
+    monkeypatch.setattr(FakeBatchRenderer, "render_tensor", record)
+    term, values = _make(env, reset_render_max_envs=2)
+    term.bind_read_phase()
+
+    assert (term._renderer.num_envs, term._reset_renderer.num_envs) == (_ROWS, 2)
+    red = torch.tensor(_RED).expand(_ROWS, _HEIGHT, _WIDTH, 3)
+    first = _frames(_render(term, values)).clone()
+    torch.testing.assert_close(first, red)
+    # Rows 1 and 3 move their slab out of view and then reset, in reverse order.
+    read_plan.pos_w[[1, 3], 0, 0] = 7.0
+    term.reset(torch.tensor([3, 1], dtype=torch.int64))
+    at_boundary = _frames(_render(term, values))
+
+    assert renders == [_ROWS, 2]
+    blue = torch.tensor(_BLUE).expand(_ROWS, _HEIGHT, _WIDTH, 3)
+    torch.testing.assert_close(at_boundary[[0, 2]], red[[0, 2]])
+    torch.testing.assert_close(at_boundary[[1, 3]], blue[[1, 3]])
+    # The next read is a per-step one and renders every row.
+    read_plan.pos_w[2, 0, 0] = 7.0
+    per_step = _frames(_render(term, values))
+
+    assert renders == [_ROWS, 2, _ROWS]
+    torch.testing.assert_close(per_step[0], red[0])
+    torch.testing.assert_close(per_step[[1, 2, 3]], blue[[1, 2, 3]])
+    term.close()
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        torch.tensor([0, 1, 2], dtype=torch.int64),
+        None,
+        torch.tensor([], dtype=torch.int64),
+        slice(0, 1),
+    ],
+    ids=["more-rows-than-capacity", "full-reset", "empty", "slice"],
+)
+def test_camera_image_reset_boundary_falls_back_to_the_full_render(monkeypatch, selector) -> None:
+    created = _renderer_factory(monkeypatch)
+    term, values = _make(_four_env(), reset_render_max_envs=2)
+    term.bind_read_phase()
+    _render(term, values)
+
+    term.reset(selector)
+    _render(term, values)
+
+    assert [len(renderer.renders) for renderer in created] == [2, 0]
+    term.close()
+
+
+def test_camera_image_reset_boundary_needs_a_published_image_first(monkeypatch) -> None:
+    created = _renderer_factory(monkeypatch)
+    term, values = _make(_four_env(), reset_render_max_envs=2)
+    term.bind_read_phase()
+
+    term.reset(torch.tensor([1], dtype=torch.int64))
+    _render(term, values)
+
+    assert [len(renderer.renders) for renderer in created] == [1, 0]
+    term.close()
+
+
+def test_camera_image_cuts_the_reset_render_capacity_to_the_env_count(monkeypatch) -> None:
+    """An owner's capacity carries over to a play run of fewer envs."""
+    created = _renderer_factory(monkeypatch)
+    term, values = _make(_four_env(), reset_render_max_envs=128)
+    term.bind_read_phase()
+
+    # The second renderer takes every row but one; the declared parameter stays,
+    # so the call of the manager passes the term's immutability check.
+    assert term.reset_render_max_envs == 128
+    assert [renderer.num_envs for renderer in created] == [_ROWS, _ROWS - 1]
+    _render(term, values)
+    term.close()
+
+    # One environment has no partial reset and gets no second renderer.
+    one = CameraImage(
+        ManagerTermBaseCfg(
+            func=CameraImage, params={"camera": "top", "reset_render_max_envs": 128}
+        ),
+        SimpleNamespace(num_envs=1, device=torch.device("cpu")),
+    )
+    assert (one.reset_render_max_envs, one._reset_capacity) == (128, 0)
+
+
+def test_camera_image_reset_boundary_drives_a_second_renderer_of_the_capacity(monkeypatch) -> None:
+    created = _renderer_factory(monkeypatch)
+    env = _four_env([0.0, 1.0, 2.0, 3.0])
+    term, values = _make(env, depth=True, reset_render_max_envs=3)
+    term.bind_read_phase()
+    full, reset = created
+    first = _frames(_render(term, values), channels=4)[..., 3].clone()
+
+    # The depth channel mirrors the slab height of each row.
+    torch.testing.assert_close(
+        first,
+        torch.tensor([2.0, 1.0, 0.0, -1.0]).reshape(_ROWS, 1, 1).expand(_ROWS, _HEIGHT, _WIDTH),
+    )
+    # Both renderers bind the same scene, pose layout, and camera.
+    assert (full.num_envs, reset.num_envs) == (_ROWS, 3)
+    assert reset.materialized == [env.backend.scene]
+    assert reset.layouts == [("slab",)]
+    assert [camera.name for camera in reset.cameras[0]] == ["top"]
+    assert (len(full.renders), len(reset.renders)) == (1, 0)
+
+    # Row 1 resets with its slab lifted to the height of row 3.
+    env.scene.read_plan.pos_w[1, 0, 2] = 3.0
+    term.reset(torch.tensor([1], dtype=torch.int64))
+    at_boundary = _frames(_render(term, values), channels=4)[..., 3]
+
+    assert (len(full.renders), len(reset.renders)) == (1, 1)
+    assert reset.renders[0][1] is None
+    # The fixed-size renderer takes the row and row-zero padding.
+    torch.testing.assert_close(reset.renders[0][0], env.origins[[1, 0, 0]])
+    assert reset.poses[-1].body_names == ("slab",)
+    torch.testing.assert_close(reset.poses[-1].pos_w[:, 0, 2], torch.tensor([3.0, 0.0, 0.0]))
+    torch.testing.assert_close(reset.poses[-1].quat_w[..., 0], torch.ones(3, 1))
+    torch.testing.assert_close(at_boundary[1], torch.full((_HEIGHT, _WIDTH), -1.0))
+    torch.testing.assert_close(at_boundary[[0, 2, 3]], first[[0, 2, 3]])
+
+    term.close()
+    term.close()
+
+    assert [renderer.closed for renderer in created] == [1, 1]
+
+
+def test_camera_image_rejects_a_changed_reset_render_capacity(monkeypatch) -> None:
+    _renderer_factory(monkeypatch)
+    term, values = _make(_four_env(), reset_render_max_envs=2)
+    term.bind_read_phase()
+
+    with pytest.raises(ValueError, match="'reset_render_max_envs'"):
+        term(term._env, **{**values, "reset_render_max_envs": 3})
+    term.close()
+
+
+def test_camera_image_closes_both_renderers_when_the_reset_renderer_fails(monkeypatch) -> None:
+    healthy: list[_SpyRenderer] = []
+    broken = _SpyRenderer(
+        num_envs=1,
+        width=_WIDTH,
+        height=_HEIGHT,
+        materialize_error=BackendError("materialize exploded"),
+    )
+
+    def factory(name, **options):
+        if options["num_envs"] == 1:
+            return broken
+        renderer = _SpyRenderer(
+            num_envs=options["num_envs"],
+            num_cameras=options["num_cameras"],
+            width=options["width"],
+            height=options["height"],
+        )
+        healthy.append(renderer)
+        return renderer
+
+    monkeypatch.setattr("unilab.envs.mdp.camera_observation._create_batch_renderer", factory)
+    term, _ = _make(_Env(_Backend(_slab_scene()), _ReadPlan(*_pose())), reset_render_max_envs=1)
+
+    with pytest.raises(
+        (NotImplementedError, BackendError),
+        match="CameraImage renderer 'fake' read-phase binding failed",
+    ):
+        term.bind_read_phase()
+
+    assert broken.closed == 1
+    assert [renderer.closed for renderer in healthy] == [1]
+    assert term._renderer is None
+    assert term._reset_renderer is None
+    assert not term._bound
 
 
 def test_camera_image_requires_a_bound_read_phase() -> None:

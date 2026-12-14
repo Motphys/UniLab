@@ -87,7 +87,7 @@ env:
 Robot binary meshes and textures (for example `.STL`, `.obj`, and `.png`) are
 externalized the same way, on the Hugging Face dataset repo
 [unilabsim/unilab-robots](https://huggingface.co/datasets/unilabsim/unilab-robots).
-The registered core robots are g1 and go2
+The registered core robots are g1, go2 and franka
 (`ROBOT_ASSET_SPECS` in `src/unilab/assets/hub.py`). Unitree production robot
 metadata is resolved by `unitree_rl_unilab`.
 Their mesh/texture directories download lazily on first use and land under
@@ -100,8 +100,14 @@ runs reuse that local copy offline. Pre-fetch them without running a task:
 
 ```bash
 uv run unilab-pull-assets --robot g1
+uv run unilab-pull-assets --robot franka
 uv run unilab-pull-assets --robot all   # every registered robot
 ```
+
+The pull fails closed. When a registered directory is not on the hub, or its
+marker file is not, the command stops with a `FileNotFoundError` that names the
+directory, the repository and the robot. A robot pulls only after its upload;
+`--robot all` stops at the first registered robot that is missing.
 
 To add a new robot's binary assets:
 
@@ -117,6 +123,23 @@ To add a new robot's binary assets:
      src/unilab/assets/robots/g1/textures robots/g1/textures \
      --repo-type dataset
    ```
+
+   Franka registers the Menagerie meshes and, as a second directory, the
+   decimated visual meshes of its scene twin:
+
+   ```bash
+   uv run hf upload unilabsim/unilab-robots \
+     src/unilab/assets/robots/franka/assets robots/franka/assets \
+     --repo-type dataset
+   uv run hf upload unilabsim/unilab-robots \
+     src/unilab/assets/robots/franka/assets/decimated robots/franka/assets/decimated \
+     --repo-type dataset
+   ```
+
+   The uploaded decimated files have to match the SHA256 list of
+   `src/unilab/assets/robots/franka/decimation_plan.json`;
+   `uv run python -m scripts.tools.franka_visual_twin --check` compares a
+   local copy with that list.
 
 2. Ignore the downloaded directory contents in `.gitignore`, exclude the
    directory in

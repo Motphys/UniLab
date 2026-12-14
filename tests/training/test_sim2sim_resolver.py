@@ -625,3 +625,33 @@ def test_g1_walk_flat_mujoco_to_genesis_play_passes_guard(tmp_path):
     genesis = _compose_task("g1_walk_flat/genesis")
     assert OmegaConf.select(genesis, "training.sim_backend") == "genesis"
     assert resolve_sim2sim_config(tmp_path, genesis) is genesis
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("algo.actor.class_name", "unilab.tasks.OtherActor"),
+        ("algo.critic.class_name", "unilab.tasks.OtherCritic"),
+        ("algo.actor.activation", "elu"),
+        ("algo.critic.activation", "elu"),
+    ],
+)
+def test_model_class_and_activation_mismatch_fails_closed(
+    tmp_path: Path, path: str, value: str
+) -> None:
+    # The model class and its activation define the network behind the weights: a
+    # play config that swaps either loads the checkpoint into another function.
+    source = _mujoco_cfg()
+    source.algo.actor.class_name = "unilab.tasks.PixelModel"
+    source.algo.critic.class_name = "unilab.tasks.PixelModel"
+    source.algo.actor.activation = "swish"
+    source.algo.critic.activation = "swish"
+    _write_sidecar(tmp_path, extract_contract_snapshot(source))
+    target = OmegaConf.create(OmegaConf.to_container(source))
+    OmegaConf.update(target, path, value, merge=False)
+
+    with pytest.raises(CrossBackendIncompatibleError) as excinfo:
+        resolve_sim2sim_config(tmp_path, target)
+
+    assert path in str(excinfo.value)
+    assert value in str(excinfo.value)

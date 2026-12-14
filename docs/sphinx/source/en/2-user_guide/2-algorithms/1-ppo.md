@@ -34,6 +34,81 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
 Logs are grouped by `algo.algo_log_name`; the default in `src/unilab/conf/ppo/config.yaml`
 is `rsl_rl_ppo`.
 
+### Episode report, evaluation without rendering, and recording limits
+
+A playback collects the episode counts per termination term
+(`Episode_Termination/<term>`) and the episode metrics (`Episode_Metrics/<name>`)
+that a Manager-Based env publishes. After the playback, `train` and `eval` print
+them as an episode report and store it beside the checkpoint as
+`play_episode_report.json`. Only completed episodes are counted.
+
+- `--render-mode none` under `eval` evaluates without a renderer. The policy
+  runs with deterministic actions over `training.play_env_num` environments for
+  `training.play_steps` steps, and only the report is written. Use it for
+  success-rate statistics over many episodes. To get one episode per
+  environment, set `training.play_steps` just above the episode step limit.
+- `--render-mode record` writes a video of `training.play_env_num`
+  environments into the run directory. A recording shows at most 64
+  environments; a larger grid fails before any rendering, with an error that
+  names `training.play_env_num` and `training.play_render_mode`.
+
+```bash
+uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
+  --render-mode none training.play_env_num=1024 training.play_steps=200
+```
+
+### Stop at the success criterion
+
+A fixed step budget keeps a run going after its policy has reached the task's
+success criterion. `training.stop_on_success` ends the run at the criterion;
+`algo.max_iterations` and `training.num_timesteps` remain the cap. The
+`franka_pick_cube_vision` owner sets it like this:
+
+```yaml
+training:
+  stop_on_success:
+    success_metric: floor_start_success  # required: an episode metric with reduce: last
+    cohort_metric: bootstrapped          # optional: 1.0 on the rows the criterion leaves out
+    threshold: 0.99                      # cohort success rate that ends the run
+    warmup_iterations: 50                # iteration of the first probe
+    interval: 25                         # iterations between probes
+    steps: 40                            # control steps of the screen
+    confirm_steps: 210                   # optional, with confirm_rate: the horizon of a close screen
+    confirm_rate: 0.90                   # screen rate from which the probe is confirmed
+```
+
+From `warmup_iterations` on, every `interval` iterations, the runner pauses at
+the first action of an iteration. It resets the environments and rolls the
+deterministic policy out; every environment starts one episode, and a row
+succeeds when its first probe episode ends with `success_metric` set. Rows where
+`cohort_metric` reads `1.0` on the first step are left out of both counts;
+without a `cohort_metric` every row counts. A row whose episode is still running
+when the probe ends does not count as a success.
+
+The screen lasts `steps` control steps. Without `confirm_steps` it is the whole
+probe. With `confirm_steps` and `confirm_rate` a screen below `threshold` that
+reads at least `confirm_rate` goes on to `confirm_steps`, where episodes that
+succeed late count too, as they do in a full evaluation. Set the horizon to the
+evaluation's: the `franka_pick_cube_vision` evaluation rolls out for 210 steps.
+The probe ends as soon as the verdict is decided, when the successes reach the
+threshold or when the still-running episodes can no longer make up for the
+failures, so a passing probe is short.
+
+When the success rate reaches `threshold`, the runner saves the checkpoint of the
+last completed iteration, `model_<iteration>.pt`, and ends the run:
+`run_summary.json` then holds `completion_reason: success_criterion_met` and the
+last probe under `success_probe` (its control steps, and the screen rate when it
+was confirmed beyond the screen), and no playback follows. Every probe is a
+TensorBoard scalar, `Train/success_probe_rate`, and a line in the log. After a
+failed probe the run continues from the state the probe left behind; the probe
+is not training data and its rewards stay out of the episode statistics.
+
+`null`, the default, keeps the step budget. An unknown metric, or one whose
+`reduce` is not `last`, fails before the first iteration, and so does a
+`confirm_steps` without `confirm_rate`, a horizon no longer than the screen, or
+a rate outside `(0, 1]`. The rule needs one process: together with more than one
+rank it fails before training starts.
+
 ## Single-node multi-GPU training
 
 `CUDA_VISIBLE_DEVICES` (one entry per rank) enables RSL-RL's synchronous data-parallel PPO path:
@@ -198,6 +273,7 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
 | `training.collector_tensor_device` | str | auto | Device of collector-side tensors; `auto` follows the learner |
 | `training.logger` | str | tensorboard | Scalar logging backend (`tensorboard` or `wandb`) |
 | `training.num_timesteps` | int / null | null | Global sample budget; overrides the derived iteration count when set |
+| `training.stop_on_success` | mapping / null | null | End the run when a deterministic probe passes a success metric; `success_metric` is required, the other keys have defaults (see "Stop at the success criterion") |
 
 ### Reward term weights
 

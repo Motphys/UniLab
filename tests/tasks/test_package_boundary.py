@@ -15,6 +15,7 @@ _CONCRETE_TASK_PACKAGES = ("locomotion", "manipulation", "motion_tracking")
 _TASK_REGISTRY_MODULES = (
     "unilab.tasks.locomotion.go2",
     "unilab.tasks.locomotion.g1",
+    "unilab.tasks.manipulation.franka",
     "unilab.tasks.motion_tracking.g1",
 )
 

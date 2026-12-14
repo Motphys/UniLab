@@ -181,7 +181,9 @@ UniSim 张量射线投射器（工厂名见 `RayPatternCfg.caster`，默认
 公开的 `SimBackend` 渲染投影，渲染器插件由 `renderer` 指定，被渲染 body
 的位姿在每次读取时从 Manager 打包的 read plan 刷新。覆盖见
 `tests/envs/mdp/test_camera_observation.py` 与
-`tests/envs/test_manager_based_rl_env.py`。
+`tests/envs/test_manager_based_rl_env.py`；
+`tests/envs/test_mjwarp_camera_observation.py` 在 CUDA 设备上覆盖真实的
+`uniraster` 渲染器。
 
 ```{list-table}
 :header-rows: 1
@@ -195,7 +197,8 @@ UniSim 张量射线投射器（工厂名见 `RayPatternCfg.caster`，默认
   - `unilab.envs.mdp.camera_observation.CameraImage`（类）
   - `camera: str`（必填）；`width: int = 64`；`height: int = 64`；
     `depth: bool = False`；`far: float = 50.0`；`textures: str = "reject"`；
-    `renderer: str = "uniraster"`；`renderer_options: dict = {}`
+    `renderer: str = "uniraster"`；`renderer_options: dict = {}`；
+    `reset_render_max_envs: int | None = None`
   - `height * width * channels` 个值：一行一幅 row-major 图像，RGB 取值
     `[0, 1]`；设置 `depth` 时追加以米为单位的 z 深度作为最后一个通道。
 ```
@@ -206,6 +209,18 @@ UniSim 张量射线投射器（工厂名见 `RayPatternCfg.caster`，默认
 而不是独立的 term，因为渲染器会把深度与 RGB 一并返回：一个 term 对应一个
 相机、一个渲染器。`history_length > 1` 在同一个展平向量内按最旧帧在前的
 顺序堆叠帧，`obs_groups_spec` 中的 group 形状因此保持二维。
+
+**重置边界。** 每个控制步的读取都会渲染所有行。选定行自动重置
+（selected-row autoreset）会重置一部分行，并在重置边界再读取一次该 term，
+因此默认情况下这次读取为了少数几行而重新渲染整个批次。`reset_render_max_envs`
+会额外绑定一个这么多行的渲染器（最多 `num_envs - 1` 行）：当 `reset` 选中的行数
+不超过该值、且已经发布过完整图像时，重置边界的读取只渲染这些行，其余各行保留
+已发布的图像。行数更多的重置、整批重置以及 `ResetSelection` 仍渲染所有行。不小于
+`num_envs` 的取值会被截到 `num_envs - 1`，因此 owner 的容量可以原样用于 env 更少的
+play 运行；只有一个 env 时没有部分重置。在 Franka
+取方块视觉任务上（1024 个环境、64x64 相机、uniraster 0.2.0），128 行的重置边界渲染约耗时
+1.4 ms，而整批渲染为 6.9 ms，二者都在两个设备同步之间测得。渲染器必须保证一行的图像与它所在的批次无关；
+`tests/envs/test_mjwarp_camera_observation.py` 对 `uniraster` 逐位验证了这一点。
 
 `ManagerBasedRlEnv.obs_image_spec`（或
 `unilab.base.contracts.get_obs_image_spec`）把每个已发布的 group 映射到其

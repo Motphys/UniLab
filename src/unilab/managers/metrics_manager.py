@@ -155,6 +155,21 @@ class MetricsManager(ManagerBase):
         rows = invalid_rows.flatten()[:10].detach().cpu().tolist()
         raise ValueError(f"MetricsManager returned non-finite values for environments {rows}.")
 
+    def step_values(self, term_name: str) -> torch.Tensor:
+        """Return the latest per-environment value of one metric, ``(num_envs,)``.
+
+        The values are those of the last computed step. A row that was reset
+        after that step keeps the value of its terminal step until the next
+        step overwrites it, which is the ``reduce: last`` episode value.
+        """
+        try:
+            index = self._term_names.index(term_name)
+        except ValueError:
+            raise KeyError(
+                f"MetricsManager has no metric '{term_name}'; active terms: {self._term_names}"
+            ) from None
+        return self._step_values[:, index]
+
     # Methods.
 
     def clear_episode_state(self, env_ids: torch.Tensor | None = None) -> None:
@@ -400,6 +415,10 @@ class NullMetricsManager:
 
     def compute_substep(self) -> None:
         pass
+
+    def step_values(self, term_name: str) -> torch.Tensor:
+        """Fail: the environment defines no metrics, so there is no value to read."""
+        raise KeyError(f"the environment defines no metrics; '{term_name}' is not available")
 
     def compute(self) -> None:
         pass

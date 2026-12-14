@@ -1,3 +1,4 @@
+import json
 import os
 import statistics
 import sys
@@ -12,6 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from unisim.backend.base import DebugPrimitive, RenderClosedError, log_playback_plan
 from unisim.backend.mujoco.xml import materialize_scene_visual_override
 
+from unilab.base.base import RecordGridError
 from unilab.base.config_adapter import EnvConfigAdapter, create_env
 from unilab.base.process_device import (
     configure_backend_process_device,
@@ -61,6 +63,7 @@ from unilab.training.run import (
     run_viser_playback_if_selected,
 )
 from unilab.training.seed import apply_configured_training_seed
+from unilab.training.success_stop import install_success_stop, resolve_success_stop
 from unilab.training.tensor_runtime import (
     apply_env_device_overrides,
     resolve_recorded_collector_tensor_device,
@@ -68,6 +71,7 @@ from unilab.training.tensor_runtime import (
 )
 from unilab.utils.device import get_default_device
 from unilab.visualization.interactive_playback import (
+    EpisodeReport,
     create_rsl_rl_playback_session,
     infer_checkpoint_actor_input_dim,
     make_sim2sim_preflight,
@@ -136,16 +140,21 @@ def validate_ppo_run_completion_topology(
     *,
     world_size: int,
 ) -> None:
-    """Reject grasp collection on a topology without run-completion coordination."""
+    """Reject a run-completion rule on a topology without run-completion coordination."""
     if cfg.training.play_only:
         return
-    if OmegaConf.select(cfg, "env.grasp_collection_target", default=None) is None:
+    completion_rules = (
+        OmegaConf.select(cfg, "env.grasp_collection_target", default=None),
+        OmegaConf.select(cfg, "training.stop_on_success", default=None),
+    )
+    if all(rule is None for rule in completion_rules):
         return
     effective_world_size = world_size
     if effective_world_size > 1:
         raise ValueError(
-            "Grasp collection run completion currently requires one process; "
-            "multi-rank completion needs an explicit cross-rank lifecycle protocol"
+            "Run completion (a grasp collection target or training.stop_on_success) "
+            "currently requires one process; multi-rank completion needs an explicit "
+            "cross-rank lifecycle protocol"
         )
 
 
@@ -294,7 +303,9 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         playback_mode = plan.mode
         log_playback_plan(plan)
 
-    with nonfatal_play_step("video rendering"):
+    # A recording the record path refuses is a request to change, not a broken
+    # artifact: that error fails the command instead of ending as a warning.
+    with nonfatal_play_step("video rendering", fatal=RecordGridError):
         try:
             with torch.inference_mode():
                 play_video_path = env.run_playback_mode(
@@ -316,9 +327,57 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         except RenderClosedError:
             # Interface-level signal: the user closed the backend render window.
             print("Render window closed.")
-    if playback_mode != "none" and num_steps is not None:
+    # `eval` without a renderer still rolls the policy out: `--render-mode none`
+    # steps `training.play_env_num` envs for `training.play_steps` and reports
+    # the completed episodes. After training the same mode skips playback.
+    evaluated = playback_mode == "none" and bool(getattr(cfg.training, "play_only", False))
+    if evaluated and num_steps is not None:
+        print(
+            "Evaluating without rendering: "
+            f"{playback_cfg.num_envs} envs for {num_steps} steps (play_render_mode=none)."
+        )
+        with torch.inference_mode():
+            session.rollout(num_steps)
+    report_play_episodes(session, playback_cfg, checkpoint=Path(load_path))
+    if num_steps is not None and (playback_mode != "none" or evaluated):
         print("Done.")
     return play_video_path
+
+
+def report_play_episodes(session: Any, playback_cfg: Any, checkpoint: Path) -> Path | None:
+    """Print and store the completed-episode report of a playback session.
+
+    The session collects the per-term episode counts and the episode metrics
+    that a Manager-Based env publishes while it steps. The report is written
+    beside the checkpoint as ``play_episode_report.json`` and its path returned;
+    when it cannot be collected or written the report is skipped, because the
+    rollout it describes is complete either way.
+    """
+    finish = getattr(session, "finish_episode_report", None)
+    if not callable(finish):
+        return None
+    report: EpisodeReport | None = None
+    with nonfatal_play_step("episode report"):
+        report = cast(EpisodeReport, finish())
+    if report is None or report.episodes == 0:
+        return None
+    print(report.format())
+    path = checkpoint.parent / "play_episode_report.json"
+    payload = {
+        "task": str(playback_cfg.task),
+        "checkpoint": str(checkpoint),
+        "action_mode": str(playback_cfg.action_mode),
+        "num_envs": int(playback_cfg.num_envs),
+        **report.as_dict(),
+    }
+    # The rollout is over: a log directory that cannot be written must not
+    # fail a finished evaluation.
+    written: Path | None = None
+    with nonfatal_play_step("episode report file"):
+        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Episode report written to {path}")
+        written = path
+    return written
 
 
 @graceful_keyboard_interrupt
@@ -518,6 +577,13 @@ def main(cfg: DictConfig) -> None:
                             print(f"Resuming from {resume_path}")
                             runner.load(str(resume_path), map_location=device)
 
+                    # After the resume, so the first probe counts from the resumed iteration.
+                    success_stop = resolve_success_stop(
+                        OmegaConf.select(cfg, "training.stop_on_success", default=None)
+                    )
+                    if success_stop is not None:
+                        install_success_stop(runner, success_stop)
+
                     initial_timesteps = int(getattr(runner.logger, "tot_timesteps", 0))
                     initial_training_time = float(getattr(runner.logger, "tot_time", 0.0))
                     train_start_wall = time.time()
@@ -601,6 +667,8 @@ def main(cfg: DictConfig) -> None:
                 play_only=cfg.training.play_only,
                 no_play=cfg.training.no_play,
                 play_render_mode=getattr(cfg.training, "play_render_mode", "auto"),
+                # `eval --render-mode none` evaluates through one render-free rollout.
+                render_free_eval=True,
             )
         ):
             # torchrun rank variables outlive the training process group. Mask

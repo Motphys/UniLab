@@ -51,6 +51,12 @@ RGB-D；场景与相机来自 `SimBackend.get_render_scene_description` 与
   body 位姿在每个 read phase 从 Manager 打包 read plan 刷新。backend 不具备
   投影、相机名不存在、动态 body 未被 entity 覆盖、渲染器能力与 env 设备不
   匹配、插件包缺失，一律 fail closed。
+- 每个控制步的读取渲染全部行。选定行自动重置会在重置边界再读一次 term，
+  默认这次读取为少数几行重新渲染整个批次。`reset_render_max_envs` 为此绑定
+  第二个固定行数的渲染器：`reset(env_ids)` 选中的行数不超过该值、且已发布过
+  完整图像时，重置边界的读取只渲染这些行，其余行保留已发布的图像；行数更多
+  的重置、整批重置与 `ResetSelection` 渲染全部行。渲染器必须保证单行图像与
+  它所在的批次无关，`uniraster` 满足这一点（2026-12-14 追加）。
 - `renderer` 是唯一可配置的渲染器接缝，按 UniSim manifest 状态分派：manifest
   状态为 `available` 的渲染器与参考渲染器 `fake` 交给
   `unisim.create_batch_renderer`；UniSim 仅声明（`planned`）的插件走其包内
@@ -86,9 +92,15 @@ RGB-D；场景与相机来自 `SimBackend.get_render_scene_description` 与
   `tests/envs/test_manager_based_rl_env.py::test_mujoco_camera_image_observation_publishes_flat_images`。
 - `CameraImage` 参数为 `camera`（必填）、`width=64`、`height=64`、
   `depth=False`、`far=50.0`、`textures="reject"`、`renderer="uniraster"`、
-  `renderer_options={}`；输出是 env 设备上的 `float32`
+  `renderer_options={}`、`reset_render_max_envs=None`；输出是 env 设备上的 `float32`
   `(num_envs, height * width * channels)`，RGB 取值 `[0, 1]`，深度为米。
   证据：`tests/envs/mdp/test_camera_observation.py`。
+- `reset_render_max_envs` 默认 `None`，重置边界因此渲染全部行；设置后截到
+  `num_envs - 1`，因为整批重置本来就走主渲染器。owner 的取值因此适用于 env 更少的
+  play 运行，只有一个 env 时为 `None`。重置边界的图像与同一状态下整批渲染的图像
+  逐位一致。证据：
+  `tests/envs/mdp/test_camera_observation.py` 的 Reset boundary 测试、
+  `tests/envs/test_mjwarp_camera_observation.py`。
 - 图像 term 必须声明 `image_shape = (channels, height, width)`，且
   `history_length * channels * height * width` 必须等于该 term 占用的 group
   列数。证据：`src/unilab/managers/observation_manager.py` 的

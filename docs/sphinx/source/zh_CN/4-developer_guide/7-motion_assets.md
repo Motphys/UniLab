@@ -81,7 +81,7 @@ env:
 机器人二进制网格和纹理（例如 `.STL`、`.obj`、`.png`）采用相同方式外置，
 托管在 Hugging Face 数据集仓库
 [unilabsim/unilab-robots](https://huggingface.co/datasets/unilabsim/unilab-robots)。
-核心已注册机器人为 g1、go2（见
+核心已注册机器人为 g1、go2、franka（见
 `src/unilab/assets/hub.py` 的 `ROBOT_ASSET_SPECS`）。Unitree production
 机器人元数据由 `unitree_rl_unilab` 解析。它们的
 mesh/纹理目录在首次使用时按需下载，落盘到原始路径（例如 G1 的
@@ -92,8 +92,13 @@ mesh/纹理目录在首次使用时按需下载，落盘到原始路径（例如
 
 ```bash
 uv run unilab-pull-assets --robot g1
+uv run unilab-pull-assets --robot franka
 uv run unilab-pull-assets --robot all   # 所有已注册机器人
 ```
+
+拉取 fail closed：已注册的目录不在 hub 上，或其标记文件不在 hub 上时，命令以
+`FileNotFoundError` 停止，错误信息指明目录、仓库与机器人。因此机器人只有在上传之后才能
+拉取；`--robot all` 会在第一个缺失的已注册机器人处停止。
 
 新增某个机器人的二进制资产：
 
@@ -108,6 +113,23 @@ uv run unilab-pull-assets --robot all   # 所有已注册机器人
      src/unilab/assets/robots/g1/textures robots/g1/textures \
      --repo-type dataset
    ```
+
+   Franka 注册 Menagerie 网格目录，并把场景孪生所用的精简视觉网格作为第二个
+   目录：
+
+   ```bash
+   uv run hf upload unilabsim/unilab-robots \
+     src/unilab/assets/robots/franka/assets robots/franka/assets \
+     --repo-type dataset
+   uv run hf upload unilabsim/unilab-robots \
+     src/unilab/assets/robots/franka/assets/decimated robots/franka/assets/decimated \
+     --repo-type dataset
+   ```
+
+   上传的精简网格必须与
+   `src/unilab/assets/robots/franka/decimation_plan.json` 中的 SHA256 清单一致；
+   `uv run python -m scripts.tools.franka_visual_twin --check` 会把本地副本与该
+   清单比对。
 
 2. 在 `.gitignore` 中忽略下载目录，在
    `tool.uv.build-backend.source-exclude` 中排除该目录，并在 `ROBOT_ASSET_SPECS`

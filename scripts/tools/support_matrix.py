@@ -119,11 +119,17 @@ _TASK_ORDER = {
     "go2_joystick_flat": 0,
     "g1_walk_flat": 1,
     "g1_motion_tracking": 2,
+    "franka_pick_cube_state": 3,
+    "franka_pick_cube_vision": 4,
+    "franka_pick_cube_vision_privileged_critic": 5,
 }
 _TASK_LABELS = {
     "go2_joystick_flat": "Go2 joystick",
     "g1_walk_flat": "G1 walk flat",
     "g1_motion_tracking": "G1 motion tracking",
+    "franka_pick_cube_state": "Franka pick cube (state)",
+    "franka_pick_cube_vision": "Franka pick cube (vision)",
+    "franka_pick_cube_vision_privileged_critic": "Franka pick cube (vision, privileged critic)",
 }
 
 

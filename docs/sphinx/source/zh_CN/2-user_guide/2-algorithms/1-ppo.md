@@ -33,6 +33,68 @@ uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1
 日志按 `algo.algo_log_name` 分组；`src/unilab/conf/ppo/config.yaml` 中的默认值为
 `rsl_rl_ppo`。
 
+### 回合报告、无渲染评估与录制上限
+
+playback 会收集 Manager-Based env 发布的各 termination term 回合计数
+（`Episode_Termination/<term>`）与回合指标（`Episode_Metrics/<name>`）。playback
+结束后，`train` 和 `eval` 把它们打印为回合报告，并在 checkpoint 旁保存为
+`play_episode_report.json`。只统计已完结的回合。
+
+- 在 `eval` 下使用 `--render-mode none` 无需渲染器即可评估。策略以确定性动作在
+  `training.play_env_num` 个环境上运行 `training.play_steps` 步，只写出报告。
+  大样本成功率统计请使用这种方式。若要每个环境恰好一个回合，把
+  `training.play_steps` 设为略高于单个回合的步数上限。
+- `--render-mode record` 把 `training.play_env_num` 个环境录制为视频，写入运行
+  目录。一次录制最多显示 64 个环境；更大的网格会在任何渲染开始前失败，错误信息
+  会指出 `training.play_env_num` 与 `training.play_render_mode`。
+
+```bash
+uv run eval --algo ppo --task go2_joystick_flat --sim mujoco --load-run -1 \
+  --render-mode none training.play_env_num=1024 training.play_steps=200
+```
+
+### 在达到成功标准时停止
+
+固定的步数预算会让训练在策略已经达到任务的成功标准之后继续运行。
+`training.stop_on_success` 让训练在达到标准时结束；`algo.max_iterations` 与
+`training.num_timesteps` 仍然是上限。`franka_pick_cube_vision` owner 的设置如下：
+
+```yaml
+training:
+  stop_on_success:
+    success_metric: floor_start_success  # 必填：reduce 为 last 的回合指标
+    cohort_metric: bootstrapped          # 可选：在标准不计入的行上为 1.0
+    threshold: 0.99                      # 结束训练的 cohort 成功率
+    warmup_iterations: 50                # 第一次探测的迭代
+    interval: 25                         # 两次探测之间的迭代数
+    steps: 40                            # 初筛的控制步数
+    confirm_steps: 210                   # 可选，与 confirm_rate 成对：接近阈值的初筛延伸到的步数
+    confirm_rate: 0.90                   # 初筛成功率到此值以上即继续确认
+```
+
+从 `warmup_iterations` 起，每隔 `interval` 次迭代，runner 在某次迭代的第一个动作处
+暂停：重置环境，让确定性策略运行。每个环境开始一个回合；某一行的第一个探测回合以
+`success_metric` 置位结束时，该行计为成功。第一步上 `cohort_metric` 读数为 `1.0` 的行
+不计入分子和分母；不设 `cohort_metric` 时所有行都计入。探测结束时回合仍在进行的行不计
+为成功。
+
+初筛持续 `steps` 个控制步。不设 `confirm_steps` 时它就是整个探测。设置 `confirm_steps`
+与 `confirm_rate` 后，低于 `threshold` 但不低于 `confirm_rate` 的初筛会继续到
+`confirm_steps`，此时较晚成功的回合也计入，与完整的评估一致。把这个步数设为评估的步数：
+`franka_pick_cube_vision` 的评估运行 210 步。结论一旦确定探测立即结束：成功数达到阈值，
+或仍在运行的回合已无法弥补失败数，因此通过的探测很短。
+
+成功率达到 `threshold` 时，runner 保存最后一个已完成迭代的 checkpoint
+`model_<iteration>.pt` 并结束训练：`run_summary.json` 中写入
+`completion_reason: success_criterion_met` 与最后一次探测 `success_probe`（含其控制步数，
+以及在初筛之后继续确认时的初筛成功率），之后不再回放。每次探测都记录为 TensorBoard 标量
+`Train/success_probe_rate`，并在日志中打印一行。探测未通过时，训练从探测留下的状态继续；
+探测不产生训练数据，其回报不进入回合统计。
+
+默认值 `null` 保持步数预算。指标不存在，或其 `reduce` 不是 `last`，会在第一次迭代之前
+报错；只设 `confirm_steps` 而不设 `confirm_rate`、确认步数不长于初筛、或比率不在
+`(0, 1]` 内，同样报错。该规则只支持单进程：与多于一个 rank 同时使用时，训练开始前即报错。
+
 ## 单机多卡训练
 
 `CUDA_VISIBLE_DEVICES`（每个 rank 一项）打开 RSL-RL 的同步数据并行 PPO：
@@ -188,6 +250,7 @@ uv run train --algo ppo --task go2_joystick_flat --sim mujoco \
 | `training.collector_tensor_device` | str | auto | collector 侧张量设备；`auto` 跟随 learner |
 | `training.logger` | str | tensorboard | 标量日志后端（`tensorboard` 或 `wandb`） |
 | `training.num_timesteps` | int / null | null | 全局样本预算；设置后覆盖推导出的迭代数 |
+| `training.stop_on_success` | mapping / null | null | 确定性探测通过某个成功指标时结束训练；`success_metric` 必填，其余键有默认值（见“在达到成功标准时停止”） |
 
 ### Reward 权重
 

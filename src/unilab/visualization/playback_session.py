@@ -113,9 +113,13 @@ class SnapshotPlaybackSession:
         """
         if not self._snapshots:
             raise ValueError("SnapshotPlaybackSession has no cached snapshots to render")
-        camera_cfg = CameraCfg.from_kwargs(camera)
-
         num_envs = int(self._snapshots[0].shape[0])
+        camera_cfg = CameraCfg.from_kwargs(camera)
+        if not camera_cfg.cam_tracking:
+            # The whole env grid goes into one frame; check before any rendering work.
+            from unilab.base.base import check_record_grid
+
+            check_record_grid(num_envs)
         overlays: list[Sequence[Sequence[DebugPrimitive] | None] | None]
         if overlay_getter is not None:
             overlays = [overlay_getter() for _ in self._snapshots]
