@@ -206,6 +206,24 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 ### Changed / 变更
 
+- The offline recording and the viewer of the Franka pick-cube tasks render a
+  showcase scene after the look of the Isaac Lab lift task: a floor grid, an
+  amber outline of every pick bay, a stand under the `front` camera, a riser
+  with spare blocks, and a key light with shadows and a fill light. The
+  decoration is a visual-only body in geom group 1 outside the view of the
+  `front` camera, so the policy image does not change: on an RTX 4090 the
+  difference between the images uniraster renders before and after lies within
+  its own run-to-run jitter, and one batch render of 1024 rows takes 3.67 ms
+  either way. The owners pin `training.render_spacing` to the 2 m tile of the
+  decoration and set the recording camera to a front-right view from above
+  ([#2728](https://github.com/Motphys/UniLab/issues/2728)).
+- Franka pick-cube 任务的离线录制与查看器渲染带展示装饰的第三视角，参照 Isaac Lab lift
+  任务的外观：地面网格线、每条抓取通道的琥珀色标线、`front` 相机下的支架、放有备用方块的
+  低台，以及带阴影的主光和补光。装饰是 geom group 1 中位于 `front` 相机视野之外的纯视觉
+  body，因此 policy 图像不变：在 RTX 4090 上，uniraster 渲染的改动前后图像的差异处于它自身
+  连渲两次的抖动之内，1024 行的一批渲染前后都是 3.67 ms。各 owner 把
+  `training.render_spacing` 固定为装饰的 2 m 瓦片，并把录制相机设为右前方俯视
+  （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
 - Added `training.stop_on_success` to the PPO entry point: a run ends when the
   deterministic policy passes a task's success metric on a probe. From
   `warmup_iterations` on, every `interval` iterations, the policy rolls out on

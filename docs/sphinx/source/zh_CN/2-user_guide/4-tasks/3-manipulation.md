@@ -82,8 +82,19 @@ uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --load-run -1
 
 `--load-run` 接受 `-1`（最新的 run）或 run 目录名；run 位于其他 log root 时需要
 `training.log_root=<root>`。一次录制最多显示 64 个 env，因为录制器把所有 env 画进同一帧
-1280x720 图像；超过该上限的请求会让命令失败。录制多个 env 时，只有离模型质心最近的那个 env
-能受到场景光源照射，其余 env 仅由 headlight 照亮。
+1280x720 图像；超过该上限的请求会让命令失败。
+
+录制的第三视角带展示装饰，参照 Isaac Lab 同一任务的场景：地面上的白色网格线、每条抓取
+通道的琥珀色标线、`front` 相机下的支架立柱、机器人左后方放有三个备用方块的黑色低台，
+以及一盏带阴影的主光和一盏补光。装饰只进 MuJoCo 渲染的第三视角，policy 图像与装饰之前
+一致：装饰全部落在 `front` 相机视野之外，单元测试
+`test_showcase_decoration_stays_outside_the_camera_view` 从编译后的场景守住这一点；渲染相机
+图像的 uniraster 只读几何和颜色，不读灯光、天空盒和 `<visual>`。在 RTX 4090 上，用
+uniraster 渲染 1024 行相机图像，改动前后的差异与同一份场景连渲两次的差异处于同一水平
+（逐像素最大差 0.93，均值约 2e-4：uniraster 在少数行的边缘像素上本身不逐位确定），整批
+渲染前后都是 3.67 ms。装饰按以机器人底座为中心的 2 m 瓦片铺开，所以 owner 把录制的
+`training.render_spacing` 设为 2.0，默认相机放在右前方俯视（`cam_azimuth=-50`、
+`cam_elevation=-38`）：16 条抓取通道都可见，地平线不入画。
 
 ## 读懂一次评估
 
@@ -382,8 +393,9 @@ Playground 仓库没有固定 Brax 版本。
 | 动作分布 | tanh-normal，标准差与状态无关。动作保持在 -1 到 1 之间，因此每个控制步手最多移动 0.005 m | 高斯分布，标准差为与状态无关的可学习参数（默认训练命令 seed 1 的最终 checkpoint 上三个动作分别为 0.48、0.81、0.55），不做 tanh 压缩也不裁剪。对该 checkpoint 的一次 16-env rollout 录制中，动作达到 3.2（`dy`）、7.3（`dz`）、6.4（gripper），42 % 的动作中 `dz` 大于 1。因此在 305 个地面起点回合中，手下降 0.15 m 并把方块抬进成功区间所用控制步的中位数为 18（14 到 76）。按每步 0.005 m 计，这条竖直路径至少需要 53 个控制步，中位数回合需要 58 步。在 `tip_action_limit: 1.0` 下训练的策略走的是另一条更短的路径，48 步完成抓取（seed 3），约 50 步（seed 1）；三个 seed 中有一个没有学会 |
 | 相机图像中的地面 | 白色：上游以 `use_textures=False` 训练，渲染器绘制材质颜色，而其 groundplane 材质没有设置颜色 | 纯色深蓝，rgba 0.15 0.25 0.35 |
 | 指垫 | 在 `modify_model` 中改为 off-white，"for increased visibility" | 黑色，与 Menagerie 模型一致 |
-| 场景光源 | 仅 headlight | 相同的 headlight，外加一个光源 `<light name="top" pos="0 0 2" mode="trackcom"/>` |
-| 方块放置线标记 | 一个 plane geom | 一个薄的 box geom；批量相机渲染器把 plane 视为无界 |
+| 场景光源 | 仅 headlight | MuJoCo 渲染里减弱的 headlight，外加带阴影的主光 `top` 和补光 `fill`；相机图像由 uniraster 渲染，不读灯光 |
+| 方块放置线标记 | 一个 plane geom | geom group 1 中的一个薄的 box geom；批量相机渲染器把 plane 视为无界，离线录制器则复制 group 0 里的 worldbody geom |
+| 展示装饰 | 没有 | 地面网格线、抓取通道标线、相机支架和备用方块低台，只在 MuJoCo 的第三视角里，全部位于 `front` 相机视野之外（见“命令”） |
 | NaN 终止 | 任一关节位置或速度为 NaN 时回合结束 | 没有该 term |
 | `no_box_collision` | 在缩放后的 reward 构建完成后加入 metrics | 不存在 |
 | value loss | 不裁剪：`clipping_epsilon_value` 默认为 `None`，配方也未设置 | 裁剪（`use_clipped_value_loss: true`），范围正负 0.3 |
