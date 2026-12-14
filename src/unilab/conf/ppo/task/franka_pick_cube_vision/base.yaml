@@ -25,6 +25,14 @@ training:
     steps: 40
     confirm_steps: 210
     confirm_rate: 0.90
+  # Third-person view of the offline recording (`eval` without
+  # `--render-mode none`). The showcase decoration of the scene tiles the floor
+  # in 2 m cells around the robot base, so the recording lays its env grid out
+  # with the same pitch. The front-right view from above keeps the horizon out
+  # of the frame and every pick bay in sight.
+  render_spacing: 2.0
+  cam_elevation: -38.0
+  cam_azimuth: -50.0
 algo:
   # Upstream vision recipe (brax_vision_ppo_config): 1024 envs, unroll 10,
   # batch size 256, 8 minibatches, 8 updates per batch, lr 1e-3, entropy 0.01,

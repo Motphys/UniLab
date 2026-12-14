@@ -9,6 +9,14 @@
 # state is privileged and reaches the value function only. The pixels-only
 # counterpart that matches the upstream vision recipe is
 # franka_pick_cube_vision.
+training:
+  # Third-person view of the offline recording, as in the pixels-only owner:
+  # the showcase decoration of the shared scene tiles the floor in 2 m cells
+  # around the robot base, so the recording lays its env grid out with the
+  # same pitch.
+  render_spacing: 2.0
+  cam_elevation: -38.0
+  cam_azimuth: -50.0
 algo:
   # PPO settings of the upstream vision recipe (brax_vision_ppo_config): 1024
   # envs, unroll 10, 8 minibatches, 8 updates per batch, lr 1e-3, entropy
