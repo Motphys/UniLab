@@ -198,7 +198,7 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   (unilabsim/uniraster `v0.2.0`); uniray stays at 0.2.0. Both extras keep
   installing the locked version through `uv sync`, and only a re-lock moves
   inside the ranges. The ROCm profile declares neither extra, so
-  `uv.rocm.lock` is unchanged.
+  `uv.rocm.lock` is unchanged ([#2736](https://github.com/Motphys/UniLab/pull/2736)).
   将两个感知插件 extra 从精确钉定放宽为兼容版本：`ray` 现在要求
   `uniray[warp]~=0.2.0`（原为 `==0.2.0`），`render` 要求 `uniraster~=0.2.0`
   （原为 `==0.1.1`）。`uv.lock` 将 uniraster 移到 0.2.0；该版本于
@@ -206,7 +206,8 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   的投影、着色、剔除与 tile 分箱路径，渲染输出不变
   （unilabsim/uniraster `v0.2.0`）；uniray 仍为 0.2.0。两个 extra 通过
   `uv sync` 继续安装 lock 钉定的版本，只有重新 resolve lock 才会在范围内
-  移动。ROCm profile 不声明这两个 extra，因此 `uv.rocm.lock` 不变。
+  移动。ROCm profile 不声明这两个 extra，因此 `uv.rocm.lock` 不变
+  （[#2736](https://github.com/Motphys/UniLab/pull/2736)）。
 
 ### Fixed / 修复
 
