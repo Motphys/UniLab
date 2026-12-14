@@ -63,6 +63,7 @@ from unilab.training.run import (
     run_viser_playback_if_selected,
 )
 from unilab.training.seed import apply_configured_training_seed
+from unilab.training.success_stop import install_success_stop, resolve_success_stop
 from unilab.training.tensor_runtime import (
     apply_env_device_overrides,
     resolve_recorded_collector_tensor_device,
@@ -139,16 +140,21 @@ def validate_ppo_run_completion_topology(
     *,
     world_size: int,
 ) -> None:
-    """Reject grasp collection on a topology without run-completion coordination."""
+    """Reject a run-completion rule on a topology without run-completion coordination."""
     if cfg.training.play_only:
         return
-    if OmegaConf.select(cfg, "env.grasp_collection_target", default=None) is None:
+    completion_rules = (
+        OmegaConf.select(cfg, "env.grasp_collection_target", default=None),
+        OmegaConf.select(cfg, "training.stop_on_success", default=None),
+    )
+    if all(rule is None for rule in completion_rules):
         return
     effective_world_size = world_size
     if effective_world_size > 1:
         raise ValueError(
-            "Grasp collection run completion currently requires one process; "
-            "multi-rank completion needs an explicit cross-rank lifecycle protocol"
+            "Run completion (a grasp collection target or training.stop_on_success) "
+            "currently requires one process; multi-rank completion needs an explicit "
+            "cross-rank lifecycle protocol"
         )
 
 
@@ -570,6 +576,13 @@ def main(cfg: DictConfig) -> None:
                         if resume_path:
                             print(f"Resuming from {resume_path}")
                             runner.load(str(resume_path), map_location=device)
+
+                    # After the resume, so the first probe counts from the resumed iteration.
+                    success_stop = resolve_success_stop(
+                        OmegaConf.select(cfg, "training.stop_on_success", default=None)
+                    )
+                    if success_stop is not None:
+                        install_success_stop(runner, success_stop)
 
                     initial_timesteps = int(getattr(runner.logger, "tot_timesteps", 0))
                     initial_training_time = float(getattr(runner.logger, "tot_time", 0.0))

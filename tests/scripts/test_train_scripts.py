@@ -866,11 +866,18 @@ def test_train_rsl_rl_render_mode_none_reaches_playback_only_for_eval(
     assert captured["playback"] == expected
 
 
-def test_train_rsl_rl_explicit_collection_target_rejects_multi_rank_before_launch(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "override",
+    [
+        "+env.grasp_collection_target=1",
+        "+training.stop_on_success={success_metric: floor_start_success}",
+    ],
+)
+def test_train_rsl_rl_run_completion_rule_rejects_multi_rank_before_launch(
+    monkeypatch: pytest.MonkeyPatch, override: str
 ) -> None:
     mod = _train_rsl_rl(monkeypatch)
-    cfg = _ppo_cfg(["task=g1_walk_flat/mujoco", "+env.grasp_collection_target=1"])
+    cfg = _ppo_cfg(["task=g1_walk_flat/mujoco", override])
     monkeypatch.setattr(mod, "current_torch_distributed_rank", lambda: 0)
     monkeypatch.setattr(mod, "current_torch_distributed_local_rank", lambda: 0)
     monkeypatch.setattr(mod, "current_torch_distributed_world_size", lambda: 2)
