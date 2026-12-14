@@ -986,7 +986,7 @@ def test_tensorboard_and_wandb_use_the_same_canonical_payload(
         def log(payload: dict[str, Any], *, step: int) -> None:
             wandb_calls.append({"payload": payload, "step": step})
 
-    monkeypatch.setattr(offpolicy_logger_module, "_load_wandb", lambda: _FakeWandb)
+    monkeypatch.setattr(offpolicy_logger_module, "load_wandb", lambda: _FakeWandb)
 
     logger.log_step(
         iteration=4,

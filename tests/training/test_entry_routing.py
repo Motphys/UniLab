@@ -1,0 +1,95 @@
+"""Routing helpers shared by the training entries: env device overrides and viser playback."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from omegaconf import OmegaConf
+
+import unilab.training.tensor_runtime as tensor_runtime_module
+from unilab.training.run import run_viser_playback_if_selected
+from unilab.training.tensor_runtime import apply_env_device_overrides
+
+
+def _training_cfg(sim_backend: str, collector_tensor_device: str) -> Any:
+    return OmegaConf.create(
+        {
+            "training": {
+                "sim_backend": sim_backend,
+                "collector_tensor_device": collector_tensor_device,
+            }
+        }
+    )
+
+
+def test_env_device_overrides_route_the_backend_and_the_collector_tensor() -> None:
+    cfg = _training_cfg("genesis", "auto")
+
+    routed = apply_env_device_overrides(cfg, {"keep": 1}, learner_device="cuda:1")
+
+    assert routed == {"keep": 1, "genesis_device_id": 1}
+
+
+def test_env_device_overrides_read_the_collector_tensor_request_from_the_config() -> None:
+    assert apply_env_device_overrides(_training_cfg("mujoco", "cpu"), {}, learner_device="cpu") == {
+        "collector_tensor_device": "cpu"
+    }
+    assert apply_env_device_overrides(
+        _training_cfg("mujoco", "cuda"), {}, learner_device="cuda:0"
+    ) == {"collector_tensor_device": "cuda"}
+
+
+def test_env_device_overrides_keep_the_fail_closed_carrier_rule_and_the_input() -> None:
+    base = {"keep": 1}
+
+    with pytest.raises(ValueError, match="with CUDA learner 'cuda:0' is not supported"):
+        apply_env_device_overrides(_training_cfg("mujoco", "cpu"), base, learner_device="cuda:0")
+
+    assert base == {"keep": 1}
+
+
+def test_env_device_overrides_give_both_steps_the_same_learner_device(monkeypatch) -> None:
+    calls: list[tuple[str, str | None, str | None]] = []
+
+    def backend_override(env_cfg_override, backend_type, *, learner_device=None):
+        calls.append(("backend", backend_type, learner_device))
+        return {**dict(env_cfg_override or {}), "backend_routed": True}
+
+    def collector_tensor_override(
+        env_cfg_override, backend_type, *, collector_tensor_device=None, learner_device=None
+    ):
+        calls.append(("collector_tensor", backend_type, learner_device))
+        assert "backend_routed" in env_cfg_override
+        return {**dict(env_cfg_override), "collector_tensor_routed": collector_tensor_device}
+
+    monkeypatch.setattr(
+        tensor_runtime_module, "apply_backend_env_device_override", backend_override
+    )
+    monkeypatch.setattr(
+        tensor_runtime_module, "apply_collector_tensor_device_override", collector_tensor_override
+    )
+
+    routed = apply_env_device_overrides(_training_cfg("mujoco", "cpu"), {}, learner_device="cuda:1")
+
+    assert calls == [("backend", "mujoco", "cuda:1"), ("collector_tensor", "mujoco", "cuda:1")]
+    assert routed == {"backend_routed": True, "collector_tensor_routed": "cpu"}
+
+
+@pytest.mark.parametrize("play_render_mode", ["viser", "Viser ", "auto", "interactive", "record"])
+def test_viser_playback_runs_only_for_the_viser_render_mode(monkeypatch, play_render_mode) -> None:
+    calls: list[tuple[Any, Any, str]] = []
+
+    def fake_run_viser_playback(session, cfg, *, entrypoint) -> None:
+        calls.append((session, cfg, entrypoint))
+
+    monkeypatch.setattr(
+        "unilab.visualization.viser_playback.run_viser_playback_from_cfg", fake_run_viser_playback
+    )
+    cfg = OmegaConf.create({"training": {"play_render_mode": play_render_mode}})
+
+    ran = run_viser_playback_if_selected(object(), cfg, entrypoint="train test play")
+
+    assert ran is (play_render_mode.strip().lower() == "viser")
+    assert [entrypoint for _, _, entrypoint in calls] == (["train test play"] if ran else [])
+    assert all(cfg is seen_cfg for _, seen_cfg, _ in calls)

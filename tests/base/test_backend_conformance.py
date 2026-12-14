@@ -168,6 +168,21 @@ def _create_backend_for_test(backend_type: str, *args, **kwargs):
     return create_backend(backend_type, *args, **kwargs)
 
 
+def _tensor_operand_device(backend_type: str, backend: SimBackend) -> torch.device:
+    """Place tensor operands on a device the adapter declares through its capabilities.
+
+    Host bridges declare ``cpu`` and keep taking CPU tensors. Device-resident
+    adapters such as mjwarp declare only their accelerator and reject CPU
+    tensors, so their operands go to the first declared device.
+    """
+    if backend_type == "isaacgym":
+        return torch.device("cuda")
+    declared = backend.get_tensor_capabilities().torch_devices
+    if "cpu" in declared or not declared:
+        return torch.device("cpu")
+    return torch.device(declared[0])
+
+
 def _skip_raw_scalar_isaacsim_fixture() -> None:
     pytest.skip("IsaacSim tensor lifecycle requires its mapped G1 owner fixture")
 
@@ -266,7 +281,7 @@ def test_actuation_metadata_contract(backend_type: str) -> None:
         base_name="pelvis",
     )
     backend.materialize()
-    tensor_device = torch.device("cuda") if backend_type == "isaacgym" else torch.device("cpu")
+    tensor_device = _tensor_operand_device(backend_type, backend)
 
     actuator_names = backend.get_actuator_names()
     target_joint_names = backend.get_actuator_joint_names()
@@ -566,7 +581,7 @@ def test_tensor_contract_step_set_state_and_state_reads(backend_type: str) -> No
         add_body_sensors=True,
     )
     backend.materialize()
-    tensor_device = torch.device("cuda") if backend_type == "isaacgym" else torch.device("cpu")
+    tensor_device = _tensor_operand_device(backend_type, backend)
 
     assert backend.num_envs == NUM_ENVS
     assert backend.num_actuators > 0

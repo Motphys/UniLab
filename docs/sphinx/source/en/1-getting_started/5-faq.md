@@ -38,7 +38,7 @@ watchdog, is in the "Install Error Signatures" section of
 
 ### Which platforms and Python versions are supported?
 
-Python `>=3.10,<3.14` (`pyproject.toml`), with resolved dependency profiles
+Python `>=3.11,<3.14` (`pyproject.toml`), with resolved dependency profiles
 for Linux x86_64, Linux aarch64, and Apple Silicon macOS; `3.13` is the
 recommended interpreter. `mjbatch-uni` ships Windows wheels, but the MuJoCo
 physics backend is not a validated Windows support lane. ROCm and Intel XPU

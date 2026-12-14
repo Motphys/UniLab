@@ -38,6 +38,7 @@ from unilab.base.config_overrides import (
     MANAGER_TERM_MAPPING_POLICY,
 )
 from unilab.base.contracts.env import EnvAlgoCapabilities
+from unilab.base.contracts.observations import ImageTermLayout
 from unilab.base.cpu_runtime import apply_cpu_confinement
 from unilab.base.entity import (
     EntityCfg,
@@ -592,7 +593,7 @@ class ManagerBasedRlEnv(TorchEnv):
         """Compile the scene's only packed tensor read phase."""
         specs: list[SceneTensorReadSpec] = []
         body_pair_specs: list[SceneBodyPairContactReadSpec] = []
-        specs.extend(self._observation_ray_read_specs())
+        specs.extend(self._observation_pose_read_specs())
         specs.extend(self._action_tensor_read_specs())
         specs.extend(self._observation_tensor_read_specs())
         specs.extend(self._task_tensor_state_read_specs())
@@ -703,10 +704,12 @@ class ManagerBasedRlEnv(TorchEnv):
                         )
                     )
                 term = term_cfg.func
-                if getattr(term, "ray_pattern", None) is not None or getattr(
-                    term, "requires_full_scene_pose", False
+                if (
+                    getattr(term, "reads_full_scene_pose", False)
+                    or getattr(term, "requires_full_scene_pose", False)
+                    or getattr(term, "ray_pattern", None) is not None
                 ):
-                    # Ray and tactile geometry terms declare pose-only body reads
+                    # Perception and tactile terms declare their pose-only reads
                     # above; they must not add the legacy four-field body-state set.
                     continue
                 body_names = term_cfg.params.get("tensor_body_names")
@@ -745,8 +748,8 @@ class ManagerBasedRlEnv(TorchEnv):
                 )
         return specs
 
-    def _observation_ray_read_specs(self) -> list[SceneTensorReadSpec]:
-        """Collect pose-only blocks needed by ray and full-scene pose terms."""
+    def _observation_pose_read_specs(self) -> list[SceneTensorReadSpec]:
+        """Collect pose-only blocks needed by perception and tactile observations."""
         specs: list[SceneTensorReadSpec] = []
         requested_entities: set[str] = set()
         for group_name, terms in self.observation_manager.active_terms.items():
@@ -754,7 +757,8 @@ class ManagerBasedRlEnv(TorchEnv):
                 term_cfg = self.observation_manager.get_term_cfg(group_name, name)
                 ray_pattern = getattr(term_cfg.func, "ray_pattern", None)
                 requires_scene_pose = getattr(term_cfg.func, "requires_full_scene_pose", False)
-                if ray_pattern is None and not requires_scene_pose:
+                reads_scene_pose = getattr(term_cfg.func, "reads_full_scene_pose", False)
+                if ray_pattern is None and not requires_scene_pose and not reads_scene_pose:
                     continue
                 if ray_pattern is not None and not isinstance(ray_pattern, mdp.RayPatternCfg):
                     raise TypeError(
@@ -1203,17 +1207,6 @@ class ManagerBasedRlEnv(TorchEnv):
             return torch.zeros_like(self._control)
 
     @staticmethod
-    def _uses_device_resident_reset(
-        read_plan: SceneTensorReadPlan | None, capabilities: TensorLifecycleCapabilities
-    ) -> bool:
-        """Dispatch by negotiated capability, not worker topology."""
-        return (
-            read_plan is not None
-            and capabilities.execution is TensorExecution.DEVICE_RESIDENT
-            and capabilities.selected_reset
-        )
-
-    @staticmethod
     def _observation_tensor_entity(term_cfg: ObservationTermCfg) -> str:
         asset_cfg = term_cfg.params.get("asset_cfg")
         if isinstance(asset_cfg, SceneEntityCfg):
@@ -1311,6 +1304,14 @@ class ManagerBasedRlEnv(TorchEnv):
         return dict(self._mapped_obs_dims)
 
     @property
+    def obs_image_spec(self) -> dict[str, tuple[ImageTermLayout, ...]]:
+        """Image term layouts of each published observation group, in term order."""
+        return {
+            output_name: self.observation_manager.group_image_layouts[group_name]
+            for output_name, group_name in self._published_observation_groups().items()
+        }
+
+    @property
     def action_space(self) -> gym.Space:
         return gym.spaces.Box(
             low=-float("inf"),
@@ -1396,12 +1397,16 @@ class ManagerBasedRlEnv(TorchEnv):
             else NullResetOwnerManager()
         )
 
-    def _validate_observation_mapping(self) -> dict[str, int]:
+    def _published_observation_groups(self) -> dict[str, str]:
+        """Map each published ``TorchEnvState.obs`` key to its observation group."""
         mapping = {"obs": self._cfg.policy_observation_group}
         if self._cfg.critic_observation_group is not None:
             mapping["critic"] = self._cfg.critic_observation_group
+        return mapping
+
+    def _validate_observation_mapping(self) -> dict[str, int]:
         dims: dict[str, int] = {}
-        for output_name, group_name in mapping.items():
+        for output_name, group_name in self._published_observation_groups().items():
             if group_name not in self.observation_manager.active_terms:
                 raise KeyError(
                     f"ManagerBasedRlEnv observation mapping '{output_name}' requests group "
@@ -2106,11 +2111,8 @@ class ManagerBasedRlEnv(TorchEnv):
         manager_obs: dict[str, torch.Tensor | dict[str, torch.Tensor]],
         num_rows: int | None = None,
     ) -> dict[str, torch.Tensor]:
-        mapping = {"obs": self._cfg.policy_observation_group}
-        if self._cfg.critic_observation_group is not None:
-            mapping["critic"] = self._cfg.critic_observation_group
         mapped: dict[str, torch.Tensor] = {}
-        for output_name, group_name in mapping.items():
+        for output_name, group_name in self._published_observation_groups().items():
             value = manager_obs[group_name]
             if not isinstance(value, torch.Tensor):
                 raise TypeError(

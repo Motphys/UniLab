@@ -264,7 +264,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         )
         body_before_values = {}
         if body_names:
-            body_before = plan.body_pose_view(robot, body_names)
+            body_before = plan.ray_pose_view(robot, body_names)
             body_before_values = {
                 "pos_w": body_before.pos_w.clone(),
                 "quat_w": body_before.quat_w.clone(),
@@ -297,7 +297,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
             torch.testing.assert_close(
                 backend.get_state_views((name,))[name], value, rtol=0, atol=0
             )
-        body_after = plan.body_pose_view(robot, body_names) if body_names else None
+        body_after = plan.ray_pose_view(robot, body_names) if body_names else None
         site_after = (
             plan.site_tensor_view(robot, selected_site_names) if selected_site_names else None
         )

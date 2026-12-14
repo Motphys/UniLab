@@ -539,7 +539,7 @@ def test_scene_plan_pose_reads_fall_back_to_canonical_sensors_on_older_host_cont
     assert plan.packet_names == ("track_pos_w_hip", "track_quat_w_hip")
     assert backend.io_specs == []
     plan.refresh()
-    pose = plan.body_pose_view("robot")
+    pose = plan.ray_pose_view("robot")
     assert pose.body_names == ("hip",)
     torch.testing.assert_close(pose.pos_w[:, 0], backend.sensors["track_pos_w_hip"])
     torch.testing.assert_close(pose.quat_w[:, 0], backend.sensors["track_quat_w_hip"])
@@ -992,7 +992,7 @@ def test_scene_plan_pose_reads_use_packed_pose_blocks_without_velocities(
     assert plan.packet_body_axis("body_pos_w") == ("hip",)
     plan.refresh()
 
-    pose = plan.body_pose_view("robot")
+    pose = plan.ray_pose_view("robot")
     assert pose.body_names == ("hip",)
     assert pose.pos_w.shape == (2, 1, 3)
     assert pose.quat_w.shape == (2, 1, 4)
@@ -1027,7 +1027,7 @@ def test_scene_plan_ray_pose_view_preserves_row_strided_packet_slices(
     backend.body_blocks["body_pos_w"] = storage[:, 3:6]
     backend.body_blocks["body_quat_w"] = storage[:, 7:11]
     plan.refresh()
-    pose = plan.body_pose_view("robot")
+    pose = plan.ray_pose_view("robot")
 
     assert not pose.pos_w.is_contiguous()
     assert not pose.quat_w.is_contiguous()
@@ -1061,10 +1061,10 @@ def test_scene_plan_validates_body_field_requests_and_pose_reads(
         (SceneTensorReadSpec(entity="robot", body_names=("hip",), body_fields=("pos_w",)),),
     )
     with pytest.raises(RuntimeError, match="must be refreshed"):
-        plan.body_pose_view("robot")
+        plan.ray_pose_view("robot")
     plan.refresh()
     with pytest.raises(ValueError, match=r"fields \['quat_w'\] were not compiled"):
-        plan.body_pose_view("robot")
+        plan.ray_pose_view("robot")
     plan.close()
 
 

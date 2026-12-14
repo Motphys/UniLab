@@ -12,7 +12,7 @@ sd_hide_title: true
 
 ### 一次配置任务语义，跨物理后端运行机器人 RL。
 
-{bdg-primary}`Python >=3.10,<3.14` {bdg-secondary}`Hydra + Manager API` {bdg-info}`跨后端 contract` {bdg-success}`uv workflow`
+{bdg-primary}`Python >=3.11,<3.14` {bdg-secondary}`Hydra + Manager API` {bdg-info}`跨后端 contract` {bdg-success}`uv workflow`
 
 UniLab 将任务语义变成可复用配置：组装 manager term、选择物理后端，并在手头的硬件
 上运行同一套训练/评估工作流。可以从这个着陆页开始：安装、运行第一次 demo、再做

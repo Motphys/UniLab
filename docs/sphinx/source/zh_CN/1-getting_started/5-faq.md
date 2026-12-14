@@ -33,7 +33,7 @@ C++17 工具链或 Python 开发头文件。uv 管理的 Python（`uv python ins
 
 ### 支持哪些平台和 Python 版本？
 
-Python `>=3.10,<3.14`（`pyproject.toml`），依赖解析覆盖 Linux x86_64、Linux
+Python `>=3.11,<3.14`（`pyproject.toml`），依赖解析覆盖 Linux x86_64、Linux
 aarch64 与 Apple Silicon macOS；推荐解释器为 `3.13`。`mjbatch-uni` 提供 Windows
 wheel，但 MuJoCo 物理后端尚未形成经过验证的 Windows 支持通道。ROCm 与 Intel XPU
 使用专用的 `make sync-rocm` / `make sync-xpu` profile。详见 {doc}`2-installation`。

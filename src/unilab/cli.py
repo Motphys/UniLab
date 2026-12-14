@@ -274,7 +274,7 @@ def _mjpython_executable() -> str:
     )
 
 
-def _interactive_mujoco_executable() -> str:
+def interactive_mujoco_executable() -> str:
     """Resolve the macOS interpreter for the MuJoCo viewer route.
 
     The glfw-based MuJoCo viewer requires `mjpython` so Cocoa owns the main
@@ -523,7 +523,7 @@ def build_command(
     del mode, sim
     executable = sys.executable
     if use_interactive_play and platform.system() == "Darwin":
-        executable = _interactive_mujoco_executable()
+        executable = interactive_mujoco_executable()
     if use_viewer_play:
         return [
             executable,

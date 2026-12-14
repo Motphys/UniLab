@@ -56,7 +56,7 @@ def _console_supports_unicode() -> bool:
     return True
 
 
-def _load_wandb() -> Any | None:
+def load_wandb() -> Any | None:
     """Load wandb lazily so it remains an optional dependency."""
     try:
         return importlib.import_module("wandb")
@@ -64,7 +64,7 @@ def _load_wandb() -> Any | None:
         return None
 
 
-def _tb_proto_modules() -> tuple[Any, Any]:
+def tb_proto_modules() -> tuple[Any, Any]:
     """Import tensorboard's protobuf modules as ``Any``.
 
     The generated modules define their messages through reflection, which
@@ -182,7 +182,7 @@ class BaseTrainingLogger:
         notes: str | None,
         extra_config: dict[str, Any] | None = None,
     ):
-        wandb = _load_wandb()
+        wandb = load_wandb()
         if wandb is None:
             if not self._no_print:
                 self._console.print("[yellow]wandb not installed[/]")
@@ -266,7 +266,7 @@ class BaseTrainingLogger:
             self._tb_writer.close()
             self._tb_writer = None
         if self._wandb_run and self._owns_wandb_run:
-            wandb = _load_wandb()
+            wandb = load_wandb()
             if wandb is not None:
                 wandb.finish()
             self._wandb_run = None
@@ -338,7 +338,7 @@ class BaseTrainingLogger:
         if writer is None or not scalars:
             return
         try:
-            event_pb2, summary_pb2 = _tb_proto_modules()
+            event_pb2, summary_pb2 = tb_proto_modules()
 
             event = event_pb2.Event(
                 wall_time=time.time(),

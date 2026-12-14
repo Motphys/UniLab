@@ -54,7 +54,7 @@ URL 模式：`/`（重定向到 `main/en/0-index.html`）、`/main/en/...`、
 
 ## 本地构建
 
-需要 Python >= 3.10。建议用 `uv`。快速预览散文页时跳过 autodoc:
+需要 Python >= 3.11。建议用 `uv`。快速预览散文页时跳过 autodoc:
 
 ```bash
 cd docs/sphinx

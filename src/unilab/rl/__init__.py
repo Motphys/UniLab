@@ -21,7 +21,12 @@ if TYPE_CHECKING:
         resolve_rsl_rl_device,
         rsl_rl_single_process_topology,
     )
-    from unilab.rl.adapters.rsl_rl.vec_env import RslRlVecEnvAdapter, get_policy_obs_dims
+    from unilab.rl.adapters.rsl_rl.vec_env import (
+        ImageObsModels,
+        RslRlVecEnvAdapter,
+        get_policy_obs_dims,
+        resolve_image_obs_models,
+    )
     from unilab.rl.runtime.distributed.affinity import resolve_collector_cpu_ids
     from unilab.rl.runtime.distributed.context import (
         UNILAB_DP_LOG_DIR,
@@ -33,6 +38,7 @@ if TYPE_CHECKING:
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "UNILAB_DP_LOG_DIR": ("unilab.rl.runtime.distributed.context", "UNILAB_DP_LOG_DIR"),
+    "ImageObsModels": ("unilab.rl.adapters.rsl_rl.vec_env", "ImageObsModels"),
     "RslRlVecEnvAdapter": ("unilab.rl.adapters.rsl_rl.vec_env", "RslRlVecEnvAdapter"),
     "apply_rsl_rl_rank_seed": ("unilab.rl.adapters.rsl_rl.distributed", "apply_rsl_rl_rank_seed"),
     "current_torch_distributed_local_rank": (
@@ -64,6 +70,10 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
         "unilab.rl.runtime.distributed.affinity",
         "resolve_collector_cpu_ids",
     ),
+    "resolve_image_obs_models": (
+        "unilab.rl.adapters.rsl_rl.vec_env",
+        "resolve_image_obs_models",
+    ),
     "resolve_rsl_rl_device": ("unilab.rl.adapters.rsl_rl.distributed", "resolve_rsl_rl_device"),
     "rsl_rl_single_process_topology": (
         "unilab.rl.adapters.rsl_rl.distributed",
@@ -72,6 +82,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
+    "ImageObsModels",
     "RslRlVecEnvAdapter",
     "UNILAB_DP_LOG_DIR",
     "apply_rsl_rl_rank_seed",
@@ -83,6 +94,7 @@ __all__ = [
     "launch_torchrun_workers",
     "ppo_samples_per_iteration",
     "resolve_collector_cpu_ids",
+    "resolve_image_obs_models",
     "resolve_rsl_rl_device",
     "rsl_rl_single_process_topology",
 ]

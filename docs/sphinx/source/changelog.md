@@ -21,17 +21,211 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   UniTac providers. The term binds declared sites and authored body-pair
   contacts through the existing scene read plan, shares one sensor runtime
   across observation groups and exposes selected output fields with their
-  declared tensor shapes. Added the
-  shared scene-pose reader used by ray and collision-based tactile observations.
+  declared tensor shapes. Added scene-pose reads for collision-based tactile
+  observations; RayScan uses the full-scene pose aggregation path.
 - Bind tactile collision scenes after backend materialization and startup
   events. Add opt-in reset-boundary geometry synchronization; preserve Sharpa
   history during in-place updates and fail closed on partial HydroShear rebuilds.
 - 新增 Manager 观测项 `TactileScan` 与 `TactileSensorCfg`，用于接入 UniTac
   provider。该观测项通过现有场景读取计划绑定声明的 site 和已配置 body-pair
   接触传感器，在多个观测组间共享同一传感器运行时，并按声明张量形状发布所选输出字段。
-  射线与基于碰撞场景的触觉观测共用场景位姿读取器。
+  RayScan 采用全场景位姿聚合，碰撞式触觉观测通过场景位姿读取器读取。
 - 触觉碰撞场景在后端物化和 startup events 后绑定。新增可选的 reset 边界几何同步；
   Sharpa 原位同步时保留历史，HydroShear 部分 reset 需要重建时明确报错。
+
+- Added the Manager-Based camera image observation `mdp.CameraImage`. It
+  renders one fixed camera for every environment through the UniSim
+  batch camera-render contract and publishes a flattened
+  `(num_envs, height * width * channels)` image with RGB in `[0, 1]` and an
+  optional z-depth channel. `renderer` selects the UniSim batch renderer
+  (`uniraster` by default; the CPU reference renderer `fake` for tests), and a
+  backend without the render projection, an unknown camera or a missing
+  renderer package fails closed. Envs publish the channel-first image layouts
+  through `obs_image_spec` (`unilab.base.contracts.ImageTermLayout`,
+  `image_from_flat`), and `unilab.rl.RslRlVecEnvAdapter` feeds each image term
+  to `rsl_rl.models.CNNModel` as a `(batch, channels, height, width)` entry
+  named `<entry>/<term>` while `MLPModel` policies keep the flattened pixels
+  ([#2727](https://github.com/Motphys/UniLab/issues/2727),
+  [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)).
+- 新增 Manager-Based 相机图像观测 `mdp.CameraImage`。它通过 UniSim 批量相机
+  渲染契约为每个环境渲染一个固定相机，并发布展平的
+  `(num_envs, height * width * channels)` 图像：RGB 取值 `[0, 1]`，可选附加
+  z 深度通道。`renderer` 选择 UniSim 批量渲染器（默认 `uniraster`；测试可
+  使用 CPU 参考渲染器 `fake`）；后端缺少渲染投影、相机名不存在或渲染器包
+  未安装时 fail closed。env 通过 `obs_image_spec` 发布 channel-first 的图像
+  布局（`unilab.base.contracts.ImageTermLayout`、`image_from_flat`）；
+  `unilab.rl.RslRlVecEnvAdapter` 把每个图像 term 以
+  `(batch, channels, height, width)` 条目 `<entry>/<term>` 提供给
+  `rsl_rl.models.CNNModel`，`MLPModel` 策略仍读取展平后的像素
+  （[#2727](https://github.com/Motphys/UniLab/issues/2727)、
+  [unilabsim/unisim#614](https://github.com/unilabsim/unisim/issues/614)）。
+
+### Removed / 移除
+
+- Raised the minimum supported Python version from 3.10 to 3.11
+  (`requires-python = ">=3.11,<3.14"`, Motphys/UniLab#2722). Python 3.10
+  reached end of life in October 2026; the 3.10 classifier, the
+  `onnxruntime<1.20` fallback and 3.11 dependency markers on the MuJoCo 4.1
+  extras are removed, and Ruff/mypy/pyright target Python 3.11 in both the
+  default and ROCm profiles.
+- 最低支持的 Python 版本从 3.10 提升至 3.11（`requires-python = ">=3.11,<3.14"`，
+  Motphys/UniLab#2722）。Python 3.10 已于 2026 年 10 月停止维护；移除了 3.10
+  classifier、`onnxruntime<1.20` 回退分支以及 MuJoCo 4.1 extras 上的 3.11 依赖
+  marker，默认与 ROCm 配置中的 Ruff/mypy/pyright 均切换至 Python 3.11 目标。
+- Removed the entity-level `Entity.body_tensor_view` and
+  `Entity.sensor_tensor_views`. They duplicated the scene read plan's methods of
+  the same name and had no caller inside UniLab; Manager terms read body state
+  and named sensors through `scene.read_plan.body_tensor_view` and
+  `scene.read_plan.sensor_tensor_views`, which are unchanged.
+  `Entity.joint_tensor_view` is unchanged. Also removed the unused
+  `unilab.training.setup_logger` re-export and the unused
+  `unilab.training.tensor_runtime.resolve_inference_slot_capacity` /
+  `resolve_collector_metrics_interval`; `training.inference_slot_capacity` and
+  `training.collector_metrics_interval` are still resolved by
+  `resolve_runtime_settings`
+  ([#2710](https://github.com/unilabsim/UniLab/issues/2710)).
+- 移除 Entity 级的 `Entity.body_tensor_view` 与 `Entity.sensor_tensor_views`。
+  它们与 scene read plan 上的同名方法重复，UniLab 内没有调用方；Manager term
+  通过 `scene.read_plan.body_tensor_view` 和
+  `scene.read_plan.sensor_tensor_views` 读取 body 状态与命名传感器，这两个方法
+  不变。`Entity.joint_tensor_view` 不变。同时移除无人使用的
+  `unilab.training.setup_logger` 再导出，以及无人使用的
+  `unilab.training.tensor_runtime.resolve_inference_slot_capacity` /
+  `resolve_collector_metrics_interval`；`training.inference_slot_capacity` 与
+  `training.collector_metrics_interval` 仍由 `resolve_runtime_settings` 解析
+  （[#2710](https://github.com/unilabsim/UniLab/issues/2710)）。
+- Removed the module `unilab.structured_configs` with `BaseConfig`, `SACConfig`,
+  `FlashSACConfig`, `APPOConfig`, `PPOConfig` and their nested dataclasses. No
+  runtime path read it; the owner YAML under `src/unilab/conf/<algo>/config.yaml`
+  remains the only source of algorithm defaults, and code that fed these
+  dataclasses to a runner can take the same mapping from the composed config with
+  `unilab.training.run.algo_config_dict`. Also removed
+  `unilab.tasks.migration_matrix`, the audit boundary of the finished #1042 task
+  migration (`TaskMigrationRecord`, `MigrationStatus`, `MigrationTarget`,
+  `migration_record`, `migration_records`); `PRODUCTION_TASK_NAMES` moved to
+  `unilab.tasks`
+  ([#2712](https://github.com/unilabsim/UniLab/issues/2712)).
+- 移除模块 `unilab.structured_configs`，包括 `BaseConfig`、`SACConfig`、
+  `FlashSACConfig`、`APPOConfig`、`PPOConfig` 及其嵌套 dataclass。没有任何运行时路径
+  读取它；`src/unilab/conf/<algo>/config.yaml` 下的 owner YAML 仍是算法默认值的唯一来源，
+  原先把这些 dataclass 交给 runner 的代码可以用 `unilab.training.run.algo_config_dict`
+  从组合后的 config 取得同样的映射。同时移除 `unilab.tasks.migration_matrix`，即已结束的
+  #1042 任务迁移的审计边界（`TaskMigrationRecord`、`MigrationStatus`、
+  `MigrationTarget`、`migration_record`、`migration_records`）；`PRODUCTION_TASK_NAMES`
+  迁到 `unilab.tasks`（[#2712](https://github.com/unilabsim/UniLab/issues/2712)）。
+
+### Fixed / 修复
+
+- Fixed `Entity.bind_geom_friction_write()` warning on read-only NumPy geom IDs
+  ([#2565](https://github.com/Motphys/UniLab/issues/2565)).
+- 修复 `Entity.bind_geom_friction_write()` 接收只读 NumPy 几何体索引时的警告
+  （[#2565](https://github.com/Motphys/UniLab/issues/2565)）。
+
+- PPO training no longer crashes in `env.close()` with "Inplace update to
+  inference tensor outside InferenceMode is not allowed". The deferred command
+  reset-metric accumulators were first allocated inside rsl_rl's
+  `torch.inference_mode()` rollout and were therefore inference tensors, which
+  the host cannot zero when it drains them at close. They are now allocated as
+  regular tensors, so a finished run exits with code 0
+  ([#2700](https://github.com/Motphys/UniLab/issues/2700),
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)).
+- PPO 训练不再在 `env.close()` 处以 "Inplace update to inference tensor outside
+  InferenceMode is not allowed" 崩溃。延迟发布的 command reset 指标累加器此前首次
+  分配发生在 rsl_rl 的 `torch.inference_mode()` rollout 内，因此是 inference
+  tensor，host 在 close 时对其清零会失败。现在分配为普通 tensor，训练结束后以
+  退出码 0 正常结束
+  （[#2700](https://github.com/Motphys/UniLab/issues/2700)、
+  [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
+### Changed / 变更
+
+- Updated the `unisim-core` pin from 2.9.3 to 2.10.0 in both dependency
+  tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
+  profile; base and `motrix` in the ROCm profile) and regenerated
+  `uv.lock` and `uv.rocm.lock`. 2.10.0 is the first release with the
+  regrouped `unisim` package layout (unilabsim/unisim#616), so UniLab
+  imports the moved modules under their new paths, and the ray-query
+  descriptors carry the neutral names `SiteFrameDescription` and
+  `PoseTensorView` (unilabsim/unisim#615). The release also makes the
+  ray-query contract tensor-only (unilabsim/unisim#620): `RayScan`
+  negotiates geometry sync on `supports_tensor_geometry_sync` alone,
+  because the host `supports_geometry_sync` flag no longer exists.
+  将默认 profile（base、`motrix`、`mtxwarp`、`superdex` extras）与 ROCm
+  profile（base、`motrix`）两条依赖轨道中的 `unisim-core` 从 2.9.3 更新至
+  2.10.0，并重新生成 `uv.lock` 与 `uv.rocm.lock`。2.10.0 是首个采用重组后
+  `unisim` 包布局的版本（unilabsim/unisim#616），UniLab 改为从新路径 import
+  迁移后的模块；ray-query 描述符采用中性命名 `SiteFrameDescription` 与
+  `PoseTensorView`（unilabsim/unisim#615）。该版本同时将 ray-query 契约改为
+  tensor-only（unilabsim/unisim#620）：`RayScan` 仅依据
+  `supports_tensor_geometry_sync` 协商几何同步，因为 host 侧的
+  `supports_geometry_sync` 标志已不存在。
+- Pinned the `ray` extra to `uniray[warp]==0.2.0`, the tensor-only ray caster
+  that unisim-core 2.10.0 requires (unilabsim/uniray#12). uniray 0.1.1
+  imported `unisim.optional` and `unisim.ray_query`, which 2.10.0 no longer
+  provides, so `unilab[ray]` could not be imported. Added the `render` extra
+  pinned to `uniraster==0.1.1`, the batch camera renderer that targets
+  unisim-core 2.10.0 (unilabsim/uniraster#3). It stays optional and is not a
+  default dependency. unisim-core lists the `uniraster` plugin identity as
+  planned, so `unisim.create_batch_renderer` refuses it and UniLab code has
+  to reach it through its own factory. The first consumer is the camera image
+  observation ([#2727](https://github.com/Motphys/UniLab/issues/2727)); this
+  change only adds the declarations
+  ([#2730](https://github.com/Motphys/UniLab/issues/2730)).
+  将 `ray` extra 固定到 `uniray[warp]==0.2.0`，即 unisim-core 2.10.0 所要求的
+  tensor-only ray caster（unilabsim/uniray#12）。uniray 0.1.1 会 import
+  `unisim.optional` 与 `unisim.ray_query`，而 2.10.0 已不再提供这两个模块，
+  因此 `unilab[ray]` 无法 import。新增 `render` extra，固定到面向
+  unisim-core 2.10.0 的批量相机渲染器 `uniraster==0.1.1`
+  （unilabsim/uniraster#3）。它保持可选，不进入默认依赖。unisim-core 把
+  `uniraster` 插件标识声明为 planned，`unisim.create_batch_renderer` 会拒绝
+  该插件，UniLab 代码需要通过自己的 factory 使用它。首个使用方是批量相机
+  图像观测（[#2727](https://github.com/Motphys/UniLab/issues/2727)）；本次
+  变更只添加依赖声明
+  （[#2730](https://github.com/Motphys/UniLab/issues/2730)）。
+- Moved the `unisim-core` requirement from the exact pin `==2.10.0` to the
+  compatible release `~=2.10.1` (`>=2.10.1, ==2.10.*`) in both dependency
+  tracks (base, `motrix`, `mtxwarp`, and `superdex` extras in the default
+  profile; base and `motrix` in the ROCm profile) and regenerated `uv.lock`
+  and `uv.rocm.lock`, which now pin 2.10.1. A published `unilab` accepts
+  later 2.10.x patch releases; 2.11 and newer still do not satisfy it. The
+  lockfiles keep installing the pinned version through `uv sync` and CI
+  (`UV_FROZEN`), and only a re-lock moves inside the range. unisim-core
+  2.10.1 fixes three MJWarp fixed-variant regressions: pooled non-convex
+  mesh hulls (unilabsim/unisim#610), absent optional mesh slots overflowing
+  broadphase at `num_envs=1` (unilabsim/unisim#611), and authored lights or
+  `trackcom` cameras rejected when variants change the world subtree COM
+  (unilabsim/unisim#612) ([#2735](https://github.com/Motphys/UniLab/pull/2735)).
+  将两条依赖轨道（默认 profile 的 base、`motrix`、`mtxwarp`、`superdex`
+  extras；ROCm profile 的 base 与 `motrix`）中的 `unisim-core` 从精确钉定
+  `==2.10.0` 改为兼容版本 `~=2.10.1`（`>=2.10.1, ==2.10.*`），并重新生成
+  `uv.lock` 与 `uv.rocm.lock`，两者现在钉定 2.10.1。发布到 PyPI 的 `unilab`
+  可以安装后续的 2.10.x patch 版本；2.11 及以上仍不满足要求。`uv sync` 与
+  CI（`UV_FROZEN`）通过 lockfile 继续安装钉定的版本，只有重新 resolve lock
+  才会在该范围内移动。unisim-core 2.10.1 修复了三个 MJWarp fixed-variant
+  回归：池化非凸 mesh 的 hull（unilabsim/unisim#610）、缺失的可选 mesh slot
+  在 `num_envs=1` 时 broadphase 溢出（unilabsim/unisim#611），以及 variant
+  改变 world 子树 COM 时 authored light 与 `trackcom` 相机被拒绝
+  （unilabsim/unisim#612）（[#2735](https://github.com/Motphys/UniLab/pull/2735)）。
+
+### Fixed / 修复
+
+- Interval-mode `push_robot` on the `mjwarp` backend is applied at its
+  first trigger instead of raising
+  `mjwarp device interval randomization requires the previous tensor step
+  receipt to be awaited`, which crashed `sac/task/g1_motion_tracking` on
+  `mjwarp`. On `unisim-core` 2.9.3 the backend gated device-resident
+  interval plans on a host-cache flag that only a host read clears, so a
+  tensor step loop never passed the gate; `unisim-core` 2.10.0 keys the
+  gate on the awaited step receipt (unilabsim/unisim#621)
+  ([#2723](https://github.com/Motphys/UniLab/issues/2723)).
+  `mjwarp` 后端上的 interval 模式 `push_robot` 现在在首次触发时正常施加，
+  不再抛出
+  `mjwarp device interval randomization requires the previous tensor step
+  receipt to be awaited` 而使 `sac/task/g1_motion_tracking` 在 `mjwarp` 上
+  崩溃。在 `unisim-core` 2.9.3 上，后端以只有 host 读取才会清除的 host-cache
+  标志来放行 device-resident interval plan，tensor step 循环因此永远无法通过
+  该门控；`unisim-core` 2.10.0 改为依据已 await 的 step receipt 放行
+  （unilabsim/unisim#621）
+  （[#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 
 ## 1.6.7 (2026-12-11)
 

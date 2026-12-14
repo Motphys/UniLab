@@ -13,7 +13,6 @@ Usage (from ``scripts/play_viser.py``)::
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -22,44 +21,6 @@ import numpy as np
 import trimesh
 import viser
 from unisim.visualization.mujoco_geom import geom_mesh
-
-# --------------------------------------------------------------------------- #
-# Rotation helpers (pure numpy, no scipy dependency)                          #
-# --------------------------------------------------------------------------- #
-
-
-def _rotmat_to_wxyz(mat: np.ndarray) -> tuple[float, float, float, float]:
-    """Convert a 3x3 rotation matrix to a (w, x, y, z) quaternion."""
-    m = np.asarray(mat, dtype=np.float64).reshape(3, 3)
-    trace = m[0, 0] + m[1, 1] + m[2, 2]
-
-    if trace > 0:
-        s = 0.5 / math.sqrt(trace + 1.0)
-        w = 0.25 / s
-        x = (m[2, 1] - m[1, 2]) * s
-        y = (m[0, 2] - m[2, 0]) * s
-        z = (m[1, 0] - m[0, 1]) * s
-    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
-        s = 2.0 * math.sqrt(1.0 + m[0, 0] - m[1, 1] - m[2, 2])
-        w = (m[2, 1] - m[1, 2]) / s
-        x = 0.25 * s
-        y = (m[0, 1] + m[1, 0]) / s
-        z = (m[0, 2] + m[2, 0]) / s
-    elif m[1, 1] > m[2, 2]:
-        s = 2.0 * math.sqrt(1.0 + m[1, 1] - m[0, 0] - m[2, 2])
-        w = (m[0, 2] - m[2, 0]) / s
-        x = (m[0, 1] + m[1, 0]) / s
-        y = 0.25 * s
-        z = (m[1, 2] + m[2, 1]) / s
-    else:
-        s = 2.0 * math.sqrt(1.0 + m[2, 2] - m[0, 0] - m[1, 1])
-        w = (m[1, 0] - m[0, 1]) / s
-        x = (m[0, 2] + m[2, 0]) / s
-        y = (m[1, 2] + m[2, 1]) / s
-        z = 0.25 * s
-
-    return (float(w), float(x), float(y), float(z))
-
 
 # --------------------------------------------------------------------------- #
 # Geometry extraction helpers                                                 #
@@ -267,10 +228,8 @@ class MujocoViserScene:
         with self._server.atomic():
             for i, handle in self._handles.items():
                 xpos = data.geom_xpos[i] + self._position_offset
-                xmat = data.geom_xmat[i]
-
                 handle.position = (float(xpos[0]), float(xpos[1]), float(xpos[2]))
-                handle.wxyz = _rotmat_to_wxyz(xmat)
+                handle.wxyz = data.geom_xquat[i].tolist()
 
 
 class MujocoViserBatchScene:
@@ -376,7 +335,7 @@ class MujocoViserBatchScene:
                     positions[env_index] = (
                         env_data.geom_xpos[geom_index] + self._position_offsets[env_index]
                     )
-                    orientations[env_index] = _rotmat_to_wxyz(env_data.geom_xmat[geom_index])
+                    orientations[env_index] = env_data.geom_xquat[geom_index]
                 handle.batched_positions = positions
                 handle.batched_wxyzs = orientations
 

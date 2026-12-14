@@ -15,7 +15,7 @@ interactive/record 渲染协议已经实现，但已记录的真机 playback 尝
 ## 运行时边界
 
 IsaacSim 5.1.0 只能在独立 Python 3.11 环境中运行，而 UniLab 主环境支持
-Python 3.10--3.13。安装入口是 `scripts/tools/setup_isaacsim_env.sh`，默认安装
+Python 3.11--3.13。安装入口是 `scripts/tools/setup_isaacsim_env.sh`，默认安装
 到 `$HOME/.cache/unisim/isaacsim`，也可通过 `UNISIM_ISAACSIM_HOME` 修改。worker
 启动通过 `OMNI_KIT_ACCEPT_EULA=1` 非交互接受 Kit EULA。
 

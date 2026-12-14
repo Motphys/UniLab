@@ -23,9 +23,7 @@ from unilab.rl.runtime.settings import (
     MAX_REPLAY_INGRESS_DEPTH,
 )
 from unilab.training.tensor_runtime import (
-    resolve_collector_metrics_interval,
     resolve_collector_tensor_placement,
-    resolve_inference_slot_capacity,
     resolve_runtime_settings,
     select_collector_tensor_device,
 )
@@ -239,17 +237,6 @@ def test_tensor_runtime_manifest_records_configured_effective_and_bounds() -> No
         "effective_rows_per_sync": 15,
         "maximum": "device-memory budget",
     }
-
-
-@pytest.mark.parametrize(
-    "resolver",
-    [resolve_inference_slot_capacity, resolve_collector_metrics_interval],
-)
-def test_tensor_runtime_intervals_default_to_one(resolver) -> None:
-    cfg = _cfg()
-
-    assert resolver(cfg, algo_name="SAC") == 1
-    assert resolver(_cfg({"inference_slot_capacity": None}), algo_name="SAC") == 1
 
 
 def test_removed_env_tensor_runtime_fields_fail_closed() -> None:

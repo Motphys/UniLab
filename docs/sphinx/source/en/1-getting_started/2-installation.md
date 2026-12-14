@@ -5,11 +5,11 @@ live in the getting-started and algorithm pages.
 
 ## Requirements
 
-- Python `>=3.10,<3.14`, from `pyproject.toml`.
+- Python `>=3.11,<3.14`, from `pyproject.toml`.
 - `uv`, used for dependency sync and command execution.
 - Git and `curl`, used to clone the repository and fetch runtime assets.
-- For the `mujoco` and `mjwarp` extras: Python `>=3.11` is required by the
-  MuJoCo 4.1 line. The `mujoco` extra installs the published
+- For the `mujoco` and `mjwarp` extras: the MuJoCo 4.1 line. The `mujoco`
+  extra installs the published
   `mjbatch-uni==0.3.5` native engine, which provides prebuilt wheels for
   CPython 3.11–3.13 on Linux, macOS, and Windows. If a source build is needed,
   install a C++17 toolchain and Python development headers:
@@ -35,7 +35,7 @@ cd UniLab
 uv python install 3.13
 ```
 
-UniLab accepts Python `3.10` through `3.13`; `3.13` is the recommended main
+UniLab accepts Python `3.11` through `3.13`; `3.13` is the recommended main
 environment.
 
 Choose one core setup path:

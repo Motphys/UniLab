@@ -106,9 +106,8 @@ validation evidence, not a current-host throughput claim.
 
 ## Configuration reference
 
-Defaults come from the typed configs in `src/unilab/structured_configs.py`
-(`FlashSACConfig`); `src/unilab/conf/flashsac/config.yaml` carries the same values unless
-noted. Every field can be overridden on the command line:
+Defaults come from the owner YAML `src/unilab/conf/flashsac/config.yaml`. Every field can be
+overridden on the command line:
 
 ```bash
 uv run train --algo flashsac --task g1_walk_flat --sim mujoco \

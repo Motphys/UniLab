@@ -15,22 +15,6 @@ from typing import cast
 import torch
 
 
-def _sampling_dispatch_kernel(
-    rows: torch.Tensor,
-    frames: torch.Tensor,
-    frame_clip_ends: torch.Tensor,
-    current_frames: torch.Tensor,
-    current_clip_end_frames: torch.Tensor,
-) -> None:
-    # Keep this tiny selected-row dispatch eager. An Inductor fusion of
-    # searchsorted/index-select measured no wall-time benefit at ~39 reset rows,
-    # and synthetic wide-clip tensors triggered a Triton index assertion while
-    # autotuning this graph. The frame-indexed clip-end table removes the hot
-    # searchsorted path while keeping construction cold and device-resident.
-    current_frames.index_copy_(0, rows, frames)
-    current_clip_end_frames.index_copy_(0, rows, frame_clip_ends.index_select(0, frames))
-
-
 def _sampling_dispatch_mask_kernel(
     reset_mask: torch.Tensor,
     frames: torch.Tensor,

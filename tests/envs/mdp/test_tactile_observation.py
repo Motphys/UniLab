@@ -9,12 +9,12 @@ import numpy as np
 import pytest
 import torch
 from tests.managers.conftest import FakeEnv
-from unisim.ray_query import (
+from unisim.perception.descriptors import SiteFrameDescription
+from unisim.perception.ray_query import (
     RayCollisionDescription,
     RayGeometryState,
     RayGeomType,
     RaySceneDescription,
-    RaySiteFrameDescription,
 )
 from unisim.tactile import TactileFieldSpec, TactileSensorCapabilities
 
@@ -36,7 +36,7 @@ class _ReadPlan:
         self.quat_w = torch.zeros((num_envs, 1, 4), dtype=torch.float32)
         self.quat_w[..., 0] = 1.0
 
-    def body_pose_view(self, entity_name: str, body_names: tuple[str, ...]) -> Any:
+    def ray_pose_view(self, entity_name: str, body_names: tuple[str, ...]) -> Any:
         assert entity_name == "robot"
         assert body_names == ("finger",)
         return SimpleNamespace(body_names=body_names, pos_w=self.pos_w, quat_w=self.quat_w)
@@ -46,14 +46,14 @@ class _Backend:
     def __init__(self, num_envs: int) -> None:
         self._num_envs = num_envs
         self.body_ids = {"finger": 0}
-        self.site_frame = RaySiteFrameDescription(
+        self.site_frame = SiteFrameDescription(
             "finger_pad",
             "finger",
             np.zeros(3, dtype=np.float64),
             np.asarray((1.0, 0.0, 0.0, 0.0), dtype=np.float64),
         )
 
-    def get_ray_site_frames(self, names: tuple[str, ...]) -> tuple[RaySiteFrameDescription, ...]:
+    def get_ray_site_frames(self, names: tuple[str, ...]) -> tuple[SiteFrameDescription, ...]:
         assert names == ("finger_pad",)
         return (self.site_frame,)
 
@@ -236,7 +236,7 @@ class _GeometryReadPlan:
         self.quat_w = torch.zeros((num_envs, 2, 4), dtype=torch.float32)
         self.quat_w[..., 0] = 1.0
 
-    def body_pose_view(self, entity_name: str, body_names: tuple[str, ...]) -> Any:
+    def ray_pose_view(self, entity_name: str, body_names: tuple[str, ...]) -> Any:
         assert entity_name == "robot"
         index = {name: position for position, name in enumerate(self.body_names)}
         selected = torch.tensor([index[name] for name in body_names], dtype=torch.long)

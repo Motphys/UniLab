@@ -311,7 +311,12 @@ def test_penalty_curriculum_repeated_construction_never_mutates_source_cfg():
     }
     effective_weights: list[float] = []
     for _ in range(3):  # legacy offpolicy runners built probe + probe + collector
-        reward_manager = RewardManager(source_cfg, cast(Any, SimpleNamespace(num_envs=4)))
+        reward_manager = RewardManager(
+            source_cfg,
+            cast(
+                Any, SimpleNamespace(num_envs=4, device=torch.device("cpu"), cfg=SimpleNamespace())
+            ),
+        )
         env = SimpleNamespace(
             num_envs=4,
             device=torch.device("cpu"),
@@ -380,6 +385,7 @@ def test_penalty_curriculum_shrinks_scale_below_initial_when_min_allows():
 def test_velocity_command_dead_zone_zeroes_small_planar_commands():
     env = SimpleNamespace(
         num_envs=64,
+        device=torch.device("cpu"),
         rng=ManagerRng.seeded(0),
         step_dt=0.02,
         scene={
@@ -413,6 +419,7 @@ def test_velocity_command_dead_zone_zeroes_small_planar_commands():
 def test_velocity_command_reset_preserves_unselected_rows():
     env = SimpleNamespace(
         num_envs=8,
+        device=torch.device("cpu"),
         rng=ManagerRng.seeded(0),
         step_dt=0.02,
         scene={

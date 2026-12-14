@@ -80,9 +80,8 @@ in `src/unilab/conf/appo/config.yaml`.
 
 ## Configuration reference
 
-Defaults come from the typed configs in `src/unilab/structured_configs.py`
-(`APPOConfig`); `src/unilab/conf/appo/config.yaml` carries the same values unless noted.
-Every field can be overridden on the command line:
+Defaults come from the owner YAML `src/unilab/conf/appo/config.yaml`. Every field can be
+overridden on the command line:
 
 ```bash
 uv run train --algo appo --task go2_joystick_flat --sim mujoco \
@@ -100,7 +99,7 @@ uv run train --algo appo --task go2_joystick_flat --sim mujoco \
 | `algo.save_interval` | int | 50 | Checkpoint save interval in iterations |
 | `algo.algorithm.num_learning_epochs` | int | 5 | SGD epochs over each consumed rollout |
 | `algo.algorithm.num_mini_batches` | int | 4 | Mini-batches per epoch |
-| `algo.algorithm.enable_compile` | bool | true | torch.compile on the learner update; the built-in `src/unilab/conf/appo/config.yaml` ships `false` |
+| `algo.algorithm.enable_compile` | bool | false | torch.compile on the learner update |
 | `algo.seed` | int | 1 | Random seed |
 | `training.collector_device` | str / null | null | Collector device; null follows the learner |
 | `training.replay_queue_size` | int / null | null | Learner-side staging depth; null uses the runner default of 3 (the shared rollout ring separately has 4 slots) |

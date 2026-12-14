@@ -19,3 +19,19 @@ class BenchRecord:
     max_sec: float
     metric: float
     metric_name: str
+
+
+@dataclass
+class PhysicsStepBenchRecord:
+    """One timed physics-step workload.
+
+    ``sps`` is steps per second: ``batch_size * nstep / avg_time_sec``.
+    """
+
+    task: str
+    backend: str
+    batch_size: int
+    nstep: int
+    nthread: int
+    avg_time_sec: float
+    sps: float

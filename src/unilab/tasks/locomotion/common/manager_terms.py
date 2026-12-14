@@ -10,7 +10,7 @@ and build on the ``SensorTermBase`` cold-path binding contract defined here.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import torch
 
@@ -18,7 +18,6 @@ from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 
 if TYPE_CHECKING:
-    from unilab.base.entity import Entity
     from unilab.managers.types import ManagerBasedRlEnv, ManagerSensorView
 
     class _GaitEnv(ManagerBasedRlEnv, Protocol):
@@ -87,10 +86,6 @@ def require_command(env: ManagerBasedRlEnv, term: str, command_name: str) -> tor
     if command is None:
         raise KeyError(f"{term} command capability '{command_name}' is unavailable")
     return _torch_state(command)
-
-
-def _asset(env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg) -> Entity:
-    return cast("Entity", env.scene[asset_cfg.name])
 
 
 class SensorTermBase(ManagerTermBase):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -20,8 +19,6 @@ from unilab.base.config_adapter import (
 )
 from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
-    apply_backend_env_device_override,
-    apply_collector_tensor_device_override,
     configure_backend_process_device,
     pin_genesis_device_before_cuda_init,
 )
@@ -31,27 +28,29 @@ from unilab.rl.algos.appo.resolution import resolve_appo_runtime
 from unilab.rl.runtime.tf32 import apply_tf32_matmul_from_cfg
 from unilab.training import (
     algo_config_dict,
-    build_run_dir_name,
     ensure_registries,
     get_log_root,
-    is_viser_play_render_mode,
     nonfatal_play_step,
     resolve_nan_guard_cfg,
     should_run_playback,
 )
-from unilab.training.experiment import ExperimentTracker
+from unilab.training.experiment import ExperimentTracker, build_device_resolution
 from unilab.training.onnx_export import export_policy_onnx, verify_policy_onnx
-from unilab.training.run import reject_removed_validation_keys
+from unilab.training.run import (
+    reject_removed_validation_keys,
+    resolve_run_log_dir,
+    run_viser_playback_if_selected,
+)
 from unilab.training.seed import apply_configured_training_seed
 from unilab.training.tensor_runtime import (
+    apply_env_device_overrides,
     resolve_recorded_collector_tensor_device,
     select_collector_tensor_device,
 )
 from unilab.visualization.interactive_playback import (
-    PlaybackConfig,
     create_appo_playback_session,
     default_device,
-    normalize_checkpoint_value,
+    policy_playback_config,
 )
 from unilab.visualization.playback import camera_cfg_from_training
 
@@ -113,16 +112,8 @@ def build_appo_runner_kwargs(
     if rl_cfg is None:
         rl_cfg = algo_config_dict(cfg)
 
-    routed_env_cfg_override = apply_backend_env_device_override(
-        env_cfg_override,
-        str(cfg.training.sim_backend),
-        learner_device=_env_carrier_device(cfg, collector_device),
-    )
-    routed_env_cfg_override = apply_collector_tensor_device_override(
-        routed_env_cfg_override,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
-        learner_device=_env_carrier_device(cfg, collector_device),
+    routed_env_cfg_override = apply_env_device_overrides(
+        cfg, env_cfg_override, learner_device=_env_carrier_device(cfg, collector_device)
     )
     reject_removed_validation_keys(cfg)
 
@@ -215,33 +206,16 @@ def play_appo(
     device = cfg.training.device or default_device(torch)
     print(f"Using device for play: {device}")
 
-    playback_cfg = PlaybackConfig(
-        task=str(cfg.training.task_name),
-        load_run=str(cfg.algo.load_run),
-        checkpoint=normalize_checkpoint_value(
-            OmegaConf.select(cfg, "algo.checkpoint", default=None)
-        ),
-        action_mode="policy",
-        policy_obs_mode="flat",
-        algo_log_name=str(cfg.algo.algo_log_name),
-        log_root=None,
-        num_envs=cfg.training.play_env_num,
-    )
+    playback_cfg = policy_playback_config(cfg)
     # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request; adopt the bound
     # in-process device for the policy and the env override.  CUDA-only backends
     # reject a CPU/MPS learner before playback constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
-    play_env_cfg_override = apply_backend_env_device_override(
+    play_env_cfg_override = apply_env_device_overrides(
+        cfg,
         EnvConfigAdapter(cfg, root_dir=Path.cwd()).build_play_env_cfg_override(),
-        str(cfg.training.sim_backend),
-        learner_device=device,
-    )
-    play_env_cfg_override = apply_collector_tensor_device_override(
-        play_env_cfg_override,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
         learner_device=device,
     )
     session, _policy_obs_mode, _checkpoint_path = create_appo_playback_session(
@@ -285,15 +259,7 @@ def play_appo(
             verify_input = torch.randn(1, obs_dim, device=device)
             verify_policy_onnx(export_module, onnx_path, (verify_input,), input_names=["obs"])
 
-    if is_viser_play_render_mode(getattr(cfg.training, "play_render_mode", "auto")):
-        # Browser-based viser playback renders through the shared MuJoCo
-        # playback shell; it replaces backend-native playback and records no
-        # video. Blocks until Ctrl+C. Imported lazily: the viser scene module
-        # binds the optional `mujoco` package, which non-MuJoCo-shell training
-        # environments do not install.
-        from unilab.visualization.viser_playback import run_viser_playback_from_cfg
-
-        run_viser_playback_from_cfg(session, cfg, entrypoint="train_appo play")
+    if run_viser_playback_if_selected(session, cfg, entrypoint="train_appo play"):
         return None
 
     play_video_path: str | None = None
@@ -339,16 +305,7 @@ def main(cfg: DictConfig) -> None:
     apply_appo_runtime_flags(rl_cfg, training_enabled=not cfg.training.play_only)
     appo_runtime = resolve_appo_runtime(rl_cfg, default_play_fn=play_appo)
 
-    if cfg.training.log_dir is None:
-        timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        log_root = str(get_log_root(Path.cwd(), cfg))
-        log_dir = os.path.join(
-            log_root,
-            cfg.training.task_name,
-            build_run_dir_name(timestamp, str(cfg.training.sim_backend)),
-        )
-    else:
-        log_dir = cfg.training.log_dir
+    log_dir = resolve_run_log_dir(cfg)
 
     collector_device = cfg.training.collector_device
     if collector_device == "gpu":
@@ -372,15 +329,9 @@ def main(cfg: DictConfig) -> None:
         if collector_device is not None and _is_cuda_device(collector_device):
             collector_device = bound_device
 
-    env_cfg_override = apply_backend_env_device_override(
+    env_cfg_override = apply_env_device_overrides(
+        cfg,
         EnvConfigAdapter(cfg, root_dir=Path.cwd()).build_task_env_cfg_override(),
-        str(cfg.training.sim_backend),
-        learner_device=_env_carrier_device(cfg, collector_device, runner_device=learner_device),
-    )
-    env_cfg_override = apply_collector_tensor_device_override(
-        env_cfg_override,
-        str(cfg.training.sim_backend),
-        collector_tensor_device=select_collector_tensor_device(cfg),
         learner_device=_env_carrier_device(cfg, collector_device, runner_device=learner_device),
     )
     reject_removed_validation_keys(cfg)
@@ -404,32 +355,14 @@ def main(cfg: DictConfig) -> None:
             device=learner_device,
             configured_device=str(cfg.training.device or "auto"),
             collector_device=collector_device,
-            device_resolution={
-                "learner": {
-                    "configured": str(cfg.training.device or "auto"),
-                    "resolved": str(learner_device),
-                },
-                **(
-                    {
-                        "collector": {
-                            "configured": str(cfg.training.collector_device or "auto"),
-                            "resolved": str(collector_device),
-                        }
-                    }
-                    if collector_device is not None
-                    else {}
+            device_resolution=build_device_resolution(
+                (str(cfg.training.device or "auto"), str(learner_device)),
+                collector=(str(cfg.training.collector_device or "auto"), collector_device),
+                collector_tensor=(
+                    select_collector_tensor_device(cfg),
+                    resolved_collector_tensor_device,
                 ),
-                **(
-                    {
-                        "collector_tensor": {
-                            "configured": select_collector_tensor_device(cfg),
-                            "resolved": resolved_collector_tensor_device,
-                        }
-                    }
-                    if resolved_collector_tensor_device is not None
-                    else {}
-                ),
-            },
+            ),
             seed_info=seed_info,
             tf32_matmul_policy=tf32_matmul_policy,
         )

@@ -87,9 +87,8 @@ Current limits and implementation details:
 
 ## Configuration reference
 
-Defaults come from the typed configs in `src/unilab/structured_configs.py`
-(`SACConfig`); `src/unilab/conf/sac/config.yaml` carries the same values unless noted.
-Every field can be overridden on the command line:
+Defaults come from the owner YAML `src/unilab/conf/sac/config.yaml`. Every field can be
+overridden on the command line:
 
 ```bash
 uv run train --algo sac --task g1_walk_flat --sim mujoco \

@@ -8,8 +8,7 @@ task owner YAML；不要单独覆盖 `training.sim_backend`。
 ## Runtime 前置条件
 
 - 任何使用 `--sim mujoco`、MuJoCo 回放或 MuJoCo 专属调试工具的运行，都需要
-  Python 3.11–3.13、`mujoco` extra 及其钉住的 `mjbatch` runtime。该 extra 在
-  Python 3.10 上为空，后端会 fail closed。
+  Python 3.11–3.13、`mujoco` extra 及其钉住的 `mjbatch` runtime。
 - MJWarp 需要 Python 3.11–3.13、`mjwarp` extra 和 NVIDIA CUDA；多 GPU 主机必须
   显式配置 process-device topology。
 - Genesis 需要 `genesis` extra 和受支持的 Linux GPU runtime：NVIDIA CUDA 搭配

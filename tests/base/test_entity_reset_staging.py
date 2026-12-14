@@ -15,7 +15,7 @@ from unisim.backend.base import (
 )
 from unisim.backend.packed_reset import PackedResetTransaction
 from unisim.dr.types import RESET_TERM_KD, RESET_TERM_KP
-from unisim.scene_layout import CompiledSceneLayout, EntityLayout, JointLayout
+from unisim.scene.layout import CompiledSceneLayout, EntityLayout, JointLayout
 
 from unilab.base.reset_state import ResetStateTransaction
 

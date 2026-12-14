@@ -12,7 +12,7 @@ sd_hide_title: true
 
 ### Configure task semantics once. Run robot RL across physics backends.
 
-{bdg-primary}`Python >=3.10,<3.14` {bdg-secondary}`Hydra + Manager API` {bdg-info}`Cross-backend contract` {bdg-success}`uv workflow`
+{bdg-primary}`Python >=3.11,<3.14` {bdg-secondary}`Hydra + Manager API` {bdg-info}`Cross-backend contract` {bdg-success}`uv workflow`
 
 UniLab turns task semantics into reusable configuration: assemble manager terms,
 select a physics backend, and run the same train/eval workflow on the hardware

@@ -26,7 +26,7 @@ under `unilab.rl.runtime` (merged from the former `unilab-rl` package; see
 | --- | --- | --- |
 | Backend | `unisim.backend` | `SimBackend`, physics state, optional capabilities |
 | Env | `src/unilab/envs/`, `src/unilab/base/torch_env.py` | MDP semantics, observation, reward, reset |
-| Config and registry | `src/unilab/conf/`, `src/unilab/base/registry.py`, `src/unilab/structured_configs.py` | Schema, owner YAMLs, env/backend registration |
+| Config and registry | `src/unilab/conf/`, `src/unilab/base/registry.py` | Owner YAMLs, env/backend registration |
 | RL algorithms, adapters, and runtime | `src/unilab/rl/` | RSL-RL adaptation, learners, runners, buffers, IPC, and distributed primitives |
 | Training assembly | `src/unilab/training/` | Experiment metadata, `run_config.json` snapshots, and log/checkpoint/playback helpers |
 | Scripts and CLI | `src/unilab/scripts/`, `scripts/`, `src/unilab/cli.py` | Thin assembly and CLI routing |

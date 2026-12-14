@@ -31,7 +31,7 @@ In-repo tests provide concrete examples: Motrix gravity and interval push are
 covered by `tests/base/test_sim_backend_smoke.py`, its conditional capability
 declarations by `tests/base/test_motrix_backend_options.py`, Genesis's lack of
 gravity reset by `tests/base/test_genesis_backend.py`, and MJWarp gravity by
-`tests/base/test_mjwarp_dr.py`. Two rules always hold:
+`tests/base/test_mjwarp_capabilities.py`. Two rules always hold:
 
 1. A requested term that the selected backend does not advertise fails closed
    at construction; there is no filtering or silent fallback.

@@ -675,38 +675,6 @@ class SACLearner(WholeCycleLearnerMixin):
             self._reset_update_cycle_graph()
         self._gradient_sync = sync
 
-    def set_gradient_graph_hooks(
-        self,
-        begin_capture: Callable[[], None],
-        end_capture: Callable[[], None],
-        before_replay: Callable[[], None],
-    ) -> None:
-        """Register instrumentation at the actual graph lifecycle boundaries."""
-        hooks = (begin_capture, end_capture, before_replay)
-        if hooks != self._gradient_graph_hooks:
-            self._reset_update_cycle_graph()
-        self._gradient_graph_hooks = hooks
-
-    def _sync_loss_gradients(self, parameters: Iterable[torch.Tensor], loss: torch.Tensor) -> None:
-        """Piggyback loss validity on the existing CUDA gradient collective.
-
-        The sentinel is not an optimizer parameter or checkpoint field. Its
-        stable gradient address is reused by graph replay. Compatibility-tier
-        and GradScaler paths retain their existing synchronization behavior.
-        """
-        if (
-            self._gradient_sync is None
-            or self._device_type != "cuda"
-            or self._host_finite_checks
-            or self.scaler is not None
-        ):
-            self._sync_gradients(parameters)
-            return
-        sentinel = self._gradient_loss_flag
-        assert sentinel.grad is not None
-        sentinel.grad.copy_(torch.logical_not(torch.isfinite(loss.detach()).all()))
-        self._sync_gradients((*parameters, sentinel))
-
     def normalize_obs(self, obs: torch.Tensor, update: bool = False) -> torch.Tensor:
         """Normalize actor observations using running statistics."""
         if isinstance(self.obs_normalizer, nn.Identity):
@@ -990,16 +958,6 @@ class SACLearner(WholeCycleLearnerMixin):
 
         return actor_loss, policy_entropy
 
-    @staticmethod
-    def _read_metric_tensors(
-        names: tuple[str, ...],
-        tensors: tuple[torch.Tensor, ...],
-    ) -> Dict[str, float]:
-        if not all(isinstance(tensor, torch.Tensor) for tensor in tensors):
-            return {name: float(tensor.item()) for name, tensor in zip(names, tensors, strict=True)}
-        values = torch.stack([tensor.detach().reshape(()) for tensor in tensors]).cpu().tolist()
-        return {name: float(value) for name, value in zip(names, values, strict=True)}
-
     def read_deferred_actor_metrics(self) -> Dict[str, float]:
         values = self._pending_actor_metric_values
         self._pending_actor_metric_values = None
@@ -1110,24 +1068,6 @@ class SACLearner(WholeCycleLearnerMixin):
 
     def _begin_update_cycle_metrics(self) -> None:
         self.begin_deferred_update_metrics()
-
-    def _update_cycle_graph_key(
-        self,
-        large_batch: Dict[str, torch.Tensor],
-        *,
-        updates_per_step: int,
-        policy_frequency: int,
-        target_frequency: int,
-        policy_before_critic: bool,
-    ) -> tuple[object, ...]:
-        shapes = tuple((key, tuple(value.shape), value.dtype) for key, value in large_batch.items())
-        return (
-            updates_per_step,
-            policy_frequency,
-            target_frequency,
-            policy_before_critic,
-            shapes,
-        )
 
     def _before_update_cycle_capture(
         self,
@@ -1369,13 +1309,7 @@ class SACLearner(WholeCycleLearnerMixin):
 
     def _reset_update_cycle_graph(self) -> None:
         """Invalidate a raw cycle graph after checkpoint state storage changes."""
-        self._update_cycle_graph = None
-        self._update_cycle_graph_cache_key = None
-        self._update_cycle_static_batch = None
-        self._update_cycle_graph_metric_values = None
-        self._pending_actor_metric_values = None
-        self._pending_cycle_critic_metric_values = None
-        self._pending_cycle_metric_values = None
+        super()._reset_update_cycle_graph()
         self._pending_update_finite_values = None
 
     def dp_initial_sync(self) -> Dict[str, torch.Tensor]:

@@ -4,11 +4,11 @@
 
 ## 环境要求
 
-- Python `>=3.10,<3.14`，来自 `pyproject.toml`。
+- Python `>=3.11,<3.14`，来自 `pyproject.toml`。
 - `uv`，用于依赖同步和命令执行。
 - Git 和 `curl`，用于克隆仓库及下载 runtime asset。
-- 使用 `mujoco` 和 `mjwarp` extra 时：MuJoCo 4.1 版本线要求 Python `>=3.11`。
-  `mujoco` extra 安装发布版 `mjbatch-uni==0.3.5` 原生引擎，其为 Linux、
+- 使用 `mujoco` 和 `mjwarp` extra 时：对应 MuJoCo 4.1 版本线。`mujoco` extra
+  安装发布版 `mjbatch-uni==0.3.5` 原生引擎，其为 Linux、
   macOS 和 Windows 上的 CPython 3.11–3.13 提供预编译 wheel。若需要从源码
   构建，请安装 C++17 工具链和 Python 开发头文件：
   - macOS：`xcode-select --install`
@@ -33,7 +33,7 @@ cd UniLab
 uv python install 3.13
 ```
 
-UniLab 支持 Python `3.10` 到 `3.13`；主环境推荐使用 `3.13`。
+UniLab 支持 Python `3.11` 到 `3.13`；主环境推荐使用 `3.13`。
 
 选择一条核心安装路径：
 

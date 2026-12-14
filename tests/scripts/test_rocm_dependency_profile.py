@@ -1,14 +1,11 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
-    import tomli as tomllib
-
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,6 +23,16 @@ def _project_scripts(path: Path) -> dict[str, str]:
 
 def _project(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _unisim_core_specifiers(project: dict) -> list[SpecifierSet]:
+    project_table = project["project"]
+    requirements = [Requirement(value) for value in project_table["dependencies"]]
+    for extra_requirements in project_table["optional-dependencies"].values():
+        requirements.extend(Requirement(value) for value in extra_requirements)
+    return [
+        requirement.specifier for requirement in requirements if requirement.name == "unisim-core"
+    ]
 
 
 def test_rocm_profile_preserves_non_substituted_runtime_dependencies() -> None:
@@ -79,7 +86,7 @@ def test_rl_dependency_group_is_default_in_both_profiles() -> None:
 
 def test_ray_optional_dependencies_use_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]==0.1.1"]
+    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]==0.2.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "ray" not in rocm_project["project"]["optional-dependencies"]
@@ -88,3 +95,53 @@ def test_ray_optional_dependencies_use_published_packages() -> None:
         sources = project["tool"]["uv"]["sources"]
         assert "unisim-core" not in sources
         assert "uniray" not in sources
+
+
+def test_render_optional_dependency_uses_published_packages() -> None:
+    default_project = _project(ROOT / "pyproject.toml")
+    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster==0.1.1"]
+
+    rocm_project = _project(ROOT / "pyproject.rocm.toml")
+    assert "render" not in rocm_project["project"]["optional-dependencies"]
+
+    for project in (default_project, rocm_project):
+        sources = project["tool"]["uv"]["sources"]
+        assert "unisim-core" not in sources
+        assert "uniraster" not in sources
+
+
+def test_unisim_core_uses_one_compatible_release_range_in_both_profiles() -> None:
+    # `~=`, not `==`: a published `unilab` accepts the patch releases of the
+    # required unisim-core line. The base dependency and every extra share one
+    # range, so no extra narrows or widens it.
+    for path in (ROOT / "pyproject.toml", ROOT / "pyproject.rocm.toml"):
+        specifiers = _unisim_core_specifiers(_project(path))
+
+        assert specifiers, path
+        assert {str(specifier) for specifier in specifiers} == {str(specifiers[0])}
+        assert {operator.operator for operator in specifiers[0]} == {"~="}
+
+
+def test_locks_pin_one_unisim_core_version_inside_the_range() -> None:
+    # pyproject states the allowed range; each lockfile still pins the tested
+    # version, so `uv sync` (UV_FROZEN in CI) installs it unless someone
+    # re-locks.
+    for project_path, lock_path in (
+        (ROOT / "pyproject.toml", ROOT / "uv.lock"),
+        (ROOT / "pyproject.rocm.toml", ROOT / "uv.rocm.lock"),
+    ):
+        specifier = _unisim_core_specifiers(_project(project_path))[0]
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        root = next(package for package in lock["package"] if package["name"] == "unilab")
+        locked_ranges = {
+            entry["specifier"]
+            for entry in root["metadata"]["requires-dist"]
+            if entry["name"] == "unisim-core"
+        }
+        locked_versions = [
+            package["version"] for package in lock["package"] if package["name"] == "unisim-core"
+        ]
+
+        assert locked_ranges == {str(specifier)}, lock_path
+        assert len(locked_versions) == 1, lock_path
+        assert Version(locked_versions[0]) in specifier, lock_path

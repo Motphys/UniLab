@@ -1,4 +1,4 @@
-"""Tests for structured configs and Hydra YAML loading."""
+"""Tests for Hydra owner YAML loading."""
 
 from __future__ import annotations
 
@@ -12,74 +12,6 @@ pytestmark = pytest.mark.slow
 CONF_DIR = Path(__file__).parent.parent.parent / "src" / "unilab" / "conf"
 
 X2_ACTION_SCALE = [0.25] * 29
-
-
-# ---------------------------------------------------------------------------
-# structured_configs dataclass defaults
-# ---------------------------------------------------------------------------
-
-
-def test_sac_config_defaults():
-    from unilab.structured_configs import SACAlgoParams, SACConfig
-
-    cfg = SACConfig()
-    assert cfg.algo == "sac"
-    assert cfg.num_envs == 4096
-    assert cfg.batch_size == 8192
-    assert cfg.obs_normalization is False
-    assert isinstance(cfg.algo_params, SACAlgoParams)
-    assert cfg.algo_params.alpha_init == 0.01
-    assert cfg.algo_params.use_compile is True
-
-
-def test_flashsac_config_defaults():
-    from unilab.structured_configs import FlashSACAlgoParams, FlashSACConfig
-
-    cfg = FlashSACConfig()
-    assert cfg.algo == "flashsac"
-    assert cfg.num_envs == 1024
-    assert cfg.batch_size == 2048
-    assert cfg.learning_starts == 98
-    assert cfg.gamma == pytest.approx(0.97)
-    assert cfg.obs_normalization is False
-    assert isinstance(cfg.algo_params, FlashSACAlgoParams)
-    assert cfg.algo_params.normalize_reward is True
-    assert cfg.algo_params.amp_dtype == "auto"
-    assert cfg.algo_params.use_compile is True
-    assert cfg.algo_params.compile_full_objectives is True
-    assert cfg.algo_params.use_whole_cycle_cuda_graph is True
-
-
-def test_ppo_config_defaults():
-    from unilab.structured_configs import PPOConfig
-
-    cfg = PPOConfig()
-    assert cfg.algo == "ppo"
-    assert cfg.max_iterations == 101
-    assert cfg.algorithm.clip_param == 0.2
-    assert cfg.algorithm.class_name == "rsl_rl.algorithms:PPO"
-    assert cfg.actor.class_name == "rsl_rl.models.MLPModel"
-
-
-def test_appo_config_defaults():
-    from unilab.structured_configs import APPOConfig
-
-    cfg = APPOConfig()
-    assert cfg.algo == "appo"
-    assert cfg.num_envs == 2048
-    assert cfg.actor.class_name == "rsl_rl.models.MLPModel"
-    assert cfg.algorithm.enable_compile is True
-
-
-def test_base_config_to_dict():
-    from unilab.structured_configs import SACConfig
-
-    cfg = SACConfig()
-    d = cfg.to_dict()
-    assert isinstance(d, dict)
-    assert d["algo"] == "sac"
-    assert "algo_params" in d
-    assert isinstance(d["algo_params"], dict)
 
 
 # ---------------------------------------------------------------------------

@@ -1046,7 +1046,7 @@ def test_motion_reset_values_kernel_matches_eager_and_reuses_scratch() -> None:
         assert bool(torch.isfinite(joint_scratch[selected:]).all()) is False
         assert bool(torch.isfinite(root_scratch[selected:]).all()) is False
 
-    compiled = mt._bind_compiled_motion_reset_values()
+    compiled = mt._compiled_kernel(mt._motion_reset_values_kernel, dynamic=False)
     if compiled is not mt._motion_reset_values_kernel:
         compiled(
             tensor(packet_joint_pos),

@@ -57,7 +57,7 @@ pip install "unilab[newton]"
   （`unisim.backend.newton.runtime.bind_newton_process_device`）要求解析
   到可用的 CUDA Warp 设备，否则 fail-closed 报错；CPU 设备不是已验证的
   支持通道。
-- Python `>=3.10`（仓库支持范围为 3.10–3.13）。
+- Python `>=3.11`（仓库支持范围为 3.11–3.13）。
 
 安装后可运行 unisim 仓库的 `scripts/diagnostics/check_newton_runtime.py` 做
 metadata 级探针（加 `--import` 显式导入原生运行时）。在 UniLab 侧，缺少

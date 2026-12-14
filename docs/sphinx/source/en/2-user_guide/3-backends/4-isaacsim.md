@@ -16,7 +16,7 @@ not part of the training support claim.
 ## Runtime boundary
 
 IsaacSim 5.1.0 is installed in a separate Python 3.11 environment because the
-main UniLab environment supports Python 3.10--3.13. The setup entry point is
+main UniLab environment supports Python 3.11--3.13. The setup entry point is
 `scripts/tools/setup_isaacsim_env.sh`; it installs under
 `$UNISIM_ISAACSIM_HOME` (default `$HOME/.cache/unisim/isaacsim`) and accepts the Kit
 EULA through `OMNI_KIT_ACCEPT_EULA=1` for non-interactive worker startup.

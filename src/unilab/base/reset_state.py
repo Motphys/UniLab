@@ -38,8 +38,8 @@ from unisim.dr.types import (
     RESET_TERM_KP,
     RESET_TERM_SPECS,
 )
-from unisim.entities import EntityStatePatch, SceneResetRequest
-from unisim.scene_layout import CompiledSceneLayout
+from unisim.scene.entities import EntityStatePatch, SceneResetRequest
+from unisim.scene.layout import CompiledSceneLayout
 
 from unilab.utils.math import quat_apply_inverse
 

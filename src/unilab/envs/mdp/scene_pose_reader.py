@@ -93,7 +93,7 @@ class ScenePoseReader:
     def refresh(self, read_plan: Any) -> SceneTensorPoseView:
         """Refresh the persistent pose carrier from a ready scene read plan."""
         for entity_name, (local_names, destinations) in self._sources.items():
-            source = read_plan.body_pose_view(entity_name, local_names)
+            source = read_plan.ray_pose_view(entity_name, local_names)
             self.pos_w[:, destinations, :] = source.pos_w
             self.quat_w[:, destinations, :] = source.quat_w
         return SceneTensorPoseView(self.body_names, self.pos_w, self.quat_w)

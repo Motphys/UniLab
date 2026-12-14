@@ -16,13 +16,6 @@ Small leaf modules that don't fit elsewhere.
    :members:
 ```
 
-## `unilab.structured_configs`
-
-```{eval-rst}
-.. automodule:: unilab.structured_configs
-   :members:
-```
-
 ## `unilab.dtype_config`
 
 ```{eval-rst}

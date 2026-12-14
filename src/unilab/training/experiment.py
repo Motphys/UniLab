@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import getpass
-import importlib
 import json
 import os
 import socket
@@ -17,6 +16,7 @@ from typing import Any
 
 from omegaconf import OmegaConf
 
+from unilab.rl.logging.base import load_wandb, tb_proto_modules
 from unilab.utils.device import get_device_info_dict
 from unilab.utils.sim2sim import extract_contract_snapshot
 
@@ -35,25 +35,6 @@ def _plain_dict(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return dataclasses.asdict(value)
     return value
-
-
-def _load_wandb() -> Any | None:
-    try:
-        return importlib.import_module("wandb")
-    except ImportError:
-        return None
-
-
-def _tb_proto_modules() -> tuple[Any, Any]:
-    """Import tensorboard's protobuf modules as ``Any``.
-
-    The generated modules define their messages through reflection, which
-    static checkers cannot see; returning them as ``Any`` keeps attribute
-    access clean without per-line suppressions.
-    """
-    from tensorboard.compat.proto import event_pb2, summary_pb2
-
-    return event_pb2, summary_pb2
 
 
 def _json_safe(value: Any) -> Any:
@@ -219,6 +200,29 @@ def build_wandb_settings(
     }
 
 
+def build_device_resolution(
+    learner: tuple[str, str],
+    *,
+    collector: tuple[str, str | None] | None = None,
+    collector_tensor: tuple[str, str | None] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Build the per-device-kind resolution record the tracker writes to ``run_config.json``.
+
+    Each device kind is a ``(configured, resolved)`` pair. The ``collector`` and
+    ``collector_tensor`` entries are omitted when the run resolved no such device.
+    """
+    resolution: dict[str, dict[str, str]] = {
+        "learner": {"configured": learner[0], "resolved": learner[1]}
+    }
+    for kind, pair in (("collector", collector), ("collector_tensor", collector_tensor)):
+        if pair is None:
+            continue
+        configured, resolved = pair
+        if resolved is not None:
+            resolution[kind] = {"configured": configured, "resolved": resolved}
+    return resolution
+
+
 class ExperimentTracker:
     """Tracks experiment metadata locally and optionally in Weights & Biases."""
 
@@ -333,7 +337,7 @@ class ExperimentTracker:
         if not self.enabled:
             return
 
-        self._wandb = _load_wandb()
+        self._wandb = load_wandb()
         if self._wandb is None:
             print("[experiment_tracking] wandb not installed, skipping W&B experiment tracking.")
             return
@@ -465,7 +469,7 @@ class _BatchedScalarWriter:
     def _flush(self) -> None:
         if not self._pending:
             return
-        event_pb2, summary_pb2 = _tb_proto_modules()
+        event_pb2, summary_pb2 = tb_proto_modules()
         event = event_pb2.Event(
             wall_time=time.time(),
             step=self._pending_step or 0,
@@ -555,7 +559,7 @@ def patch_rsl_rl_wandb_writer() -> None:
     if getattr(wandb_utils, "_UNILAB_PATCHED", False):
         return
 
-    wandb = _load_wandb()
+    wandb = load_wandb()
     if wandb is None:
         return
     wandb_mod = wandb

@@ -98,9 +98,7 @@ NCCL 2.26.2、2 × RTX 6000D；TCP loopback 下同步 all-reduce 和 `async_op=T
 
 ## 配置参考
 
-默认值以 `src/unilab/structured_configs.py` 中的类型化配置（`FlashSACConfig`）为准；
-`src/unilab/conf/flashsac/config.yaml` 中的取值与之相同，除非另行注明。所有字段都可以
-在命令行上 override：
+默认值以 `src/unilab/conf/flashsac/config.yaml` 为准；所有字段都可以在命令行上 override：
 
 ```bash
 uv run train --algo flashsac --task g1_walk_flat --sim mujoco \

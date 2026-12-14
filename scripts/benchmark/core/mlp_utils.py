@@ -6,6 +6,10 @@ import statistics
 from dataclasses import dataclass
 from typing import List, Tuple
 
+from .output import print_table
+
+_MIN_MEAN_SEC = 1e-12
+
 
 @dataclass
 class MLPBenchRecord:
@@ -23,6 +27,14 @@ class MLPBenchRecord:
 
 def env_nums_pow2(pow_min: int, pow_max: int) -> List[int]:
     return [2**k for k in range(pow_min, pow_max + 1)]
+
+
+def safe_envs_per_sec(env_num: int, mean_sec: float | None) -> float:
+    """Envs per second, or zero for a missing timing or a non-positive input."""
+    if mean_sec is None or mean_sec <= 0 or env_num <= 0:
+        return 0.0
+    mean_sec = max(mean_sec, _MIN_MEAN_SEC)
+    return env_num / mean_sec
 
 
 def mlp_param_count(obs_dim: int, action_dim: int, hidden_dims: List[int]) -> int:
@@ -46,38 +58,18 @@ def print_mlp_table(records: List[MLPBenchRecord]) -> None:
     if not records:
         print("No benchmark records.")
         return
-    headers = [
-        "backend",
-        "env_num",
-        "mean_sec",
-        "std_sec",
-        "min_sec",
-        "max_sec",
-        "envs_per_sec",
-    ]
-    rows = []
-    for r in records:
-        rows.append(
-            [
-                r.backend,
-                str(r.env_num),
-                f"{r.mean_sec:.6f}",
-                f"{r.std_sec:.6f}",
-                f"{r.min_sec:.6f}",
-                f"{r.max_sec:.6f}",
-                f"{r.envs_per_sec:.1f}",
-            ]
-        )
-    col_w = [len(h) for h in headers]
-    for row in rows:
-        for i, v in enumerate(row):
-            col_w[i] = max(col_w[i], len(v))
-
-    def fmt_row(vals: List[str]) -> str:
-        return " | ".join(v.ljust(col_w[i]) for i, v in enumerate(vals))
-
-    sep = "-+-".join("-" * w for w in col_w)
-    print(fmt_row(headers))
-    print(sep)
-    for row in rows:
-        print(fmt_row(row))
+    print_table(
+        [
+            {
+                "backend": r.backend,
+                "env_num": str(r.env_num),
+                "mean_sec": f"{r.mean_sec:.6f}",
+                "std_sec": f"{r.std_sec:.6f}",
+                "min_sec": f"{r.min_sec:.6f}",
+                "max_sec": f"{r.max_sec:.6f}",
+                "envs_per_sec": f"{r.envs_per_sec:.1f}",
+            }
+            for r in records
+        ],
+        ["backend", "env_num", "mean_sec", "std_sec", "min_sec", "max_sec", "envs_per_sec"],
+    )

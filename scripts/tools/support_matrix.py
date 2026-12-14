@@ -8,7 +8,7 @@ from enum import IntEnum
 from pathlib import Path
 
 from omegaconf import OmegaConf
-from unisim.support import TensorPlatformProfile, get_tensor_platform_profiles
+from unisim.capabilities.inventory import TensorPlatformProfile, get_tensor_platform_profiles
 
 from unilab.base import registry
 from unilab.base.process_device import unilab_backend_name, unisim_adapter_name
@@ -527,7 +527,7 @@ def render_support_matrix(root: Path | None = None, language: str = "zh") -> str
             "",
             "- Registry bootstrap: `src/unilab/envs/**` decorators via `unilab.base.registry.ensure_registries()`.",
             "- Owner backend identity: `training.sim_backend` in `src/unilab/conf/{ppo,appo,sac,flashsac}/task/**`.",
-            "- Platform/capability source: `unisim.support.get_tensor_platform_profiles()`.",
+            "- Platform/capability source: `unisim.capabilities.inventory.get_tensor_platform_profiles()`.",
             "- Unsupported platform/device requests are guarded before backend construction in `src/unilab/base/backend_factory.py`.",
             "- Generic compose coverage: `tests/config/test_config_system.py::test_supported_task_composes`.",
         ]

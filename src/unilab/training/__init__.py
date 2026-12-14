@@ -13,7 +13,6 @@ from unilab.interruption import graceful_keyboard_interrupt
 from unilab.training.common import (
     assert_offpolicy_task_choice_matches_algo,
     ensure_registries,
-    setup_logger,
 )
 from unilab.training.experiment import ExperimentTracker
 from unilab.training.run import (
@@ -67,5 +66,4 @@ __all__ = [
     "apply_configured_training_seed",
     "apply_training_seed",
     "resolve_training_seed",
-    "setup_logger",
 ]

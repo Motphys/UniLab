@@ -29,7 +29,7 @@ from unisim.backend.base import (
     TrackedBodyStateViews,
 )
 from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError, closing_capture
-from unisim.ray_query import RaySiteFrameDescription
+from unisim.perception.descriptors import SiteFrameDescription
 
 from tests.envs.test_manager_based_rl_env import _ResetBackend
 from unilab.base.autoreset_graph import AutoresetGraph
@@ -203,11 +203,11 @@ class _ReadPlanTensorBackend(_TensorBackend):
             raise KeyError(names)
         return np.asarray([0], dtype=np.int32)
 
-    def get_ray_site_frames(self, site_names) -> tuple[RaySiteFrameDescription, ...]:
+    def get_ray_site_frames(self, site_names) -> tuple[SiteFrameDescription, ...]:
         if tuple(site_names) != ("tip",):
             raise KeyError(site_names)
         return (
-            RaySiteFrameDescription(
+            SiteFrameDescription(
                 site_name="tip",
                 body_name="base",
                 pos=(0.0, 0.0, 0.0),

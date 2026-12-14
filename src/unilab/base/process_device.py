@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from unisim.backend.base import TensorExecution, validate_torch_device
-from unisim.support import TensorPlatformProfile, get_tensor_platform_profiles
+from unisim.capabilities.inventory import TensorPlatformProfile, get_tensor_platform_profiles
 
 from unilab.process_context import (
     CUDA_LEARNER_CPU_CARRIER_OPT_IN,

@@ -6,7 +6,7 @@
 
 
 IsaacGym（NVIDIA Preview 4）是 NVIDIA 已停止维护（EOL）的 GPU 物理仿真器，
-只支持 Python 3.6–3.8。UniLab 主环境要求 Python >= 3.10，因此 IsaacGym 不能
+只支持 Python 3.6–3.8。UniLab 主环境要求 Python >= 3.11，因此 IsaacGym 不能
 装进主环境，必须通过外部独立的 Python 3.8 环境使用；仓库内一律通过环境变量
 定位该环境，不写入任何机器本地路径。
 

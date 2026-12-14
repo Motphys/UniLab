@@ -3,7 +3,7 @@
 Pin the post-migration production registry so no legacy fallback or dual
 registration can come back:
 
-- the production registry matches the declared production task matrix,
+- the production registry matches the declared production task names,
 - every registered factory is one of the canonical manager-runtime
   callables (generic factory plus the maintainer-approved wrappers),
 
@@ -28,7 +28,7 @@ import subprocess
 import sys
 import textwrap
 
-from unilab.tasks.migration_matrix import PRODUCTION_TASK_NAMES
+from unilab.tasks import PRODUCTION_TASK_NAMES
 
 CANONICAL_MANAGER_RUNTIME_FACTORIES = (
     ("unilab.envs.manager_based_rl_env", "make_manager_based_rl_env"),
@@ -98,7 +98,7 @@ def test_production_registry_matches_declared_task_matrix() -> None:
     factories = _production_factories()
 
     assert set(factories) == set(PRODUCTION_TASK_NAMES), (
-        "production registry must match the declared production task matrix: "
+        "production registry must match the declared production task names: "
         f"missing={sorted(set(PRODUCTION_TASK_NAMES) - set(factories))}, "
         f"stray={sorted(set(factories) - set(PRODUCTION_TASK_NAMES))}"
     )

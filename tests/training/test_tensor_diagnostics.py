@@ -209,15 +209,12 @@ def test_ppo_owner_config_rejects_removed_resume_keys() -> None:
     from hydra import compose, initialize_config_dir
     from hydra.core.global_hydra import GlobalHydra
 
-    from unilab.structured_configs import PPOConfig
-
     ppo_conf_dir = Path(__file__).resolve().parents[2] / "src" / "unilab" / "conf" / "ppo"
     GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(ppo_conf_dir), version_base="1.3"):
         cfg = compose("config", overrides=["task=go2_joystick_flat/mujoco"])
 
     reject_removed_ppo_resume_keys(cfg)
-    assert "resume" not in PPOConfig().to_dict()
 
     with pytest.raises(ValueError, match="algo.resume was removed"):
         reject_removed_ppo_resume_keys(OmegaConf.create({"algo": {"resume": False}}))

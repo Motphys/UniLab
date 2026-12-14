@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 import torch
 from unisim.dr.types import FixedVariantPlan, ModelSourceDescriptor
-from unisim.entities import EntityInitialState, EntityVariantBinding, SceneEntitySpec
-from unisim.scene_compiler import PORTABLE_MJCF_PROFILE_ID
+from unisim.scene.compiler import PORTABLE_MJCF_PROFILE_ID
+from unisim.scene.entities import EntityInitialState, EntityVariantBinding, SceneEntitySpec
 
 from unilab.base import registry
 from unilab.base.entity import EntityCfg

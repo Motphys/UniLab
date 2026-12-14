@@ -23,6 +23,9 @@ architecture changes.
   `uv run`; do not invoke `python` directly.
 - Preserve unrelated work in a dirty tree. Do not reset, checkout, or rewrite
   other people's changes.
+- By default, create worktrees under `.wt/` inside the repository directory
+  (for example `UniLab/.wt/<name>`), not in a sibling directory. `.wt/` is
+  git-ignored.
 - Before finishing, report changed files, commands run, results, and any
   unresolved limitation. A failed check is evidence to investigate, not a reason
   to claim success.

@@ -17,7 +17,7 @@ from unisim.backend.base import (
     TrackedBodyStateViews,
 )
 from unisim.dr.types import DomainRandomizationCapabilities
-from unisim.scene_layout import CompiledSceneLayout, EntityLayout
+from unisim.scene.layout import CompiledSceneLayout, EntityLayout
 
 import unilab.base.entity as entity_module
 from unilab.assets import ASSETS_ROOT_PATH

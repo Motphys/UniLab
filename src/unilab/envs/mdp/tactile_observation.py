@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import torch
-from unisim.ray_query import (
+from unisim.perception.ray_query import (
     RayCollisionDescription,
     RayGeometryState,
     RaySceneDescription,

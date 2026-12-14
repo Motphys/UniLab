@@ -15,6 +15,8 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf
 
 from unilab.base.process_device import (
+    apply_backend_env_device_override,
+    apply_collector_tensor_device_override,
     canonicalize_collector_tensor_device,
     is_host_bridge_backend,
 )
@@ -60,6 +62,31 @@ def select_collector_tensor_device(cfg: DictConfig) -> str:
     return value
 
 
+def apply_env_device_overrides(
+    cfg: DictConfig,
+    env_cfg_override: Mapping[str, Any] | None,
+    *,
+    learner_device: str | None,
+) -> dict[str, Any]:
+    """Route one env override onto the learner device for the configured backend.
+
+    Applies :func:`apply_backend_env_device_override` and then
+    :func:`apply_collector_tensor_device_override`, so both steps see the same
+    learner device and the collector-tensor request is read from
+    ``training.collector_tensor_device``.
+    """
+    sim_backend = str(cfg.training.sim_backend)
+    routed = apply_backend_env_device_override(
+        env_cfg_override, sim_backend, learner_device=learner_device
+    )
+    return apply_collector_tensor_device_override(
+        routed,
+        sim_backend,
+        collector_tensor_device=select_collector_tensor_device(cfg),
+        learner_device=learner_device,
+    )
+
+
 def resolve_recorded_collector_tensor_device(
     sim_backend: str,
     env_cfg_override: Mapping[str, Any] | None,
@@ -96,51 +123,6 @@ def resolve_collector_tensor_placement(
         collector_tensor_device=select_collector_tensor_device(cfg),
         algo_name=algo_name,
         allow_cpu_carrier_with_cuda_learner=cuda_learner_cpu_carrier_opted_in(),
-    )
-
-
-def _resolve_positive_training_int(
-    cfg: DictConfig,
-    *,
-    key: str,
-    default: int,
-    algo_name: str,
-    maximum: int | None = None,
-) -> int:
-    value = OmegaConf.select(cfg, f"training.{key}", default=default)
-    if value is None:
-        return default
-    if type(value) is not int:
-        raise TypeError(
-            f"{algo_name} training.{key} must be a positive integer or omitted, got {value!r}"
-        )
-    suffix = "" if maximum is None else f" and no greater than {maximum}"
-    if value <= 0 or (maximum is not None and value > maximum):
-        raise ValueError(
-            f"{algo_name} training.{key} must be a positive integer{suffix}, got {value!r}"
-        )
-    return value
-
-
-def resolve_inference_slot_capacity(cfg: DictConfig, *, algo_name: str) -> int:
-    """Resolve the bounded inference-ring capacity before IPC construction."""
-    return _resolve_positive_training_int(
-        cfg,
-        key="inference_slot_capacity",
-        default=DEFAULT_INFERENCE_SLOT_CAPACITY,
-        algo_name=algo_name,
-        maximum=MAX_INFERENCE_SLOT_CAPACITY,
-    )
-
-
-def resolve_collector_metrics_interval(cfg: DictConfig, *, algo_name: str) -> int:
-    """Resolve the device-metric compaction/reporting interval."""
-    return _resolve_positive_training_int(
-        cfg,
-        key="collector_metrics_interval",
-        default=DEFAULT_COLLECTOR_METRICS_INTERVAL,
-        algo_name=algo_name,
-        maximum=MAX_COLLECTOR_METRICS_INTERVAL,
     )
 
 
