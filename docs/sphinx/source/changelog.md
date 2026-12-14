@@ -177,7 +177,7 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   mesh hulls (unilabsim/unisim#610), absent optional mesh slots overflowing
   broadphase at `num_envs=1` (unilabsim/unisim#611), and authored lights or
   `trackcom` cameras rejected when variants change the world subtree COM
-  (unilabsim/unisim#612).
+  (unilabsim/unisim#612) ([#2735](https://github.com/Motphys/UniLab/pull/2735)).
   将两条依赖轨道（默认 profile 的 base、`motrix`、`mtxwarp`、`superdex`
   extras；ROCm profile 的 base 与 `motrix`）中的 `unisim-core` 从精确钉定
   `==2.10.0` 改为兼容版本 `~=2.10.1`（`>=2.10.1, ==2.10.*`），并重新生成
@@ -188,7 +188,7 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   回归：池化非凸 mesh 的 hull（unilabsim/unisim#610）、缺失的可选 mesh slot
   在 `num_envs=1` 时 broadphase 溢出（unilabsim/unisim#611），以及 variant
   改变 world 子树 COM 时 authored light 与 `trackcom` 相机被拒绝
-  （unilabsim/unisim#612）。
+  （unilabsim/unisim#612）（[#2735](https://github.com/Motphys/UniLab/pull/2735)）。
 
 ### Fixed / 修复
 
