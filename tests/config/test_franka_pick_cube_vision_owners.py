@@ -10,7 +10,8 @@ Three owner sets share one scene and one set of task terms:
 * ``franka_pick_cube_state``: the state-based baseline.
 
 These tests pin the owner YAMLs to that upstream contract and check that the
-scene declares everything the owners name. They need no simulator runtime.
+scene declares everything the owners name. They need no simulator runtime; the
+geometry of the scene is read through MuJoCo when it is installed.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
@@ -48,6 +50,11 @@ OWNER_TASKS = {
     "franka_pick_cube_state": "FrankaPickCubeState",
 }
 PIXEL_ONLY_ACTOR_OWNERS = tuple(list(OWNER_TASKS)[:2])
+SHOWCASE_BODY = "showcase"
+SHOWCASE_CAMERA = "front"
+# Share of the half-width of the camera view by which every showcase geom
+# clears the view.
+SHOWCASE_CLEARANCE = 0.04
 
 
 def _compose_ppo(task: str) -> DictConfig:
@@ -540,3 +547,96 @@ def test_camera_view_needs_no_texture_and_hides_the_target_marker() -> None:
         assert material.get("texture") is None, "the camera image rejects textured materials"
     target = next(geom for geom in scene.iter("geom") if geom.get("name") == "target")
     assert int(target.get("group")) > 2
+
+
+def _mujoco() -> Any:
+    """Return MuJoCo, or skip the test: the scene geometry is read through it."""
+    return pytest.importorskip("mujoco", reason="the scene geometry is read through MuJoCo")
+
+
+def _scene_without_robot() -> Any:
+    """Compile the scene without its robot include, so no hub mesh is needed."""
+    mujoco = _mujoco()
+    root = ET.parse(FRANKA_DIR / "scene_pick_cube.xml").getroot()
+    for section in ("include", "sensor", "keyframe"):
+        for node in root.findall(section):
+            root.remove(node)
+    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+
+
+def _view_clearance(model: Any, geom_id: int, image: tuple[int, int]) -> float:
+    """Return how far a geom clears the camera view, in shares of its half-width.
+
+    A point clears the view when it lies beside or above it by that share of
+    the half-width of the view at the point's depth, or behind the camera; the
+    geom's clearance is the smallest one over a lattice on its bounding box
+    with a 1 cm pitch. ``image`` is the camera image in pixels; a square one
+    subtends the camera's field of view in both directions.
+    """
+    mujoco = _mujoco()
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    camera = model.camera(SHOWCASE_CAMERA).id
+    rotation = np.zeros(9)
+    mujoco.mju_quat2Mat(rotation, model.cam_quat[camera])
+    rotation = rotation.reshape(3, 3)
+    # A MuJoCo camera looks along -Z with +Y up and +X right.
+    right, up, forward = rotation[:, 0], rotation[:, 1], -rotation[:, 2]
+    tan_half = np.tan(np.deg2rad(float(model.cam_fovy[camera])) / 2)
+    tan_half *= max(image) / min(image)
+
+    center, half = model.geom_aabb[geom_id, :3], model.geom_aabb[geom_id, 3:]
+    counts = np.maximum(2, np.ceil(2 * half / 0.01).astype(int) + 1)
+    spans = [(center[axis] - half[axis], center[axis] + half[axis]) for axis in range(3)]
+    axes = [np.linspace(low, high, n) for (low, high), n in zip(spans, counts, strict=True)]
+    local = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    points = data.geom_xpos[geom_id] + local @ data.geom_xmat[geom_id].reshape(3, 3).T
+    offset = points - model.cam_pos[camera]
+    depth = offset @ forward
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sideways = np.abs(offset @ right) - depth * tan_half
+        vertical = np.abs(offset @ up) - depth * tan_half
+        clearance = np.maximum(sideways, vertical) / (depth * tan_half)
+    return float(np.min(np.where(depth <= 0, np.inf, clearance)))
+
+
+@pytest.mark.parametrize("owner", PIXEL_ONLY_ACTOR_OWNERS)
+def test_showcase_decoration_stays_outside_the_camera_view(owner: str) -> None:
+    """The decoration of the third-person view never enters the policy image."""
+    model = _scene_without_robot()
+    image = _compose_ppo(f"{owner}/base").env.observations.policy.terms.rgb.params
+    body = model.body(SHOWCASE_BODY).id
+    geom_ids = [g for g in range(model.ngeom) if int(model.geom_bodyid[g]) == body]
+
+    assert geom_ids, f"the scene has no geom in body {SHOWCASE_BODY!r}"
+    # Static under the world: the camera image bakes it into the env frame.
+    assert int(model.body_parentid[body]) == 0 and int(model.body_jntnum[body]) == 0
+    for geom_id in geom_ids:
+        name = model.geom(geom_id).name
+        assert 0 <= int(model.geom_group[geom_id]) <= 2, (
+            f"{name}: the MuJoCo render shows groups 0-2"
+        )
+        assert int(model.geom_contype[geom_id]) == 0, f"{name}: the decoration never collides"
+        assert int(model.geom_conaffinity[geom_id]) == 0, f"{name}: the decoration never collides"
+        clearance = _view_clearance(model, geom_id, (int(image.width), int(image.height)))
+        assert clearance >= SHOWCASE_CLEARANCE, (
+            f"{name} clears the camera view by {clearance:.3f} only"
+        )
+
+
+@pytest.mark.parametrize("owner", tuple(OWNER_TASKS))
+def test_recording_tiles_its_grid_like_the_showcase_decoration(owner: str) -> None:
+    """The env grid of an offline recording has the pitch of the decoration tiles.
+
+    The tiles are squares centred on the robot base with the grid lines on
+    their borders; another pitch would stack one env's decoration on the next
+    env's pick bay.
+    """
+    model = _scene_without_robot()
+    border = model.geom("showcase_grid_x")
+    assert float(border.pos[0]) == pytest.approx(-float(border.size[1])), (
+        "the tile is centred on the base"
+    )
+
+    pitch = 2.0 * float(border.size[1])
+    assert _compose_ppo(f"{owner}/mjwarp").training.render_spacing == pytest.approx(pitch)
