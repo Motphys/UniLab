@@ -110,6 +110,8 @@ def test_policy_observation_is_the_camera_image_only(owner: str) -> None:
         "camera": "front",
         "width": 64,
         "height": 64,
+        # The reset boundary re-renders the reset rows through a small renderer.
+        "reset_render_max_envs": 128,
     }
     assert _actor_terms(cfg) == _plain(observations.policy.terms)
     assert list(cfg.algo.obs_groups.actor) == ["actor/rgb"]
@@ -338,9 +340,9 @@ def test_algo_follows_the_upstream_vision_recipe(owner: str) -> None:
 
     assert algo.num_envs == 1024
     assert algo.num_steps_per_env == 10
-    # 10M env steps / (1024 envs x 10 steps).
-    assert algo.max_iterations * algo.num_envs * algo.num_steps_per_env >= 10_000_000
-    assert algo.max_iterations * algo.num_envs * algo.num_steps_per_env < 10_100_000
+    # The default budget is 147 iterations: 1,505,280 env steps (1.5M).
+    assert algo.max_iterations == 147
+    assert algo.max_iterations * algo.num_envs * algo.num_steps_per_env == 1_505_280
     algorithm = algo.algorithm
     assert algorithm.learning_rate == pytest.approx(1.0e-3)
     assert algorithm.schedule == "fixed"
@@ -421,6 +423,29 @@ def test_owners_declare_the_evaluation_metrics(owner: str) -> None:
         }
     # The verdict of an episode's final step, never a per-step average.
     assert all(term.reduce == "last" for term in metrics.values())
+
+
+@pytest.mark.parametrize("owner", PIXEL_ONLY_ACTOR_OWNERS)
+def test_vision_owners_end_the_run_at_the_success_criterion(owner: str) -> None:
+    """The vision recipes stop once the floor-start success rate passes 99 %."""
+    cfg = _compose_ppo(f"{owner}/mjwarp")
+    stop = cfg.training.stop_on_success
+
+    assert _plain(stop) == {
+        "success_metric": "floor_start_success",
+        "cohort_metric": "bootstrapped",
+        "threshold": 0.99,
+        "warmup_iterations": 50,
+        "interval": 25,
+        "steps": 40,
+        "confirm_steps": 210,
+        "confirm_rate": 0.9,
+    }
+    # Both names are `reduce: last` metrics of the owner, and the step budget
+    # the stop rule cuts short stays the cap.
+    for name in (stop.success_metric, stop.cohort_metric):
+        assert cfg.env.metrics[name].reduce == "last"
+    assert cfg.algo.max_iterations == 147
 
 
 def test_registry_lists_the_pick_cube_tasks() -> None:

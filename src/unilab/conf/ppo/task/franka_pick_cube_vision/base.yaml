@@ -8,6 +8,23 @@
 # The task terms (scene, action, reset event, reward, terminations) are shared
 # with the state-based baseline franka_pick_cube_state; only the observations
 # and the models differ.
+training:
+  # The run ends when the policy meets the success criterion of the task page
+  # instead of after the step budget. From iteration 50 on, every 25 iterations,
+  # the deterministic policy rolls out on the training environments: a 40-step
+  # screen, and a screen of at least 90 % goes on to the 210 steps of the
+  # evaluation, where late successes count too. A floor-start success rate of
+  # at least 99 % saves the checkpoint and ends the run. `algo.max_iterations`
+  # stays the cap.
+  stop_on_success:
+    success_metric: floor_start_success
+    cohort_metric: bootstrapped
+    threshold: 0.99
+    warmup_iterations: 50
+    interval: 25
+    steps: 40
+    confirm_steps: 210
+    confirm_rate: 0.90
 algo:
   # Upstream vision recipe (brax_vision_ppo_config): 1024 envs, unroll 10,
   # batch size 256, 8 minibatches, 8 updates per batch, lr 1e-3, entropy 0.01,
@@ -15,11 +32,15 @@ algo:
   # num_minibatches = 20,480 env steps per training step (20 steps per env;
   # 10M env steps are 488.3 training steps) in minibatches of 256 sequences x
   # 10 steps = 2,560 transitions. One iteration here collects
-  # `num_steps_per_env` steps per env: 10,240 env steps (977 iterations for
-  # 10M) in minibatches of 1,280 transitions, so the 8 epochs x 8 minibatches
-  # take twice the gradient steps on half the batch that upstream uses.
+  # `num_steps_per_env` steps per env: 10,240 env steps in minibatches of
+  # 1,280 transitions, so the 8 epochs x 8 minibatches take twice the gradient
+  # steps on half the batch that upstream uses.
+  #
+  # The default budget is 147 iterations, 1,505,280 env steps (1.5M).
+  # `training.stop_on_success` above ends a run earlier, at the success
+  # criterion. Upstream's 10M env steps are `algo.max_iterations=977`.
   num_envs: 1024
-  max_iterations: 977
+  max_iterations: 147
   num_steps_per_env: 10
   save_interval: 50
   seed: 1
@@ -115,9 +136,15 @@ env:
     policy:
       terms:
         # Upstream vision config: the fixed `front` camera at 64x64, RGB only.
+        # Every control step renders all rows once. The rows that the autoreset
+        # selects are rendered again at the reset boundary, through a second
+        # renderer of at most `reset_render_max_envs` rows: with uniraster 0.2.0,
+        # 128 rows cost about 1.4 ms inside the step, where the whole batch costs
+        # 4 ms to 7 ms depending on the poses. A larger reset, and the wave of a
+        # success probe, renders every row.
         rgb:
           func: unilab.envs.mdp.CameraImage
-          params: {camera: front, width: 64, height: 64}
+          params: {camera: front, width: 64, height: 64, reset_render_max_envs: 128}
   policy_observation_group: policy
   actions:
     arm:

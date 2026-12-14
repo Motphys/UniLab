@@ -12,10 +12,11 @@
 algo:
   # PPO settings of the upstream vision recipe (brax_vision_ppo_config): 1024
   # envs, unroll 10, 8 minibatches, 8 updates per batch, lr 1e-3, entropy
-  # 0.01, gamma 0.97, clip 0.3, 10M env steps. 10M / (1024 envs * 10 steps) =
-  # 977 iterations.
+  # 0.01, gamma 0.97, clip 0.3. The default budget is 147 iterations,
+  # 1,505,280 env steps (1.5M), as in the pixels-only owner; upstream's 10M env
+  # steps are `algo.max_iterations=977`.
   num_envs: 1024
-  max_iterations: 977
+  max_iterations: 147
   num_steps_per_env: 10
   save_interval: 50
   seed: 1
