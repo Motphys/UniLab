@@ -360,6 +360,9 @@ def test_motrix_body_sensor_views_use_canonical_world_state() -> None:
     backend._num_envs = 2
     backend._np_dtype = np.float32
     backend._model = SimpleNamespace(get_link_index=lambda name: 0 if name == "base" else None)
+    # unisim-core 2.11.0 resolves body names through the public link-name map
+    # first and the model lookup second (unilabsim/unisim#632).
+    backend._link_index_by_public_name = {"base": 0}
     backend._host_get_body_state_w = lambda _body_ids: (
         np.asarray([[[1.0, 2.0, 3.0]], [[4.0, 5.0, 6.0]]], dtype=np.float32),
         np.asarray([[[1.0, 0.0, 0.0, 0.0]], [[0.0, 1.0, 0.0, 0.0]]], dtype=np.float32),

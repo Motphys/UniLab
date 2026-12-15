@@ -3894,8 +3894,8 @@ requires-dist = [
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "triton-rocm", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = "==3.8.0", index = "https://download.pytorch.org/whl/rocm7.2" },
     { name = "typing-extensions" },
-    { name = "unisim-core", specifier = "~=2.10.1" },
-    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.10.1" },
+    { name = "unisim-core", specifier = "~=2.11.0" },
+    { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.11.0" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
 ]
@@ -3914,14 +3914,14 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "unisim-core"
-version = "2.10.1"
+version = "2.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/83/d4403e57593bcd17ebc099bacf0cb062862b01d6c8cc024e9c78504f65c0/unisim_core-2.10.1.tar.gz", hash = "sha256:024760a48d48698469df8f3147c87af1324563c5bb45c85520cfc112462ac81e", size = 922488, upload-time = "2026-12-14T04:01:40.173Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c2/d8/5f414950e9489175f9c84a755ab065cc184c9bac35188a47506c073c1a02/unisim_core-2.11.0.tar.gz", hash = "sha256:f33a8247c30daf96a16d5efb97ce7f571086a7939184b45c7f56361c50a07c57", size = 959582, upload-time = "2026-12-15T04:20:57.418Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/72/16d22fc0eea8cd9464b30e0819ffdc8a884c84f90e14d821323c175446cf/unisim_core-2.10.1-py3-none-any.whl", hash = "sha256:fe1c17f58e3e8301bf89c438e937a1e50e5c0b90141188840c117778cd4084fa", size = 987119, upload-time = "2026-12-14T04:01:38.47Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/0e/5349761b121ce2a38f1fe496a6f0888da2d67b78bda080a84c62a7dc9bea/unisim_core-2.11.0-py3-none-any.whl", hash = "sha256:1282ae9c519eb676cb72fcf1f4af98c19b11eab42ff94b0264bb876de5cae239", size = 1028236, upload-time = "2026-12-15T04:20:55.631Z" },
 ]
 
 [package.optional-dependencies]
