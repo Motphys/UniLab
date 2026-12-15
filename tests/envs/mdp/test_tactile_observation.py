@@ -11,9 +11,9 @@ import torch
 from tests.managers.conftest import FakeEnv
 from unisim.perception.descriptors import SiteFrameDescription
 from unisim.perception.ray_query import (
+    GeomType,
     RayCollisionDescription,
     RayGeometryState,
-    RayGeomType,
     RaySceneDescription,
 )
 from unisim.tactile import TactileFieldSpec, TactileSensorCapabilities
@@ -265,7 +265,7 @@ class _GeometryBackend(_Backend):
         self.collision_reads += 1
         scene = RaySceneDescription(
             num_bodies=3,
-            geom_types=(RayGeomType.BOX, RayGeomType.BOX, RayGeomType.BOX),
+            geom_types=(GeomType.BOX, GeomType.BOX, GeomType.BOX),
             geom_sizes=self.geom_sizes.copy(),
             geom_local_pos=np.zeros((3, 3), dtype=np.float64),
             geom_local_quat=np.tile((1.0, 0.0, 0.0, 0.0), (3, 1)),
@@ -285,9 +285,7 @@ class _GeometryBackend(_Backend):
         return RayGeometryState(
             num_envs=self._num_envs,
             geom_names=collision.geom_names,
-            geom_sizes=np.broadcast_to(
-                self.geom_sizes, (self._num_envs, *self.geom_sizes.shape)
-            ),
+            geom_sizes=np.broadcast_to(self.geom_sizes, (self._num_envs, *self.geom_sizes.shape)),
             geom_local_pos=np.zeros((self._num_envs, 3, 3), dtype=np.float64),
             geom_local_quat=np.broadcast_to(
                 np.tile((1.0, 0.0, 0.0, 0.0), (3, 1)), (self._num_envs, 3, 4)
@@ -299,7 +297,7 @@ class _GeometryBackend(_Backend):
     def get_ray_collision_description_without_count(self) -> RayCollisionDescription:
         scene = RaySceneDescription(
             num_bodies=3,
-            geom_types=(RayGeomType.BOX, RayGeomType.BOX, RayGeomType.BOX),
+            geom_types=(GeomType.BOX, GeomType.BOX, GeomType.BOX),
             geom_sizes=self.geom_sizes.copy(),
             geom_local_pos=np.zeros((3, 3), dtype=np.float64),
             geom_local_quat=np.tile((1.0, 0.0, 0.0, 0.0), (3, 1)),
@@ -563,15 +561,11 @@ def test_observation_manager_shares_runtime_and_advance_across_groups(monkeypatc
     torch.testing.assert_close(
         created[0].image[[0, 2]], torch.full_like(created[0].image[[0, 2]], 5)
     )
-    torch.testing.assert_close(
-        created[0].image[[1, 3]], torch.ones_like(created[0].image[[1, 3]])
-    )
+    torch.testing.assert_close(created[0].image[[1, 3]], torch.ones_like(created[0].image[[1, 3]]))
     torch.testing.assert_close(
         created[0].depth[[0, 2]], torch.full_like(created[0].depth[[0, 2]], 5.0)
     )
-    torch.testing.assert_close(
-        created[0].depth[[1, 3]], torch.ones_like(created[0].depth[[1, 3]])
-    )
+    torch.testing.assert_close(created[0].depth[[1, 3]], torch.ones_like(created[0].depth[[1, 3]]))
     manager.close()
     assert created[0].closed == 1
     with pytest.raises(RuntimeError, match="closed"):

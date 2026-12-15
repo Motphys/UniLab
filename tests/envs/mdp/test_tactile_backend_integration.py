@@ -102,9 +102,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
                 body_names=(
                     ("box",) if backend_name == "motrix" else ("box", "contact_pad", "hinge_link")
                 ),
-                site_names=(
-                    () if backend_name == "motrix" else ("pad_site", "hinge_site")
-                ),
+                site_names=(() if backend_name == "motrix" else ("pad_site", "hinge_site")),
             ),
             "ground": EntityCfg(root_body_name="ground", body_names=("ground",)),
         },
@@ -113,9 +111,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
     tracked_robot_body_names = (
         ("box",) if backend_name == "motrix" else ("box", "contact_pad", "hinge_link")
     )
-    selected_site_names = (
-        () if backend_name == "motrix" else ("pad_site", "hinge_site")
-    )
+    selected_site_names = () if backend_name == "motrix" else ("pad_site", "hinge_site")
     selected_outputs = (
         ("tactile_forces",)
         if force_only
@@ -175,19 +171,11 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
                     ),
                     "joint_pos": ObservationTermCfg(
                         func=mdp.joint_pos_rel,
-                        params={
-                            "asset_cfg": SceneEntityCfg(
-                                "robot", joint_names=("hinge_joint",)
-                            )
-                        },
+                        params={"asset_cfg": SceneEntityCfg("robot", joint_names=("hinge_joint",))},
                     ),
                     "joint_vel": ObservationTermCfg(
                         func=mdp.joint_vel_rel,
-                        params={
-                            "asset_cfg": SceneEntityCfg(
-                                "robot", joint_names=("hinge_joint",)
-                            )
-                        },
+                        params={"asset_cfg": SceneEntityCfg("robot", joint_names=("hinge_joint",))},
                     ),
                 }
             ),
@@ -197,9 +185,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
             ),
         },
         actions={},
-        events={
-            "reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")
-        },
+        events={"reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")},
         rewards={},
         terminations={},
         policy_observation_group="policy",
@@ -254,8 +240,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         assert plan.ready
         robot = env.scene["robot"]
         public_state_before = {
-            name: value.clone()
-            for name, value in backend.get_state_views(("qpos", "qvel")).items()
+            name: value.clone() for name, value in backend.get_state_views(("qpos", "qvel")).items()
         }
         body_names = tuple(
             name
@@ -384,7 +369,9 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
             backend.close()
 
 
-@pytest.mark.parametrize(("backend_name", "backend_device"), [("mujoco", "cpu"), ("mjwarp", "cuda:0")])
+@pytest.mark.parametrize(
+    ("backend_name", "backend_device"), [("mujoco", "cpu"), ("mjwarp", "cuda:0")]
+)
 def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
     backend_name: str, backend_device: str, tmp_path: Path
 ) -> None:
@@ -476,9 +463,7 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
             "policy": ObservationGroupCfg(terms={"state": ObservationTermCfg(func=_policy_state)}),
             "sensors": ObservationGroupCfg(
                 terms={
-                    "rays": ObservationTermCfg(
-                        func=mdp.RayScan, params={"ray_pattern": ray_cfg}
-                    ),
+                    "rays": ObservationTermCfg(func=mdp.RayScan, params={"ray_pattern": ray_cfg}),
                     "tactile_depth": ObservationTermCfg(
                         func=TactileScan,
                         params={
@@ -493,9 +478,7 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
         actions={},
         events={
             "reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset"),
-            "randomize_target_geometry": EventTermCfg(
-                func=randomize_target_geometry, mode="reset"
-            ),
+            "randomize_target_geometry": EventTermCfg(func=randomize_target_geometry, mode="reset"),
         },
         rewards={},
         terminations={},
@@ -512,9 +495,7 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
         full_collision = backend.get_ray_collision_description()
         collision_sizes_before = full_collision.scene.geom_sizes.copy()
         env = ManagerBasedRlEnv(cfg, backend, 3)
-        env.scene["object"].bind_geom_size_write(
-            geom_ids=(0,), term_name="target_geometry"
-        )
+        env.scene["object"].bind_geom_size_write(geom_ids=(0,), term_name="target_geometry")
         env.init_state()
         runtime: Any = next(iter(env._tactile_scan_runtimes.values()))
         ray_term = env.observation_manager.get_term_cfg("sensors", "rays").func
@@ -548,9 +529,7 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
         )
         state = backend.get_ray_geometry_state()
         state_index = state.geom_names.index("object_geom")
-        np.testing.assert_allclose(
-            state.geom_sizes[1, state_index, 0], 0.10, rtol=0, atol=1e-7
-        )
+        np.testing.assert_allclose(state.geom_sizes[1, state_index, 0], 0.10, rtol=0, atol=1e-7)
         np.testing.assert_allclose(
             state.geom_sizes[[0, 2], state_index, 0], 0.04, rtol=0, atol=1e-7
         )
@@ -653,9 +632,7 @@ def test_sharpa_image_only_scan_uses_real_scene_pose_and_collision(
         max_episode_seconds=10.0,
         collector_tensor_device=backend_device,
         observations={
-            "policy": ObservationGroupCfg(
-                terms={"state": ObservationTermCfg(func=_policy_state)}
-            ),
+            "policy": ObservationGroupCfg(terms={"state": ObservationTermCfg(func=_policy_state)}),
             "tactile": ObservationGroupCfg(
                 terms={
                     "image": ObservationTermCfg(
@@ -782,9 +759,7 @@ def test_hydroshear_scan_uses_real_scene_pose_and_collision(
         max_episode_seconds=10.0,
         collector_tensor_device="cuda:0",
         observations={
-            "policy": ObservationGroupCfg(
-                terms={"state": ObservationTermCfg(func=_policy_state)}
-            ),
+            "policy": ObservationGroupCfg(terms={"state": ObservationTermCfg(func=_policy_state)}),
             "tactile": ObservationGroupCfg(
                 terms={
                     name: ObservationTermCfg(
@@ -797,9 +772,7 @@ def test_hydroshear_scan_uses_real_scene_pose_and_collision(
             ),
         },
         actions={},
-        events={
-            "reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")
-        },
+        events={"reset_default": EventTermCfg(func=mdp.reset_scene_to_default, mode="reset")},
         rewards={},
         terminations={},
         policy_observation_group="policy",

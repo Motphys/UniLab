@@ -56,9 +56,7 @@ class ScenePoseReader:
             local_ids = env.backend.get_body_ids(dynamic_local_names)
             selected_names: list[str] = []
             destinations: list[int] = []
-            for local_name, local_id in zip(
-                dynamic_local_names, local_ids.tolist(), strict=True
-            ):
+            for local_name, local_id in zip(dynamic_local_names, local_ids.tolist(), strict=True):
                 destination = destination_by_id.get(int(local_id))
                 if destination is None:
                     continue
@@ -86,8 +84,12 @@ class ScenePoseReader:
                 )
         self.body_names = names
         self._sources = sources
-        self.pos_w = torch.zeros((env.num_envs, len(names), 3), dtype=torch.float32, device=env.device)
-        self.quat_w = torch.zeros((env.num_envs, len(names), 4), dtype=torch.float32, device=env.device)
+        self.pos_w = torch.zeros(
+            (env.num_envs, len(names), 3), dtype=torch.float32, device=env.device
+        )
+        self.quat_w = torch.zeros(
+            (env.num_envs, len(names), 4), dtype=torch.float32, device=env.device
+        )
         self.quat_w[..., 0] = 1.0
 
     def refresh(self, read_plan: Any) -> SceneTensorPoseView:

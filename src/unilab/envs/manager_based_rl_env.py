@@ -575,13 +575,14 @@ class ManagerBasedRlEnv(TorchEnv):
                 cleanup_errors.append(exc)
 
         scene = getattr(self, "scene", None)
-        read_plan = getattr(scene, "read_plan", None)
-        if read_plan is not None:
-            try:
-                read_plan.close()
-            except Exception as exc:
-                cleanup_errors.append(exc)
-            scene.read_plan = None
+        if scene is not None:
+            read_plan = getattr(scene, "read_plan", None)
+            if read_plan is not None:
+                try:
+                    read_plan.close()
+                except Exception as exc:
+                    cleanup_errors.append(exc)
+                scene.read_plan = None
         add_note = getattr(error, "add_note", None)
         if cleanup_errors and callable(add_note):
             add_note(

@@ -73,11 +73,12 @@ class TactileSensorCfg:
             self, "target_bodies", _names(self.target_bodies, "target_bodies", allow_empty=True)
         )
         if self.contact_body_names is not None:
-            if (
-                isinstance(self.contact_body_names, (str, bytes))
-                or not isinstance(self.contact_body_names, Sequence)
+            if isinstance(self.contact_body_names, (str, bytes)) or not isinstance(
+                self.contact_body_names, Sequence
             ):
-                raise TypeError("contact_body_names must be a sequence aligned with attachment_sites")
+                raise TypeError(
+                    "contact_body_names must be a sequence aligned with attachment_sites"
+                )
             contact_body_names = tuple(self.contact_body_names)
             if len(contact_body_names) != len(self.attachment_sites) or any(
                 not isinstance(name, str) or not name for name in contact_body_names
@@ -122,7 +123,9 @@ def _select_tactile_collision(
     geom_index = {name: index for index, name in enumerate(collision.geom_names)}
     missing_geoms = tuple(name for name in object_geom_names if name not in geom_index)
     if missing_geoms:
-        raise ValueError(f"tactile target geoms are absent from collision geometry: {missing_geoms}")
+        raise ValueError(
+            f"tactile target geoms are absent from collision geometry: {missing_geoms}"
+        )
     selected_geom_names = set(object_geom_names)
     selected_geom_indices = tuple(
         index for index, name in enumerate(collision.geom_names) if name in selected_geom_names
@@ -131,7 +134,9 @@ def _select_tactile_collision(
     required_body_names = set(object_body_names) | set(sensor_body_names)
     missing_bodies = tuple(name for name in required_body_names if name not in body_index)
     if missing_bodies:
-        raise ValueError(f"tactile pose bodies are absent from collision geometry: {missing_bodies}")
+        raise ValueError(
+            f"tactile pose bodies are absent from collision geometry: {missing_bodies}"
+        )
     if collision.body_parent_ids is None or int(collision.body_parent_ids[0]) == -1:
         required_body_names.add(collision.scene.body_names[0])
     required_body_names.update(
@@ -253,9 +258,7 @@ class _TactileRuntime:
             self.closed = True
             raise
 
-    def _initialize_sensor(
-        self, cfg: TactileSensorCfg, env: ManagerBasedRlEnv
-    ) -> None:
+    def _initialize_sensor(self, cfg: TactileSensorCfg, env: ManagerBasedRlEnv) -> None:
         capabilities = self.sensor.get_tactile_capabilities()
         self._capabilities = capabilities
         profile = f"torch_{self.device.type}"
@@ -264,8 +267,7 @@ class _TactileRuntime:
                 f"tactile sensor '{cfg.sensor_type}' has no {profile} output profile"
             )
         if not (
-            capabilities.supports_selected_environments
-            and capabilities.supports_selected_advance
+            capabilities.supports_selected_environments and capabilities.supports_selected_advance
         ):
             raise NotImplementedError(
                 f"tactile sensor '{cfg.sensor_type}' does not support selected environment reset"
@@ -313,7 +315,9 @@ class _TactileRuntime:
         if (self.requires_collision or self.requires_contacts) and not cfg.target_bodies:
             raise ValueError("collision and contact tactile outputs require explicit target_bodies")
         if cfg.sync_geometry and not self.requires_collision:
-            raise ValueError("sync_geometry requires a selected output that uses collision geometry")
+            raise ValueError(
+                "sync_geometry requires a selected output that uses collision geometry"
+            )
         if cfg.sync_geometry and not (
             capabilities.supports_geometry_sync or capabilities.supports_geometry_rebuild
         ):
@@ -396,9 +400,7 @@ class _TactileRuntime:
         try:
             plan = getattr(self.env.scene, "read_plan", None)
             if plan is None:
-                raise NotImplementedError(
-                    "TactileScan requires the Manager packed Torch read plan"
-                )
+                raise NotImplementedError("TactileScan requires the Manager packed Torch read plan")
             if self.requires_contacts:
                 compiled_names = tuple(plan.body_pair_contact_names.get(self.cfg.entity_name, ()))
                 compiled_index = {name: index for index, name in enumerate(compiled_names)}
@@ -411,8 +413,7 @@ class _TactileRuntime:
                 self._compiled_pair_indices_by_site = tuple(
                     torch.tensor(
                         tuple(
-                            compiled_index[self._contact_names[pair_index]]
-                            for pair_index in site
+                            compiled_index[self._contact_names[pair_index]] for pair_index in site
                         ),
                         dtype=torch.long,
                         device=contact_device,
@@ -420,8 +421,9 @@ class _TactileRuntime:
                     for site in self._pair_indices_by_site
                 )
             if self.requires_pose and self._pose_reader is None:
-                self._scene_description = self._make_scene_description()
-                pose_body_names = tuple(self._scene_description.pose_body_names)
+                scene_description = self._make_scene_description()
+                self._scene_description = scene_description
+                pose_body_names = tuple(scene_description.pose_body_names)
                 static_root = None
                 if self._collision is not None and (
                     self._collision.body_parent_ids is None
@@ -439,6 +441,7 @@ class _TactileRuntime:
                 )
             elif self._scene_description is None:
                 self._scene_description = self._make_scene_description()
+            assert self._scene_description is not None
             self.sensor.materialize(self._scene_description)
             self._geometry_state = self._scene_description.geometry_state
             self._bound = True
@@ -486,9 +489,7 @@ class _TactileRuntime:
             self._object_geom_names = object_geom_names
             if self.cfg.sync_geometry and geometry_state is None:
                 geometry_state = self.env.backend.get_ray_geometry_state()
-            geometry_state = _select_tactile_geometry_state(
-                geometry_state, collision.geom_names
-            )
+            geometry_state = _select_tactile_geometry_state(geometry_state, collision.geom_names)
         else:
             pose_body_names = tuple(dict.fromkeys(frame.body_name for frame in self._frames))
         return self._scene_description_type(
@@ -590,9 +591,7 @@ class _TactileRuntime:
                 assert source_rows is not None
                 counts = source_count.index_select(0, source_rows).index_select(1, index)
                 forces = source_force.index_select(0, source_rows).index_select(1, index)
-                pair_positions = source_position.index_select(0, source_rows).index_select(
-                    1, index
-                )
+                pair_positions = source_position.index_select(0, source_rows).index_select(1, index)
             total_count = counts.sum(dim=1)
             total_force = forces.sum(dim=1)
             weighted_position = (pair_positions * counts.to(pair_positions.dtype)[..., None]).sum(
