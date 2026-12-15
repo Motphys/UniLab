@@ -103,7 +103,7 @@ uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwa
 # Two GPUs
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
-# Single-env playback avoids a partial-mask COM reset bug in unisim-core 2.10.x.
+# Avoids unilabsim/unisim#635 until a fixed unisim-core is pinned.
 uv run --extra genesis eval --algo flashsac --task g1_motion_tracking --sim genesis --load-run -1 training.play_env_num=1
 ```
 

@@ -96,7 +96,7 @@ uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwa
 # 双卡
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
-# 单环境回放用于规避 unisim-core 2.10.x 在部分环境重置时的质心（COM）写入 bug
+# 规避 unilabsim/unisim#635（部分环境重置时的质心写入 bug），待 unisim-core 修复版本更新后可移除
 uv run --extra genesis eval --algo flashsac --task g1_motion_tracking --sim genesis --load-run -1 training.play_env_num=1
 ```
 

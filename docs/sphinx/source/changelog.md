@@ -190,7 +190,8 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   multi-GPU launches reject more `CUDA_VISIBLE_DEVICES` entries than visible
   GPUs with a clear error; and the Motrix, Newton, and Genesis `eval` examples
   document or avoid headless rendering pitfalls
-  ([#2739](https://github.com/Motphys/UniLab/pull/2739)).
+  ([#2739](https://github.com/Motphys/UniLab/pull/2739),
+  [unilabsim/unisim#635](https://github.com/unilabsim/unisim/issues/635)).
 - 修复 README 快速开始的后端工作流：`mjwarp` extra 现在固定
   `mujoco~=4.1.0`，从 `newton`（MuJoCo 3.11）切换后不再因枚举缺失崩溃或损坏
   `mujoco._specs`；off-policy 多卡启动在 `CUDA_VISIBLE_DEVICES` 条目数超过可见
