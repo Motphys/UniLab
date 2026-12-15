@@ -92,8 +92,11 @@ mujoco = [
 # Shares the MuJoCo 4.1 / warp-lang >=1.15 line with the mujoco extra; the
 # floor (mujoco-warp 4.1.0's own upstream requirement) also keeps this extra
 # jointly installable with mtxwarp, whose CUDA runtime resolves warp-lang
-# 1.17.0.
+# 1.17.0. mujoco-warp 4.1 depends on mujoco-core only, so pin mujoco~=4.1.0
+# explicitly: otherwise a previous newton sync leaves monolithic mujoco 3.11
+# installed, which lacks enums (e.g. mjDYN_PID) that mujoco-warp 4.1 imports.
 mjwarp = [
+    "mujoco~=4.1.0",
     "mujoco-warp~=4.1.0",
     "warp-lang>=1.15",
 ]

@@ -1304,6 +1304,28 @@ def test_offpolicy_parent_visibility_preserves_rank_zero_slice(
     assert mod._DP_PARENT_VISIBLE_ENTRIES == ("GPU-a", "GPU-b")
 
 
+def test_offpolicy_dp_launch_rejects_more_ranks_than_visible_gpus(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    import torch
+
+    mod = _offpolicy()
+    cfg = _offpolicy_cfg([f"training.log_dir={tmp_path}"])
+    monkeypatch.setattr(mod, "enable_faulthandler", lambda: None)
+    monkeypatch.setattr(mod, "current_dp_rank", lambda: 0)
+    monkeypatch.setattr(mod, "current_dp_world_size", lambda: 1)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(
+        mod,
+        "ensure_registries",
+        lambda: (_ for _ in ()).throw(AssertionError("must fail before registry bootstrap")),
+    )
+
+    with pytest.raises(RuntimeError, match="only 1 CUDA device\\(s\\) are visible"):
+        mod.main(cfg)
+
+
 def test_offpolicy_supervisor_constructor_sees_parent_mask(
     monkeypatch: pytest.MonkeyPatch,
 ):
