@@ -77,6 +77,14 @@ def test_rocm_profile_publishes_genesis_extra() -> None:
         assert extras["genesis"] == ["genesis-world==1.3.3"]
 
 
+def test_mjwarp_extra_pins_mujoco_41_line() -> None:
+    # mujoco-warp 4.1 pulls mujoco-core only; without an explicit mujoco pin,
+    # switching from the newton extra keeps monolithic mujoco 3.11 installed.
+    project = _project(ROOT / "pyproject.toml")
+    extras = project["project"]["optional-dependencies"]
+    assert extras["mjwarp"] == ["mujoco~=4.1.0", "mujoco-warp~=4.1.0", "warp-lang>=1.15"]
+
+
 def test_rl_dependency_group_is_default_in_both_profiles() -> None:
     # The `rl` default group keeps the unirl training deps installed on every
     # `uv sync --extra <backend>`, in both the CUDA and ROCm profiles.
