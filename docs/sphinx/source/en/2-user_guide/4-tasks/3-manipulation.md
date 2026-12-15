@@ -204,10 +204,14 @@ evaluation and cap:
 "Speed-up" here divides the 420 s of the Playground statement below by the
 training process.
 
-With uniraster 0.3.1, the version this repository locks, the same two commands on the
-RTX 4090 took 17 s to 32 s in five of five seeds for the privileged critic, and 55 s
-to 91 s in three of five for pixels only. The other numbers of this page were measured
-before that version (see "uniraster's OptiX backend").
+On the RTX 4090, the same two commands took 17 s to 32 s in five of five seeds for
+the privileged critic with uniraster 0.3.1, and 18 s to 32 s in four of five with
+0.3.2, the version this repository locks. Over seeds 1 to 25 with 0.3.2, 21 passed and
+four did not (three stayed at 0 % and one read 97.8 % at its last probe), against 23 of
+25 with 0.3.1: the runs that stay at 0 % are hard seeds of the recipe, and seed 23 is
+one under both versions. Pixels only passed in three of five seeds with 0.3.1 (55 s to
+91 s) and in five of five with 0.3.2 (49 s to 80 s). The other numbers of this page were
+measured before those versions (see "uniraster's OptiX backend").
 
 Seed 7 passed at iteration 50, the first probe. Seeds 1 and 3 read 92.5 % and
 92.6 % on that screen and failed their confirmations; seeds 2, 4, 5, 6 and 8 read
@@ -375,8 +379,10 @@ arrived in 0.3.0. The second is one append override away ("Commands") and needs 
 hosts behind the tables above run R580 drivers, on which the backend does not load, so
 the backend comparison below ran on one RTX 6000D with driver 595.112.07, the
 `splitspace` runs included, and is not comparable with the RTX 4090 tables above.
-Everything below is uniraster 0.3.1, the version this repository locks; the numbers of
-0.3.0 are quoted where the two differ.
+Everything below was measured on uniraster 0.3.1, except the render times and the
+runs marked 0.3.2. 0.3.2, the version this repository locks, is 0.3.1 with the edge
+pixels of `splitspace` repaired (see below); the numbers of 0.3.0 are quoted where they
+differ.
 
 **The image changed in 0.3.1.** 0.3.1 rebuilt the `splitspace` rasterizer and aligned
 its shading and focal length with `optix`, so the default camera image of this task got
@@ -404,7 +410,9 @@ the change. Evaluate a vision checkpoint trained before 0.3.1 before relying on 
 train it again. Training on the new image works as before: on the RTX 4090 with the
 default command, the privileged critic passed in five of five runs in 17 s to 32 s and
 pixels only in three of five (55 s, 75 s and 91 s; the other two reached the cap at
-99.99 % and 5.41 %).
+99.99 % and 5.41 %). With 0.3.2 on the same two hosts the privileged critic passed in
+four of five runs in 18 s to 32 s (the fifth stayed at 0.59 %) and pixels only in five
+of five (49 s to 80 s).
 
 **The two backends now render nearly the same image.**
 
@@ -428,27 +436,35 @@ figure. The depth buffer has a mean difference of 0.00002 m, and 0.009 % of the 
 lie further apart than 1 cm. Rendered a second time from the same poses, both backends
 return the same image to the last bit.
 
-One defect came with 0.3.1: `splitspace` leaves single pixels of a dynamic mesh showing
-its far side or what lies behind it. In the scene of
-`tests/envs/test_mjwarp_camera_observation.py`, a sphere under a camera, one of the
-four pixels of the sphere reads 1.06 m instead of 0.93 m at 8x8, and at 64x64 four of
-its 188 pixels are missing; 0.3.0 had neither at any size. The test judges the sphere
-by the median of its four pixels.
+0.3.1 had one defect, which 0.3.2 fixes (unilabsim/uniraster#13): `splitspace` left
+single pixels of a dynamic mesh showing its far side or what lies behind it. In the
+scene of `tests/envs/test_mjwarp_camera_observation.py`, a sphere under a camera, one of
+the four pixels of the sphere read 1.06 m instead of 0.93 m at 8x8, and at 64x64 four of
+its 188 pixels were missing. 0.3.2 anchors the edge functions of a triangle to one of
+its vertices, and the sphere is watertight again at every size from 8x8 to 256x256,
+with a fixed and with a mounted camera; 0.3.0 had neither defect. On the 1024
+environments of the figure, rendered again from the same poses, the image of 0.3.2
+differs from that of 0.3.1 in about 70 of 4.2 million pixels. Against `optix`, the
+depth differences beyond 1 cm that do not lie on a silhouette edge go from one pixel to
+none; the 311 on silhouette edges are the same before and after, because a rasterizer
+and a ray tracer fill an edge differently. The test judges the sphere by its centre
+pixel again.
 
 **Render time**, one render after another from the same poses, each timed with CUDA
 events, the median of 100 renders after 10 of warm-up, on the RTX 6000D:
 
-| One camera | `splitspace` 0.3.0 | `splitspace` 0.3.1 | `optix` |
+| One camera | `splitspace` 0.3.0 | `splitspace` 0.3.2 | `optix` |
 | --- | ---: | ---: | ---: |
-| 1024 envs at 64x64, this task | 7.2 ms | 1.8 ms | 0.45 ms |
+| 1024 envs at 64x64, this task | 7.2 ms | 1.7 ms | 0.45 ms |
 | 128 envs at 64x64 | 1.5 ms | 0.29 ms | 0.15 ms |
-| 1024 envs at 128x128 | 7.2 ms | 2.4 ms | 1.3 ms |
-| 1024 envs at 256x256 | 9.8 ms | 3.5 ms | 4.3 ms |
+| 1024 envs at 128x128 | 7.2 ms | 2.3 ms | 1.3 ms |
+| 1024 envs at 256x256 | 9.8 ms | 3.4 ms | 4.3 ms |
 
 On the RTX 4090, where only `splitspace` runs, the same loop went from 7.2 ms to
-1.9 ms at 64x64, from 7.4 ms to 2.6 ms at 128x128 and from 10.1 ms to 3.9 ms at
-256x256 (the two versions on two hosts with that GPU). A `splitspace` renderer of 1024
-images at 256x256 holds 2.4 GB of torch allocation instead of 6.3 GB. The training loop
+1.9 ms at 64x64, from 7.4 ms to 2.6 ms at 128x128 and from 10.1 ms to 3.7 ms at
+256x256 with 0.3.2 (the versions on two hosts with that GPU). A `splitspace`
+renderer of 1024 images at 256x256 holds 2.4 GB of torch allocation instead of
+6.3 GB. The training loop
 gains a smaller share than that, because the render is one part of the control step.
 The collection of one iteration took 140 ms to 149 ms with `splitspace` and 105 ms to
 140 ms with `optix` for the privileged critic, and 120 ms to 144 ms against 106 ms to
@@ -456,8 +472,9 @@ The collection of one iteration took 140 ms to 149 ms with `splitspace` and 105 
 201 ms. On the RTX 4090 the privileged critic's collection went from 169 ms to 187 ms
 per iteration to 136 ms to 142 ms.
 
-Five seeds per backend and owner, one run each on the RTX 6000D, with the default
-budget and the stop rule; the training process is the whole `train` command. The last
+Five seeds per backend and owner, one run each on the RTX 6000D with uniraster 0.3.1,
+with the default budget and the stop rule; the training process is the whole `train`
+command. The last
 checkpoint of every run was evaluated with the images of the backend it was trained
 with and with those of the other backend (1024 envs x 210 steps, deterministic
 actions):
@@ -538,9 +555,9 @@ differs from the previous encoder's by about 1e-6 relative, which is also how mu
 it differs between two runs of the same encoder: the convolution backward of cuDNN
 is not reproducible to the last bit.
 
-uniraster 0.3.1, the version this repository locks, brings the privileged critic's
-collection on the RTX 4090 down to 0.14 s per iteration (0.18 s in the last row,
-0.17 s to 0.19 s with 0.3.0).
+uniraster 0.3.1 and 0.3.2, the version this repository locks, bring the privileged
+critic's collection on the RTX 4090 down to 0.14 s per iteration (0.18 s in the last
+row, 0.17 s to 0.19 s with 0.3.0).
 
 Enabling TF32 matmuls gave no gain. The throughput was 8,175 against 7,995 and 8,115 env
 steps/s on the RTX 4090 with Menagerie meshes, 10,649 against 10,893 on the RTX 6000D with
