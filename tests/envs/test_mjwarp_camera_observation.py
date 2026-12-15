@@ -138,13 +138,9 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(
         assert float(first[..., :3].max()) <= 1.0
         assert float(first[..., 3].min()) > 0.0
         assert float(first[..., 3].max()) <= 50.0
-        # The sphere top hangs about 0.9 metres below the camera, the ground 2, and the
-        # sphere covers the four pixels around the centre. uniraster 0.3.1's SplitSpace
-        # rasterizer shows the far side of a dynamic mesh in single pixels of it (1.06 m
-        # in one of the four here), so the centre is judged by the median of the four.
+        # The sphere top hangs about 0.9 metres below the camera, the ground 2.
         center = _SIZE // 2
-        block = first[:, center - 1 : center + 1, center - 1 : center + 1, 3].flatten(1)
-        assert float(block.median(dim=1).values.max()) < 1.0
+        assert float(first[:, center, center, 3].max()) < 1.0
         ground = torch.full((_NUM_ENVS,), 2.0, device=first.device)
         torch.testing.assert_close(first[:, 0, 0, 3], ground, atol=1e-3, rtol=0.0)
 
