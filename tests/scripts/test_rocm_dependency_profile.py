@@ -120,6 +120,23 @@ def test_render_optional_dependency_uses_published_packages() -> None:
         assert "uniraster" not in sources
 
 
+def test_optix_optional_dependency_uses_published_packages() -> None:
+    # The OptiX backend of the batch camera renderer is opt-in: an extra of the
+    # default profile, on the compatible release of the `render` extra, for the
+    # Linux CPython versions that `warp-optix` ships wheels for. The ROCm profile
+    # is NVIDIA-free and neither declares it nor locks its runtime.
+    default_project = _project(ROOT / "pyproject.toml")
+    assert default_project["project"]["optional-dependencies"]["optix"] == [
+        "uniraster[optix]~=0.3.0 ; python_version >= '3.12' and sys_platform == 'linux'"
+    ]
+
+    rocm_project = _project(ROOT / "pyproject.rocm.toml")
+    assert "optix" not in rocm_project["project"]["optional-dependencies"]
+
+    rocm_lock = tomllib.loads((ROOT / "uv.rocm.lock").read_text(encoding="utf-8"))
+    assert "warp-optix" not in {package["name"] for package in rocm_lock["package"]}
+
+
 def test_compatible_release_packages_use_one_range_per_profile() -> None:
     # `~=`, not `==`: a published `unilab` accepts the patch releases of the
     # required line. Where a profile declares the package at all, the base

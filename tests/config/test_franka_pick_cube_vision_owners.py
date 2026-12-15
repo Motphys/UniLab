@@ -57,10 +57,10 @@ SHOWCASE_CAMERA = "front"
 SHOWCASE_CLEARANCE = 0.04
 
 
-def _compose_ppo(task: str) -> DictConfig:
+def _compose_ppo(task: str, *overrides: str) -> DictConfig:
     GlobalHydra.instance().clear()
     with initialize_config_dir(config_dir=str(CONF_DIR / "ppo"), version_base="1.3"):
-        return compose("config", overrides=[f"task={task}"])
+        return compose("config", overrides=[f"task={task}", *overrides])
 
 
 def _plain(value: Any) -> Any:
@@ -124,6 +124,23 @@ def test_policy_observation_is_the_camera_image_only(owner: str) -> None:
     assert list(cfg.algo.obs_groups.actor) == ["actor/rgb"]
     # No proprioception reaches the policy: no vector entry is listed.
     assert "actor" not in cfg.algo.obs_groups.actor
+
+
+@pytest.mark.parametrize("owner", PIXEL_ONLY_ACTOR_OWNERS)
+def test_camera_backend_switches_through_an_append_override(owner: str) -> None:
+    """uniraster's OptiX backend is one Hydra append away.
+
+    The owner carries no `renderer_options`: `env.observations` belongs to the
+    sim2sim contract, so an explicit default here would refuse every run trained
+    before the backend existed.
+    """
+    key = "env.observations.policy.terms.rgb.params.renderer_options"
+    assert OmegaConf.select(_compose_ppo(f"{owner}/mjwarp"), key) is None
+
+    cfg = _compose_ppo(f"{owner}/mjwarp", f"+{key}={{backend: optix}}")
+
+    assert _plain(OmegaConf.select(cfg, key)) == {"backend": "optix"}
+    assert list(cfg.algo.obs_groups.actor) == ["actor/rgb"]
 
 
 def test_vision_models_match_the_upstream_network_recipe() -> None:

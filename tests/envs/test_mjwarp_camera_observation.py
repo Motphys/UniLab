@@ -1,7 +1,8 @@
 """Real-renderer integration: camera images from an mjwarp scene through uniraster.
 
 Skips unless the ``uniraster`` renderer plugin, the ``mjwarp`` extra and a CUDA
-device are all available.
+device are all available; the OptiX backend also skips without the ``optix``
+extra and a driver that can load it.
 """
 
 from __future__ import annotations
@@ -29,13 +30,18 @@ from unilab.managers import (
 _SIZE = 8
 _NUM_ENVS = 2
 _FRAME = 4 * _SIZE * _SIZE
+_RENDERER_TYPES = {"splitspace": "SplitSpaceBatchRenderer", "optix": "OptixBatchRenderer"}
 
 
-def _require_uniraster_mjwarp() -> None:
+def _require_uniraster_mjwarp(backend: str = "splitspace") -> None:
     pytest.importorskip("uniraster", reason="the uniraster renderer plugin is not installed")
     pytest.importorskip("warp", reason="the mjwarp backend requires warp-lang")
     if sys.platform == "darwin" or not torch.cuda.is_available():
         pytest.skip("uniraster renders on a CUDA device")
+    if backend == "optix":
+        # warp-optix does not import without its prebuilt runtime, or on a driver
+        # older than the R590 that OptiX 9.1 requires.
+        pytest.importorskip("warp_optix", reason="warp-optix does not import on this machine")
 
 
 def _image(flat: torch.Tensor) -> torch.Tensor:
@@ -110,9 +116,12 @@ def _uniraster_env(
     return backend, env
 
 
-def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Path) -> None:
-    _require_uniraster_mjwarp()
-    backend, env = _uniraster_env(tmp_path)
+@pytest.mark.parametrize("backend", sorted(_RENDERER_TYPES))
+def test_mjwarp_camera_image_observation_renders_through_uniraster(
+    tmp_path: Path, backend: str
+) -> None:
+    _require_uniraster_mjwarp(backend)
+    physics, env = _uniraster_env(tmp_path, renderer_options={"backend": backend})
     try:
         assert env.device.type == "cuda"
         assert env.obs_groups_spec == {"obs": 1 + _FRAME}
@@ -120,7 +129,7 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
             "obs": (ImageTermLayout(name="rgb", offset=1, shape=(4, _SIZE, _SIZE)),)
         }
         term = env.observation_manager.get_term_cfg("policy", "rgb").func
-        assert type(term._renderer).__module__.startswith("uniraster")
+        assert type(term._renderer).__name__ == _RENDERER_TYPES[backend]
 
         first = _image(env.init_state().obs["obs"])
         assert first.device == env.device
@@ -143,7 +152,7 @@ def test_mjwarp_camera_image_observation_renders_through_uniraster(tmp_path: Pat
         assert bool(torch.isfinite(last).all())
     finally:
         env.close()
-        backend.close()
+        physics.close()
 
 
 @pytest.mark.parametrize("reset_render_max_envs", [1, 128], ids=["one-row", "owner-value-cut"])
