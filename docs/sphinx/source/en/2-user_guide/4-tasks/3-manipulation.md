@@ -442,13 +442,13 @@ scene of `tests/envs/test_mjwarp_camera_observation.py`, a sphere under a camera
 the four pixels of the sphere read 1.06 m instead of 0.93 m at 8x8, and at 64x64 four of
 its 188 pixels were missing. 0.3.2 anchors the edge functions of a triangle to one of
 its vertices, and the sphere is watertight again at every size from 8x8 to 256x256,
-with a fixed and with a mounted camera; 0.3.0 had neither defect. On the 1024
-environments of the figure, rendered again from the same poses, the image of 0.3.2
-differs from that of 0.3.1 in about 70 of 4.2 million pixels. Against `optix`, the
-depth differences beyond 1 cm that do not lie on a silhouette edge go from one pixel to
-none; the 311 on silhouette edges are the same before and after, because a rasterizer
-and a ray tracer fill an edge differently. The test judges the sphere by its centre
-pixel again.
+with a fixed and with a mounted camera; 0.3.0 had neither defect. In one render
+of 1024 environments, at poses where both versions ran, the image of 0.3.2 differs
+from that of 0.3.1 in about 70 of 4.2 million pixels. Against `optix`, the depth
+differences beyond 1 cm that do not lie on a silhouette edge go from one pixel to
+none; the 307 to 311 on silhouette edges are the same before and after, because a
+rasterizer and a ray tracer fill an edge differently. The test judges the sphere by
+its centre pixel again.
 
 **Render time**, one render after another from the same poses, each timed with CUDA
 events, the median of 100 renders after 10 of warm-up, on the RTX 6000D:
