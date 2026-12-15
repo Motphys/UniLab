@@ -100,7 +100,7 @@ uv run eval --algo sac --task g1_walk_flat --sim isaacgym --load-run -1
 
 # Train the g1 motion-tracking task with mjwarp and replay it with Genesis physics.
 uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
-# Two GPUs (requires 2 visible GPUs)
+# Two GPUs
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
 # Single-env playback avoids a partial-mask COM reset bug in unisim-core 2.10.x.

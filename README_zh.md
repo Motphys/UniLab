@@ -93,7 +93,7 @@ uv run eval --algo sac --task g1_walk_flat --sim isaacgym --load-run -1
 
 # 使用 mjwarp 训练并用 genesis 物理 回放 g1动作跟踪 任务
 uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
-# 双卡（需要 2 张可见 GPU）
+# 双卡
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
 # 单环境回放用于规避 unisim-core 2.10.x 在部分环境重置时的质心（COM）写入 bug
