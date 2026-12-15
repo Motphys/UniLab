@@ -75,6 +75,16 @@ uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode
   --load-run -1 +env.actions.arm.tip_action_limit=1.0 \
   training.play_env_num=1024 training.play_steps=210
 
+# 用 uniraster 的 OptiX 后端代替 SplitSpace 光栅化器训练（见“uniraster 的 OptiX
+# 后端”）。该后端需要 UniLab 的 `optix` extra、NVIDIA GPU 和 R590 及以上的驱动。
+# `env.observations` 属于 sim2sim 契约，因此这样训练的 run 回放时要带同一条 override。
+uv sync --extra mjwarp --extra optix
+uv run train --algo ppo --task franka_pick_cube_vision --sim mjwarp \
+  '+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}'
+uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode none \
+  --load-run -1 '+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}' \
+  training.play_env_num=1024 training.play_steps=210
+
 # 录制 16 个 env、200 步，输出到 checkpoint 旁的 play_video.mp4。
 uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --load-run -1 \
   training.play_env_num=16 training.play_steps=200
@@ -177,6 +187,13 @@ seed 4 在第 50、75、100 次的初筛都是 0.00 %，第 125 次（默认预�
 | 8 | 100 | 1,024,000 | 39 s | 10.9x | 100.00 % / 100.00 % | 0 / 0 | 15,182 / 15,179 |
 
 “相对 Playground”以下文 Playground 陈述的 420 s 除以训练进程时间。
+
+在 RTX 4090 上，同样两条命令：特权 critic 在 uniraster 0.3.1 下五个 seed 全过，用时
+17 s 到 32 s；在本仓库锁定的 0.3.2 下五个里过四个，用时 18 s 到 32 s。把 seed 扩到 1 到 25，
+0.3.2 下 25 个里 21 个通过，4 个没有（3 个停在 0 %，1 个最后一次探测为 97.8 %）；0.3.1 下
+25 个里 23 个通过。停在 0 % 的是这套配方的难解 seed，seed 23 在两个版本下都是。纯像素在
+0.3.1 下五次中三次通过（55 s 到 91 s），在 0.3.2 下五次全过（49 s 到 80 s）。本页其余数值
+是在这些版本之前测得的（见“uniraster 的 OptiX 后端”）。
 
 seed 7 在第 50 次迭代即第一次探测时通过。seed 1 与 3 在该初筛上为 92.5 % 与 92.6 %，
 确认未通过；seed 2、4、5、6、8 的初筛分别为 0.4 %、81.0 %，以及三次 0.00 %。seed 1 到 4
@@ -316,6 +333,129 @@ checkpoint 为 98.84 %。因此较早的 checkpoint 可能比最终 checkpoint �
 对该选项的预期：训练耗时与不限制时相同，成功的策略每次抓取需要约四倍的控制步，三个 seed 中有
 一个在 10M env steps 内没有学会抓取。因此 owner 保持动作无界。
 
+### uniraster 的 OptiX 后端
+
+uniraster 有两个后端：`splitspace` 是 CUDA 光栅化器，本文各 owner 默认使用它；`optix` 用
+NVIDIA OptiX 追踪相机光线，在 0.3.0 引入。后者只差一条追加 override（见“命令”），需要本包的
+`optix` extra、NVIDIA GPU 和 R590 及以上的驱动。上表所用的 RTX 4090 主机是 R580 驱动，无法
+加载该后端，因此下面的后端对比在一块 RTX 6000D（驱动 595.112.07）上进行，`splitspace` 的各次
+训练也包括在内，其数值不能与上面的 RTX 4090 表格直接比较。以下数值除渲染时间和标注 0.3.2 的
+训练外，都是在 uniraster 0.3.1 上测得的。本仓库锁定的 0.3.2 是 0.3.1 加上 `splitspace` 边缘像素
+的修复（见下文）；与 0.3.0 不同之处会引用 0.3.0 的数值。
+
+**0.3.1 改变了图像。** 0.3.1 重写了 `splitspace` 光栅化器，并把它的着色和焦距对齐到 `optix`，
+所以本任务默认的相机图像变暗了：1024 个 env 上的平均颜色从 0.3.0 的 (0.60, 0.71, 0.78) 变为
+(0.38, 0.51, 0.60)，也就是 `optix` 一直以来的值。在旧图像上训练的策略换到新图像上会丢失成功率。
+两台 RTX 4090 主机上 0.3.0 的各次训练留下的十个 checkpoint，各在 0.3.0 下评估一次、再在 0.3.1
+下评估一次（1024 个 env x 210 步，确定性动作，地面起点成功率）：
+
+| Owner | Seed | 0.3.0 的图像 | 0.3.1 的图像 |
+| --- | --- | ---: | ---: |
+| 特权 critic | 1 | 100.00 % | 86.09 % |
+| 特权 critic | 2 | 100.00 % | 98.39 % |
+| 特权 critic | 3 | 100.00 % | 93.80 % |
+| 特权 critic | 4 | 100.00 % | 7.58 % |
+| 特权 critic | 5 | 100.00 % | 93.12 % |
+| 纯像素 | 1 | 99.97 % | 91.78 % |
+| 纯像素 | 2 | 97.41 % | 86.71 % |
+| 纯像素 | 3 | 99.85 % | 55.16 % |
+| 纯像素 | 4 | 99.98 % | 78.36 % |
+| 纯像素 | 5 | 99.99 % | 91.39 % |
+
+前后配置相同，所以 sim2sim 契约看不到这一变化。0.3.1 之前训练的视觉 checkpoint 要先重新评估再
+依赖它，或者重新训练。在新图像上训练与以前一样：在 RTX 4090 上用默认命令，特权 critic 五次
+全过，用时 17 s 到 32 s；纯像素五次中三次通过（55 s、75 s 和 91 s；另外两次跑到上限，最终为
+99.99 % 和 5.41 %）。在同样两台主机上用 0.3.2，特权 critic 五次中四次通过，用时 18 s 到 32 s
+（第五次停在 0.59 %）；纯像素五次全过（49 s 到 80 s）。
+
+**两个后端现在渲染出几乎相同的图像。**
+
+```{figure} /_static/images/uniraster_optix_franka.png
+:alt: 同一组位姿下八个 env 的 front 相机图像，分别由 uniraster 的 splitspace 后端和 optix 后端渲染，中间为二者的绝对差，下方为更亮的 uniraster 0.3.0 图像
+:width: 100%
+
+特权 critic 训练 8 次迭代之后，1024 个 env 中八个 env 的 `front` 相机在同一组位姿下的图像，按
+任务的 64x64 用最近邻放大 4 倍：`splitspace`、`optix`，以及放大八倍的绝对差，像素越亮差值越大。
+最后一行是 0.3.0 的 `splitspace` 图像，来自另一次训练，位姿也不同。
+```
+
+在该次渲染的全部 1024 个 env 上，两个后端的 RGB 平均绝对差为 0.002（0 到 1 的尺度上；0.3.0
+为 0.204），相差超过 2/255 的值占 0.27 %（0.3.0 为 99.76 %）。机械臂、地面和背景相差 255 分
+之一到二级；红色方块在 `splitspace` 下更暗，图中红通道为 139 到 184，`optix` 为 162 到 215。
+深度的平均差为 0.00002 m，相差超过 1 cm 的像素占 0.009 %。同一组位姿再渲染一次，两个后端
+都逐位相同。
+
+0.3.1 带来一个缺陷，0.3.2 修复了它（unilabsim/uniraster#13）：`splitspace` 会在动态网格上
+留下个别像素，显示的是网格的背面或它后面的东西。在
+`tests/envs/test_mjwarp_camera_observation.py` 的场景（相机下方一个球体）里，8x8 下球体的四个
+像素中有一个读到 1.06 m 而不是 0.93 m；64x64 下球体的 188 个像素里少了 4 个。0.3.2 把三角形
+的边函数改为以它的一个顶点为锚点，从 8x8 到 256x256 的各种分辨率下球体都不再漏像素，固定
+相机和挂载相机都一样；0.3.0 没有这两种缺陷。同样一组位姿下各渲染一次 1024 个 env，0.3.2
+的图像与 0.3.1 相比，420 万个像素里约有 70 个不同。与 `optix` 相比，不在轮廓边缘上、深度差
+超过 1 cm 的像素从 1 个降到 0 个；轮廓边缘上的 307 到 311 个前后相同，因为光栅化器和光线
+追踪器填充边缘的方式不同。该测试重新用球体的中心像素来判断。
+
+**渲染时间**：同一组位姿一次接一次地渲染，每次用 CUDA event 计时，预热 10 次后取 100 次的
+中位数，RTX 6000D：
+
+| 一个相机 | `splitspace` 0.3.0 | `splitspace` 0.3.2 | `optix` |
+| --- | ---: | ---: | ---: |
+| 1024 个 env，64x64，本任务 | 7.2 ms | 1.7 ms | 0.45 ms |
+| 128 个 env，64x64 | 1.5 ms | 0.29 ms | 0.15 ms |
+| 1024 个 env，128x128 | 7.2 ms | 2.3 ms | 1.3 ms |
+| 1024 个 env，256x256 | 9.8 ms | 3.4 ms | 4.3 ms |
+
+在只能运行 `splitspace` 的 RTX 4090 上，同一循环在 64x64 下从 7.2 ms 降到 1.9 ms，128x128 下
+从 7.4 ms 降到 2.6 ms，256x256 下在 0.3.2 下从 10.1 ms 降到 3.7 ms（各版本分别在两台同型号
+GPU 的主机上测得）。一个渲染 1024 张 256x256 图像的 `splitspace` 渲染器占用 2.4 GB 的 torch 分配量，原来
+是 6.3 GB。训练循环里的收益没有这么大，因为渲染只是控制步的一部分。每次迭代的采样在特权
+critic 上为 `splitspace` 140 ms 到 149 ms、`optix` 105 ms 到 140 ms，纯像素上为 120 ms 到
+144 ms 对 106 ms 到 140 ms；`splitspace` 0.3.0 为 166 ms 到 186 ms 和 166 ms 到 201 ms。在
+RTX 4090 上，特权 critic 每次迭代的采样从 169 ms 到 187 ms 降到 136 ms 到 142 ms。
+
+每个 owner、每个后端各 5 个 seed，在 RTX 6000D 上用 uniraster 0.3.1 各训练一次，默认预算和
+停止规则；训练进程指整条 `train` 命令。随后每个 run 的最后一个 checkpoint 分别用训练它的后端的图像和另一个后端的
+图像评估（1024 个 env x 210 步，确定性动作）：
+
+| Owner | Seed | 后端 | 停止于迭代 | 训练进程 | 地面起点成功率，自己的图像 | 地面起点成功率，另一个后端的图像 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 特权 critic | 1 | `splitspace` | 75 | 28 s | 100.00 % | 100.00 % |
+| 特权 critic | 1 | `optix` | 50 | 21 s | 100.00 % | 100.00 % |
+| 特权 critic | 2 | `splitspace` | 50 | 19 s | 99.92 % | 99.89 % |
+| 特权 critic | 2 | `optix` | 75 | 25 s | 100.00 % | 100.00 % |
+| 特权 critic | 3 | `splitspace` | 100 | 31 s | 99.99 % | 99.99 % |
+| 特权 critic | 3 | `optix` | 147 (cap) | 40 s | 79.79 % | 77.19 % |
+| 特权 critic | 4 | `splitspace` | 75 | 26 s | 100.00 % | 100.00 % |
+| 特权 critic | 4 | `optix` | 100 | 29 s | 99.95 % | 100.00 % |
+| 特权 critic | 5 | `splitspace` | 75 | 23 s | 100.00 % | 100.00 % |
+| 特权 critic | 5 | `optix` | 75 | 24 s | 99.99 % | 100.00 % |
+| 纯像素 | 1 | `splitspace` | 125 | 62 s | 99.94 % | 99.92 % |
+| 纯像素 | 1 | `optix` | 100 | 52 s | 99.93 % | 99.87 % |
+| 纯像素 | 2 | `splitspace` | 147 (cap) | 80 s | 81.41 % | 79.70 % |
+| 纯像素 | 2 | `optix` | 147 (cap) | 78 s | 99.89 % | 99.81 % |
+| 纯像素 | 3 | `splitspace` | 125 | 61 s | 100.00 % | 100.00 % |
+| 纯像素 | 3 | `optix` | 147 (cap) | 69 s | 0.39 % | 0.20 % |
+| 纯像素 | 4 | `splitspace` | 100 | 53 s | 99.97 % | 99.94 % |
+| 纯像素 | 4 | `optix` | 147 (cap) | 73 s | 99.91 % | 99.97 % |
+| 纯像素 | 5 | `splitspace` | 147 (cap) | 70 s | 99.68 % | 99.18 % |
+| 纯像素 | 5 | `optix` | 100 | 53 s | 99.94 % | 99.98 % |
+
+特权 critic 用 `splitspace` 五次全过（19 s 到 31 s），用 `optix` 五次中四次通过（21 s 到 29 s；
+第五次在最后一次探测上为 1.44 %，跑到上限时为 79.79 %）。纯像素用 `splitspace` 五次中三次
+通过（53 s 到 62 s），用 `optix` 两次通过（52 s 和 53 s）；跑到上限的其余几次最终在
+`splitspace` 下为 99.68 % 和 81.41 %，在 `optix` 下为 99.89 %、99.91 % 和 0.39 %。两个后端在
+训练循环里已经接近：通过的 `splitspace` 训练与通过的 `optix` 训练用时相当。在自己图像上达到
+99 % 的十七次训练，换到另一个后端的图像上最多损失 0.50 个百分点。0.3.0 下同样的二十次训练
+是：特权 critic 五次全过对四次通过，纯像素两个后端都是两次通过，而且策略不能跨后端：十次
+`optix` 训练只有一次在 `splitspace` 图像上仍高于 95 %，而学会了的九次 `splitspace` 训练有七次
+在 `optix` 图像上高于 95 %。
+
+`env.observations` 属于 sim2sim 契约，所以 `uv run eval` 在构建环境之前先比对 run 与 override。
+用 `optix` 训练的 run 带同一条 override 即可评估；override 写的是 `splitspace` 或者没有带
+override 时，评估以 `CrossBackendIncompatibleError` 拒绝。`training.sim2sim_strict=false` 把
+拒绝变成警告，上表最后一列就是这样测的。用“命令”一节的这两条命令再训练一次特权 critic
+（`optix`），第 100 次迭代通过，用时 32 s，带同一条 override 评估为 99.87 %。
+
 ## 吞吐
 
 每个 GPU 一个训练进程，不渲染视频；只为策略输入渲染 64x64 相机图像。
@@ -339,6 +479,9 @@ RTX 4090 视觉孪生的两行是当前的编码器；其余三行在编码器�
 0.44 s。改动之前，视觉孪生的训练跑完 10M env steps 用时 732 到 741 s，吞吐为 13,524 到
 13,696 env steps/s，每次迭代 0.26 s / 0.49 s。在反向上，梯度与此前编码器的梯度相差约
 1e-6（相对），这与同一编码器两次运行之间的差相当：cuDNN 的卷积反向不是逐位可复现的。
+
+本仓库锁定的 uniraster 0.3.1 和 0.3.2 把 RTX 4090 上特权 critic 的每次迭代采样降到 0.14 s
+（上表最后一行为 0.18 s，0.3.0 为 0.17 s 到 0.19 s）。
 
 开启 TF32 矩阵乘没有带来收益。RTX 4090 上使用 Menagerie 网格时吞吐为 8,175，对比 7,995 与
 8,115 env steps/s；RTX 6000D 上使用 Menagerie 网格时为 10,649，对比 10,893；RTX 4090 上使用视觉

@@ -134,7 +134,14 @@ ray = ["uniray[warp]~=0.3.0"]
 # namespace are both `uniraster`. unisim-core 2.11.0 declares the plugin
 # identity `available`, so the renderer seam dispatches it through
 # `unisim.create_batch_renderer`.
-render = ["uniraster~=0.3.0"]
+render = ["uniraster~=0.3.2"]
+# The OptiX backend of that renderer, selected per camera term with
+# `renderer_options: {backend: optix}`. `warp-optix` ships wheels for CPython 3.12+
+# on Linux x86-64 and aarch64 (and a Windows wheel that this repository neither locks
+# nor tests), so the marker keeps the macOS and the Python 3.11 resolutions without it;
+# the ROCm profile is NVIDIA-free and does not declare it. The backend is built against
+# OptiX 9.1 and needs an NVIDIA GPU with an R590 driver or later.
+optix = ["uniraster[optix]~=0.3.2 ; python_version >= '3.12' and sys_platform == 'linux'"]
 # The merged RL/training stack (unilab.rl) needs these optional packages;
 # `pip install unilab` stays a lightweight env without them. Single extra on
 # purpose: APPO/SAC/FlashSAC/off-policy share these; only PPO (rsl-rl) is

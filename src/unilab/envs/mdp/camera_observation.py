@@ -74,7 +74,9 @@ class CameraImage(ManagerTermBase):
       plugin that is not installed raises ``OptionalDependencyError``.
     - ``renderer_options`` (``{}``): extra keyword arguments of the renderer
       factory; ``num_envs``, ``num_cameras``, ``width`` and ``height`` are
-      owned by the term.
+      owned by the term. ``uniraster`` takes ``backend`` here: ``"splitspace"``,
+      its CUDA rasterizer and the default, or ``"optix"``, which needs the
+      ``optix`` extra of this package.
     - ``reset_render_max_envs`` (``None``): size of a second renderer that
       serves the reset boundary, with at most ``num_envs - 1`` rows. Every
       per-step read renders all rows. When ``reset`` selected at most that many

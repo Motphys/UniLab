@@ -3311,6 +3311,17 @@ wheels = [
 ]
 
 [[package]]
+name = "pyoptix"
+version = "9.1.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/d6/6e24184e59e42e3bd8b0a43473e94866d1c9967119bc162a2f33fe5fead4/pyoptix-9.1.5.tar.gz", hash = "sha256:31785294f332505883c208f027e2004e5e0773f91736d09f7b389e38fafd80a6", size = 8942927, upload-time = "2026-12-07T18:51:08.298Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/df/24/cbf8ff81a0e220f2ffadd037c99527b1834e489936aba6ff2620be647051/pyoptix-9.1.5-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:da653fc6f350b959d2bd282304a5a64622678a33faaac304b8369225fffddc5d", size = 374686, upload-time = "2026-12-07T18:51:03.113Z" },
+    { url = "https://files.pythonhosted.org/packages/74/70/da2cd0212a479dc82cafb4d88a44d0a0d1d2aea656f7ac14696a60237530/pyoptix-9.1.5-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2ba67e8f47115ed417047282b7f7c17c8191fdf5d495332455203f2d788e8913", size = 384657, upload-time = "2026-12-07T18:51:04.7Z" },
+    { url = "https://files.pythonhosted.org/packages/68/77/34be6e5adc0695f07bd58ef1124f5d747941026d0747c4a36557d7af2ae6/pyoptix-9.1.5-cp312-abi3-win_amd64.whl", hash = "sha256:77203d1af3d5faeeedb1070a687ab4cf899744b5c2c6f2a53f1d38e14b01f834", size = 231318, upload-time = "2026-12-07T18:51:06.371Z" },
+]
+
+[[package]]
 name = "pyparsing"
 version = "3.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -4455,6 +4466,9 @@ newton = [
     { name = "warp-lang", version = "1.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "warp-lang", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
 ]
+optix = [
+    { name = "uniraster", extra = ["optix"], marker = "(python_full_version >= '3.12' and sys_platform == 'linux') or (python_full_version < '3.12' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (python_full_version < '3.12' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (python_full_version < '3.12' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (python_full_version < '3.12' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
+]
 ray = [
     { name = "uniray", extra = ["warp"] },
 ]
@@ -4522,7 +4536,8 @@ requires-dist = [
     { name = "tqdm" },
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
-    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.0" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.2" },
+    { name = "uniraster", extras = ["optix"], marker = "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'optix'", specifier = "~=0.3.2" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "~=0.3.0" },
     { name = "unisim-core", specifier = "~=2.11.0" },
     { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.11.0" },
@@ -4533,7 +4548,7 @@ requires-dist = [
     { name = "warp-lang", marker = "extra == 'mjwarp'", specifier = ">=1.15" },
     { name = "warp-lang", marker = "extra == 'newton'", specifier = ">=1.16.0" },
 ]
-provides-extras = ["drake", "mujoco", "mjwarp", "newton", "motrix", "mtxwarp", "genesis", "superdex", "ray", "render", "unirl"]
+provides-extras = ["drake", "mujoco", "mjwarp", "newton", "motrix", "mtxwarp", "genesis", "superdex", "ray", "render", "optix", "unirl"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -4548,7 +4563,7 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "uniraster"
-version = "0.3.0"
+version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -4556,11 +4571,16 @@ dependencies = [
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download-r2.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/05/897f3e9a38c98e65fa5eb7cb8d0d713d24495a21dd226f821be299554032/uniraster-0.3.0.tar.gz", hash = "sha256:dea454975829288f3999fe6bf1da3271051a9e3d8fd7375ac41e029a25d087bc", size = 115391, upload-time = "2026-12-15T04:31:21.131Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/80/59fbbc69c5cc5225b0633ebe755cccefbd16339c05d2cb17faa4d146452f/uniraster-0.3.2.tar.gz", hash = "sha256:1dfd98bdf5cf380ffed29ac3a4dde6b24ca62974c71fe43259da8aeba1948ffa", size = 131595, upload-time = "2026-12-15T11:18:26.245Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/c1/bfcac491a9026cd36359c59ae9b1ab5a92a352be5fdb0d2cc125a1f89372/uniraster-0.3.0-py3-none-any.whl", hash = "sha256:fff1752f73043b8e5561dfd2bf4dda62d8c21475ab7ee7efd1e8512f9e4824f5", size = 113658, upload-time = "2026-12-15T04:31:16.588Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/81/4b31c7e769e2112a0dc3e5d7a82767bf6f39d4d3674d8c1b3bf3c985a391/uniraster-0.3.0-py3-none-macosx_11_0_universal2.whl", hash = "sha256:d830869934b3e8e5598a0a995a4ad1c9529bc83a7fc9ed89538085ac41764db9", size = 154134, upload-time = "2026-12-15T04:31:17.966Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/38/d76d11223ffc80baa68532851d83254c92163f4af7ee855caee2bc2870d4/uniraster-0.3.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a5b20599bbe8077586003080e9b99420f890c7f4ec3f9aceb44750f281597060", size = 892071, upload-time = "2026-12-15T04:31:19.377Z" },
+    { url = "https://files.pythonhosted.org/packages/65/61/f54da75ff407e8d515667e7a6e97b7508fcccc32bb6f68e1b21ba3fd7079/uniraster-0.3.2-py3-none-any.whl", hash = "sha256:0c54ad2da484ed5b29b2a8fc755dfa7d95cc7c1cb05e743931ebe48be6a57f3a", size = 128448, upload-time = "2026-12-15T11:18:22.627Z" },
+    { url = "https://files.pythonhosted.org/packages/71/92/7d26d1055756dfed710d7605fbc3e680b2e659a4f5d424eeb26eb2a98f88/uniraster-0.3.2-py3-none-macosx_11_0_universal2.whl", hash = "sha256:8a18fecc3a4afa30a8ecd6c5399e7fea2fdfe0555e30f73c2ec8a305ed52574d", size = 168927, upload-time = "2026-12-15T11:18:23.857Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/e5/a9ad249626e640bd4783bed6fb430c2dff6d3d5adc8051ff2db9aabc8678/uniraster-0.3.2-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1f1f29189d983d29d90f1729c1caf42cb2992ed69254294b626e58165927fe7f", size = 2884037, upload-time = "2026-12-15T11:18:24.944Z" },
+]
+
+[package.optional-dependencies]
+optix = [
+    { name = "warp-optix", marker = "(python_full_version >= '3.12' and sys_platform == 'linux') or (python_full_version >= '3.12' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
 ]
 
 [[package]]
@@ -4815,6 +4835,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a6/a1/e11aa6898e8bbb6910e89fe31a3338fb2566f038912010875c072e6dafd1/warp_lang-1.17.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:47cd93636828dd16e55eeb4e77a0e3547b5fb0f383000a3d228629df68f28fd8", size = 164347636, upload-time = "2026-08-31T05:53:14.441Z" },
     { url = "https://files.pythonhosted.org/packages/6e/4f/a17b1f0ebfeabe37326f01afb6109961f20a0165c1258242f46d10a554f5/warp_lang-1.17.0-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:5051271048da956a8b94e2db9771ce60ce9591a3ac5bb49037f3d6812d1eea00", size = 172665443, upload-time = "2026-08-31T05:53:52.47Z" },
     { url = "https://files.pythonhosted.org/packages/ff/7a/36306a503085cbfc79c35a28e441c59dd1d8070d2dd65152345ebf2dfec2/warp_lang-1.17.0-py3-none-win_amd64.whl", hash = "sha256:ca35c82242a7553046f09023bbe56750b5c3d9af72625bd1a905a56d3189771d", size = 151236515, upload-time = "2026-08-31T05:54:27.944Z" },
+]
+
+[[package]]
+name = "warp-optix"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", marker = "(python_full_version >= '3.12' and sys_platform == 'linux') or (python_full_version >= '3.12' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
+    { name = "pyoptix", marker = "(python_full_version >= '3.12' and sys_platform == 'linux') or (python_full_version >= '3.12' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
+    { name = "warp-lang", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and sys_platform == 'linux') or (python_full_version >= '3.12' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'linux' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (sys_platform == 'win32' and extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d4/df/3c4f375cbc3a8ced0ceb4f3bc1640020cd16a93886e788c7ce491df895b3/warp_optix-0.4.0.tar.gz", hash = "sha256:03a7a004f198f8dc9fd873ca60df041ee02b64b61ce6a194cda5b36953ba9ccb", size = 1120459, upload-time = "2026-12-08T10:04:25.414Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/35/019d78eb13526f6a894e03815a9767ed7b9c262937c67b5b663e1f1a6d53/warp_optix-0.4.0-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4cca5c94225a3e168c34c8257c9820fcd33ff6a209183d70ad6426c8641f1b8f", size = 629640, upload-time = "2026-12-08T10:04:21.408Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/4f/5f7611182276acddc40da79f3663346670ba08fd07513c1efe9f4c38f3b7/warp_optix-0.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7b71582e63bb84ef772fd764eb0f0692c71b78aa6896a9290592b324d3c576a4", size = 656329, upload-time = "2026-12-08T10:04:22.969Z" },
+    { url = "https://files.pythonhosted.org/packages/57/9f/d66e8ce9929abd48de904030276368fcc29b26d74905cdbd45ec2c0d95b7/warp_optix-0.4.0-cp312-abi3-win_amd64.whl", hash = "sha256:cc5fcda959363377c60e9fa9657c0fbf4adc739266df25a1d7e4ec28b27c785d", size = 594321, upload-time = "2026-12-08T10:04:24.243Z" },
 ]
 
 [[package]]
