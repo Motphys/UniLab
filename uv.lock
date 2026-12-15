@@ -4536,8 +4536,8 @@ requires-dist = [
     { name = "tqdm" },
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
-    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.0" },
-    { name = "uniraster", extras = ["optix"], marker = "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'optix'", specifier = "~=0.3.0" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.1" },
+    { name = "uniraster", extras = ["optix"], marker = "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'optix'", specifier = "~=0.3.1" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "~=0.3.0" },
     { name = "unisim-core", specifier = "~=2.11.0" },
     { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.11.0" },
@@ -4563,7 +4563,7 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "uniraster"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -4571,11 +4571,11 @@ dependencies = [
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download-r2.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/05/897f3e9a38c98e65fa5eb7cb8d0d713d24495a21dd226f821be299554032/uniraster-0.3.0.tar.gz", hash = "sha256:dea454975829288f3999fe6bf1da3271051a9e3d8fd7375ac41e029a25d087bc", size = 115391, upload-time = "2026-12-15T04:31:21.131Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/46/bb30239d2713883cf74ec89004f0ab5e9fe96432e2d3d7fa39f94aeb427b/uniraster-0.3.1.tar.gz", hash = "sha256:889a7cad5fd07cd1087aabe1877d3b7a2d00281f7c2079d74b6769873be35985", size = 131018, upload-time = "2026-12-15T07:42:27.543Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/c1/bfcac491a9026cd36359c59ae9b1ab5a92a352be5fdb0d2cc125a1f89372/uniraster-0.3.0-py3-none-any.whl", hash = "sha256:fff1752f73043b8e5561dfd2bf4dda62d8c21475ab7ee7efd1e8512f9e4824f5", size = 113658, upload-time = "2026-12-15T04:31:16.588Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/81/4b31c7e769e2112a0dc3e5d7a82767bf6f39d4d3674d8c1b3bf3c985a391/uniraster-0.3.0-py3-none-macosx_11_0_universal2.whl", hash = "sha256:d830869934b3e8e5598a0a995a4ad1c9529bc83a7fc9ed89538085ac41764db9", size = 154134, upload-time = "2026-12-15T04:31:17.966Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/38/d76d11223ffc80baa68532851d83254c92163f4af7ee855caee2bc2870d4/uniraster-0.3.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a5b20599bbe8077586003080e9b99420f890c7f4ec3f9aceb44750f281597060", size = 892071, upload-time = "2026-12-15T04:31:19.377Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/73/d89447b899b6fa698dd31363d90b9ae0da9d1f544ee3debda2d72783c52e/uniraster-0.3.1-py3-none-any.whl", hash = "sha256:ece7938cac37e80aa37105b2612331ba38fdf20d5f936ee529ba5e07ffc86eb5", size = 128406, upload-time = "2026-12-15T07:42:23.603Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/1c/d94194391697ba6ba7a675afc3736babab060a5745bff51026455e5a3593/uniraster-0.3.1-py3-none-macosx_11_0_universal2.whl", hash = "sha256:20f40a915c16eef1ee0b04a32f86e733fc981544ae64e1e24fc448a52bb30fa7", size = 168887, upload-time = "2026-12-15T07:42:24.773Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/65/3af4a71fa65ed54437abbeba9029da3dc60e84f0a40c32f2c6dad0e4b3bc/uniraster-0.3.1-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5dad66e4b6a80a893159bac01ddf199830ef12e261bfbd0eb8f633470c997404", size = 2864338, upload-time = "2026-12-15T07:42:26.255Z" },
 ]
 
 [package.optional-dependencies]
