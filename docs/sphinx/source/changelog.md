@@ -184,6 +184,20 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
+- Fixed the README quick-start backend workflow: the `mjwarp` extra now pins
+  `mujoco~=4.1.0` so switching from `newton` (MuJoCo 3.11) no longer crashes
+  `mujoco-warp 4.1` on missing enums or corrupts `mujoco._specs`; off-policy
+  multi-GPU launches reject more `CUDA_VISIBLE_DEVICES` entries than visible
+  GPUs with a clear error; and the Motrix, Newton, and Genesis `eval` examples
+  document or avoid headless rendering pitfalls
+  ([#2739](https://github.com/Motphys/UniLab/pull/2739)).
+- 修复 README 快速开始的后端工作流：`mjwarp` extra 现在固定
+  `mujoco~=4.1.0`，从 `newton`（MuJoCo 3.11）切换后不再因枚举缺失崩溃或损坏
+  `mujoco._specs`；off-policy 多卡启动在 `CUDA_VISIBLE_DEVICES` 条目数超过可见
+  GPU 数时直接给出清晰报错；Motrix、Newton 和 Genesis 的 `eval` 示例也修正或
+  说明了无头渲染下的注意事项
+  （[#2739](https://github.com/Motphys/UniLab/pull/2739)）。
+
 - Fixed `Entity.bind_geom_friction_write()` warning on read-only NumPy geom IDs
   ([#2565](https://github.com/Motphys/UniLab/issues/2565)).
 - 修复 `Entity.bind_geom_friction_write()` 接收只读 NumPy 几何体索引时的警告
