@@ -127,6 +127,31 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   但加在本 owner 高斯分布上的限制不是那种分布：使用它时三个 seed 中有两个在最终
   checkpoint 上达到至少 99.66 % 的地面起点成功率，第三个没有学会
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added the `optix` extra for the OptiX backend of `mdp.CameraImage`.
+  `uv sync --extra optix` installs `uniraster[optix]~=0.3.0` for Linux on
+  Python 3.12 or newer; `uv.lock` pins `warp-optix` 0.4.0 and `pyoptix`
+  9.1.5, and the ROCm profile does not declare the extra.
+  `renderer_options: {backend: optix}` on the camera term selects that
+  backend, where uniraster defaults to its `splitspace` CUDA rasterizer. The
+  backend is built against OptiX 9.1 and needs an NVIDIA R590 driver or later.
+  No owner changes: `env.observations` belongs to the sim2sim contract, so the
+  switch takes Hydra's append form,
+  `+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`,
+  and a run trained with it plays with the same override. The two backends do
+  not render the same image (on the Franka pick-cube scene `optix` draws the
+  background and the floor darker), and `optix` renders 1024 64x64 images in
+  0.45 ms against 7.2 ms in a tight loop; the Franka pick-cube task page has
+  the comparison.
+- 新增 `optix` extra，用于 `mdp.CameraImage` 的 OptiX 后端。`uv sync --extra optix`
+  在 Linux、Python 3.12 及以上安装 `uniraster[optix]~=0.3.0`；`uv.lock` 钉定
+  `warp-optix` 0.4.0 与 `pyoptix` 9.1.5，ROCm profile 不声明该 extra。在相机 term 上
+  设置 `renderer_options: {backend: optix}` 即选择该后端，uniraster 的默认值是其
+  `splitspace` CUDA 光栅化器。该后端基于 OptiX 9.1 构建，需要 NVIDIA R590 及以上的
+  驱动。owner 不变：`env.observations` 属于 sim2sim 契约，因此切换使用 Hydra 的追加
+  形式 `+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`，
+  这样训练的 run 回放时带同一条 override。两个后端渲染的图像不同（在 Franka 取方块
+  场景上 `optix` 把背景和地面画得更暗），`optix` 在紧循环里渲染 1024 张 64x64 图像
+  用时 0.45 ms，`splitspace` 为 7.2 ms；对比见 Franka 取方块任务页。
 
 ### Removed / 移除
 

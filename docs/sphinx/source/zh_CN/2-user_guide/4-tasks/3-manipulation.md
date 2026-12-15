@@ -75,6 +75,16 @@ uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode
   --load-run -1 +env.actions.arm.tip_action_limit=1.0 \
   training.play_env_num=1024 training.play_steps=210
 
+# 用 uniraster 的 OptiX 后端代替 SplitSpace 光栅化器训练（见“uniraster 的 OptiX
+# 后端”）。该后端需要 UniLab 的 `optix` extra、NVIDIA GPU 和 R590 及以上的驱动。
+# `env.observations` 属于 sim2sim 契约，因此这样训练的 run 回放时要带同一条 override。
+uv sync --extra mjwarp --extra optix
+uv run train --algo ppo --task franka_pick_cube_vision --sim mjwarp \
+  '+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}'
+uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --render-mode none \
+  --load-run -1 '+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}' \
+  training.play_env_num=1024 training.play_steps=210
+
 # 录制 16 个 env、200 步，输出到 checkpoint 旁的 play_video.mp4。
 uv run eval --algo ppo --task franka_pick_cube_vision --sim mjwarp --load-run -1 \
   training.play_env_num=16 training.play_steps=200
@@ -315,6 +325,93 @@ checkpoint 为 98.84 %。因此较早的 checkpoint 可能比最终 checkpoint �
 
 对该选项的预期：训练耗时与不限制时相同，成功的策略每次抓取需要约四倍的控制步，三个 seed 中有
 一个在 10M env steps 内没有学会抓取。因此 owner 保持动作无界。
+
+### uniraster 的 OptiX 后端
+
+uniraster 0.3.0 有两个后端：`splitspace` 是 CUDA 光栅化器，本文各 owner 默认使用它；`optix` 用
+NVIDIA OptiX 追踪相机光线。后者只差一条追加 override（见“命令”），需要本包的 `optix` extra、
+NVIDIA GPU 和 R590 及以上的驱动。上表所用的 RTX 4090 主机是 R580 驱动，无法加载该后端。因此
+下面的对比在一块 RTX 6000D（驱动 595.112.07）上进行，`splitspace` 的各次训练也包括在内，这些
+数值不能与上面的 RTX 4090 表格直接比较。作为参照，在 RTX 4090 主机上用 uniraster 0.3.0 跑的十次
+`splitspace` 训练与上表一致：特权 critic 五次全过，用时 28 s 到 43 s；纯像素五次中三次通过，
+用时 55 s 到 88 s，另外两次跑到上限，最终为 97.51 % 和 99.96 %。
+
+```{figure} /_static/images/uniraster_optix_franka.png
+:alt: 同一组位姿下八个 env 的 front 相机图像，分别由 uniraster 的 splitspace 后端和 optix 后端渲染，下方为绝对差
+:width: 100%
+
+1024 个 env 中八个 env 的 `front` 相机在同一组位姿下的图像，取自特权 critic 训练 8 次迭代之后，
+按任务的 64x64 用最近邻放大 4 倍：`splitspace`、`optix`，以及放大两倍的绝对差，像素越暗差值越大。
+```
+
+两个后端各自对场景着色，渲染出的图像并不相同：`optix` 把背景和地面画得更暗，机械臂也略暗一些。
+在该次渲染的全部 1024 个 env 上，99.76 % 的 RGB 值相差超过 2/255，在 0 到 1 的尺度上平均绝对差为
+0.204，99.95 % 的像素在 `optix` 下更暗。平均颜色在 `splitspace` 下为 (0.60, 0.71, 0.78)，在
+`optix` 下为 (0.38, 0.51, 0.60)。深度是一致的：两个后端的均值都是 0.66992 m，相差超过 1 cm 的
+像素占 0.008 %。同一组位姿再渲染一次，`optix` 逐位相同，`splitspace` 在 420 万个像素中有 8 个
+不同。
+
+RTX 6000D 上的渲染时间：同一组位姿一次接一次地渲染，每次用 CUDA event 计时，预热 10 次后取
+100 次的中位数：
+
+| 一个相机 | `splitspace` | `optix` |
+| --- | ---: | ---: |
+| 1024 个 env，64x64，本任务 | 7.2 ms | 0.45 ms |
+| 128 个 env，64x64 | 1.5 ms | 0.15 ms |
+| 1024 个 env，128x128 | 7.2 ms | 1.3 ms |
+| 1024 个 env，256x256 | 9.8 ms | 4.4 ms |
+
+多建一个渲染器占用的显存也更少：在 128x128 下，新建一个 `splitspace` 渲染器使 torch 分配量增加
+2.8 GB，`optix` 为 128 MB。训练循环里的收益没有这个比例大，因为渲染只是控制步的一部分。特权
+critic 每次迭代的采样在 `optix` 下为 128 ms 到 132 ms，`splitspace` 下为 166 ms 到 186 ms；纯像素
+为 128 ms 到 140 ms 对 166 ms 到 201 ms。一次完整迭代为 220 ms 对 260 ms 到 285 ms，以及 420 ms
+到 440 ms 对 460 ms 到 490 ms。
+
+每个 owner、每个后端各 5 个 seed，各训练一次，默认预算和停止规则；训练进程指整条 `train`
+命令。随后每个 run 的最后一个 checkpoint 分别用训练它的后端的图像和另一个后端的图像评估
+（1024 个 env x 210 步，确定性动作）：
+
+| Owner | Seed | 后端 | 停止于迭代 | 训练进程 | 地面起点成功率，自己的图像 | 地面起点成功率，另一个后端的图像 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 特权 critic | 1 | `splitspace` | 75 | 27 s | 100.00 % | 97.50 % |
+| 特权 critic | 1 | `optix` | 50 | 17 s | 100.00 % | 59.74 % |
+| 特权 critic | 2 | `splitspace` | 100 | 35 s | 99.99 % | 99.99 % |
+| 特权 critic | 2 | `optix` | 75 | 25 s | 100.00 % | 88.83 % |
+| 特权 critic | 3 | `splitspace` | 100 | 34 s | 100.00 % | 95.34 % |
+| 特权 critic | 3 | `optix` | 147 (cap) | 36 s | 82.67 % | 0.00 % |
+| 特权 critic | 4 | `splitspace` | 75 | 31 s | 100.00 % | 99.13 % |
+| 特权 critic | 4 | `optix` | 50 | 17 s | 100.00 % | 100.00 % |
+| 特权 critic | 5 | `splitspace` | 125 | 40 s | 100.00 % | 99.89 % |
+| 特权 critic | 5 | `optix` | 75 | 25 s | 99.99 % | 26.39 % |
+| 纯像素 | 1 | `splitspace` | 100 | 56 s | 100.00 % | 99.11 % |
+| 纯像素 | 1 | `optix` | 147 (cap) | 70 s | 100.00 % | 75.45 % |
+| 纯像素 | 2 | `splitspace` | 147 (cap) | 84 s | 99.98 % | 76.05 % |
+| 纯像素 | 2 | `optix` | 147 (cap) | 71 s | 100.00 % | 80.31 % |
+| 纯像素 | 3 | `splitspace` | 147 (cap) | 78 s | 0.00 % | 0.00 % |
+| 纯像素 | 3 | `optix` | 100 | 50 s | 99.96 % | 9.89 % |
+| 纯像素 | 4 | `splitspace` | 125 | 73 s | 100.00 % | 98.49 % |
+| 纯像素 | 4 | `optix` | 147 (cap) | 72 s | 99.92 % | 36.73 % |
+| 纯像素 | 5 | `splitspace` | 147 (cap) | 80 s | 98.97 % | 74.80 % |
+| 纯像素 | 5 | `optix` | 50 | 29 s | 99.99 % | 49.10 % |
+
+特权 critic 用 `splitspace` 五次全过，用 `optix` 五次中四次通过。通过的 `optix` 训练用时 17 s 到
+25 s，停在第 50 和 75 次迭代；`splitspace` 训练用时 27 s 到 40 s，停在第 75 到 125 次。第五个
+`optix` seed 在前三次探测上为 0.00 %，第 125 次为 0.10 %，跑到上限时为 82.67 %。纯像素下，两个
+后端各有两个 seed 通过。跑到上限的三个 `optix` seed 在最后一次探测（第 125 次迭代）上为
+98.76 %、95.89 % 和 95.92 %，在最终 checkpoint 上为 99.92 % 到 100.00 %：它们在该探测之后上限
+留出的 21 次迭代内越过了标准。跑到上限的三个 `splitspace` seed 最终为 99.98 %、0.00 % 和
+98.97 %。
+
+换到另一个后端的图像上，策略就不是原来的策略了。学会了的九次 `splitspace` 训练在 `optix` 图像
+上保持在 74.80 % 到 99.99 %，其中七次至少 95 %。十次 `optix` 训练在 `splitspace` 图像上为
+0.00 % 到 100.00 %，只有一次高于 95 %，那个 0.00 % 是最终停在 82.67 % 的那次。本文不解释这一
+损失为什么是单边的；结论是 checkpoint 属于训练它的那个后端。
+
+`env.observations` 属于 sim2sim 契约，所以 `uv run eval` 在构建环境之前先比对 run 与 override。
+用 `optix` 训练的 run 带同一条 override 即可评估；override 写的是 `splitspace` 或者没有带
+override 时，评估以 `CrossBackendIncompatibleError` 拒绝。`training.sim2sim_strict=false` 把
+拒绝变成警告，上表最后一列就是这样测的。用“命令”一节的这两条命令再训练一次特权 critic
+（`optix`），第 75 次迭代通过，用时 23 s，其 checkpoint 的表现与本节所述一致。
 
 ## 吞吐
 
