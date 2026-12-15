@@ -96,7 +96,7 @@ def test_rl_dependency_group_is_default_in_both_profiles() -> None:
 
 def test_ray_optional_dependencies_use_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]~=0.2.1"]
+    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]~=0.3.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "ray" not in rocm_project["project"]["optional-dependencies"]
@@ -109,7 +109,7 @@ def test_ray_optional_dependencies_use_published_packages() -> None:
 
 def test_render_optional_dependency_uses_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.2.0"]
+    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.3.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "render" not in rocm_project["project"]["optional-dependencies"]
