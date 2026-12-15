@@ -77,6 +77,14 @@ def test_rocm_profile_publishes_genesis_extra() -> None:
         assert extras["genesis"] == ["genesis-world==1.3.3"]
 
 
+def test_mjwarp_extra_pins_mujoco_41_line() -> None:
+    # mujoco-warp 4.1 pulls mujoco-core only; without an explicit mujoco pin,
+    # switching from the newton extra keeps monolithic mujoco 3.11 installed.
+    project = _project(ROOT / "pyproject.toml")
+    extras = project["project"]["optional-dependencies"]
+    assert extras["mjwarp"] == ["mujoco~=4.1.0", "mujoco-warp~=4.1.0", "warp-lang>=1.15"]
+
+
 def test_rl_dependency_group_is_default_in_both_profiles() -> None:
     # The `rl` default group keeps the unirl training deps installed on every
     # `uv sync --extra <backend>`, in both the CUDA and ROCm profiles.
@@ -88,7 +96,7 @@ def test_rl_dependency_group_is_default_in_both_profiles() -> None:
 
 def test_ray_optional_dependencies_use_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]~=0.2.1"]
+    assert default_project["project"]["optional-dependencies"]["ray"] == ["uniray[warp]~=0.3.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "ray" not in rocm_project["project"]["optional-dependencies"]
@@ -101,7 +109,7 @@ def test_ray_optional_dependencies_use_published_packages() -> None:
 
 def test_render_optional_dependency_uses_published_packages() -> None:
     default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.2.0"]
+    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.3.0"]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
     assert "render" not in rocm_project["project"]["optional-dependencies"]

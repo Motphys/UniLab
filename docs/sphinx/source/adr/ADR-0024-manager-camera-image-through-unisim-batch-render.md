@@ -41,7 +41,8 @@ RGB-D；场景与相机来自 `SimBackend.get_render_scene_description` 与
 
 渲染器插件的安装状态也不统一：UniSim manifest 把 `uniraster` 声明为
 `planned`，`unisim.create_batch_renderer("uniraster")` 在包已安装时仍然拒绝，
-只有插件包自己的 `create_batch_renderer` 入口可用。
+只有插件包自己的 `create_batch_renderer` 入口可用。（2026-12-15 更新：
+unisim-core 2.11.0 起该身份为 `available`，见 Decision 的渲染器接缝。）
 
 ## Decision
 
@@ -62,7 +63,11 @@ RGB-D；场景与相机来自 `SimBackend.get_render_scene_description` 与
   `unisim.create_batch_renderer`；UniSim 仅声明（`planned`）的插件走其包内
   `create_batch_renderer` 入口；包缺失或包内没有入口时抛出
   `OptionalDependencyError`。UniLab 不探测 backend 私有方法，也不复制插件内部
-  实现。
+  实现。（2026-12-15 追加：unisim-core 2.11.0 把 `uniraster` 标为
+  `available`，UniLab 的依赖随之升到 `unisim-core~=2.11.0` 与
+  `uniraster~=0.3.0`，接缝因此走 `unisim.create_batch_renderer`，由 UniSim
+  在构造插件前校验它声明的 `UNISIM_PERCEPTION_CONTRACT_VERSION`。按状态分派
+  的接缝不变；`planned` 分支当前没有已声明的身份。）
 - 观测组形状不变。图像以 row-major `(height, width, channels)` 展平进
   `(num_envs, dim)` 的 group，`history_length > 1` 由 `ObservationManager` 的
   term 历史缓冲区堆叠。term 通过 `image_shape` 声明单帧的

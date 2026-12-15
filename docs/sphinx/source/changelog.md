@@ -200,6 +200,21 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
+- Fixed the README quick-start backend workflow: the `mjwarp` extra now pins
+  `mujoco~=4.1.0` so switching from `newton` (MuJoCo 3.11) no longer crashes
+  `mujoco-warp 4.1` on missing enums or corrupts `mujoco._specs`; off-policy
+  multi-GPU launches reject more `CUDA_VISIBLE_DEVICES` entries than visible
+  GPUs with a clear error; and the Motrix, Newton, and Genesis `eval` examples
+  document or avoid headless rendering pitfalls
+  ([#2739](https://github.com/Motphys/UniLab/pull/2739),
+  [unilabsim/unisim#635](https://github.com/unilabsim/unisim/issues/635)).
+- 修复 README 快速开始的后端工作流：`mjwarp` extra 现在固定
+  `mujoco~=4.1.0`，从 `newton`（MuJoCo 3.11）切换后不再因枚举缺失崩溃或损坏
+  `mujoco._specs`；off-policy 多卡启动在 `CUDA_VISIBLE_DEVICES` 条目数超过可见
+  GPU 数时直接给出清晰报错；Motrix、Newton 和 Genesis 的 `eval` 示例也修正或
+  说明了无头渲染下的注意事项
+  （[#2739](https://github.com/Motphys/UniLab/pull/2739)）。
+
 - Fixed `Entity.bind_geom_friction_write()` warning on read-only NumPy geom IDs
   ([#2565](https://github.com/Motphys/UniLab/issues/2565)).
 - 修复 `Entity.bind_geom_friction_write()` 接收只读 NumPy 几何体索引时的警告
@@ -403,6 +418,50 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   继续安装 lock 钉定的版本，只有重新 resolve lock 才会在范围内移动。ROCm
   profile 不声明这两个 extra，因此 `uv.rocm.lock` 不变
   （[#2736](https://github.com/Motphys/UniLab/pull/2736)）。
+- Moved the published perception stack to the UniSim perception co-design
+  release. `unisim-core~=2.11.0` (was `~=2.10.1`) in both dependency tracks
+  (base, `motrix`, `mtxwarp`, and `superdex` extras in the default profile;
+  base and `motrix` in the ROCm profile), `ray` requires
+  `uniray[warp]~=0.3.0` (was `~=0.2.1`), and `render` requires
+  `uniraster~=0.3.0` (was `~=0.2.0`). `uv.lock` pins 2.11.0 and the two
+  0.3.0 releases; `uv.rocm.lock` pins 2.11.0. unisim-core 2.11.0 declares
+  the `uniraster` plugin identity `available` (unilabsim/unisim#632), so
+  `mdp.CameraImage` now reaches the renderer through
+  `unisim.create_batch_renderer`, which refuses a plugin built against
+  another perception contract version; the status-based renderer seam and
+  every other line of UniLab runtime code are unchanged, and `RayScan` and
+  `CameraImage` keep assembling body poses from the Manager packed read plan
+  instead of the new UniSim body-pose plane. One unit test that builds a
+  `MotrixBackend` by hand follows the 2.11.0 `get_body_ids()`, which
+  resolves a name through the public link-name map before the model lookup.
+  uniray 0.3.0 adds an opt-in NVIDIA OptiX ray-casting backend with a
+  prebuilt manylinux wheel and delegates its MuJoCo, MJWarp, and Motrix scene
+  builders to the public UniSim projections (unilabsim/uniray `v0.3.0`);
+  uniraster 0.3.0 adds an opt-in `backend="optix"` batch renderer through
+  its `optix` extra (Python 3.12+) and moves a fixed camera with its
+  `env_origins`, so an environment that renders at a non-zero origin now sees
+  the scene its origin places it in; renders at the zero origin are unchanged
+  (unilabsim/uniraster `v0.3.0`).
+  将已发布的感知栈升级到 UniSim perception co-design 版本。两条依赖轨道
+  （默认 profile 的 base、`motrix`、`mtxwarp`、`superdex` extras；ROCm
+  profile 的 base 与 `motrix`）中的 `unisim-core~=2.11.0`（原为
+  `~=2.10.1`），`ray` extra 要求 `uniray[warp]~=0.3.0`（原为 `~=0.2.1`），
+  `render` extra 要求 `uniraster~=0.3.0`（原为 `~=0.2.0`）。`uv.lock`
+  钉定 2.11.0 与两个 0.3.0 版本，`uv.rocm.lock` 钉定 2.11.0。unisim-core
+  2.11.0 把 `uniraster` 插件标识声明为 `available`（unilabsim/unisim#632），
+  因此 `mdp.CameraImage` 现在通过 `unisim.create_batch_renderer` 获取渲染器，
+  由它拒绝基于其他 perception 契约版本构建的插件；按状态分派的渲染器接缝
+  与 UniLab 运行时代码的其余部分不变，`RayScan` 与 `CameraImage` 仍从
+  Manager 打包 read plan 汇总 body 位姿，没有改用 UniSim 新的 body-pose
+  plane。一个手工构造 `MotrixBackend` 的单元测试跟随 2.11.0 的
+  `get_body_ids()`：它先查公开 link 名映射，再回退到模型查找。uniray
+  0.3.0 新增可选的 NVIDIA OptiX 光线投射后端与预编译的 manylinux wheel，
+  并把 MuJoCo、MJWarp、Motrix 的场景构建委托给 UniSim 公开投影
+  （unilabsim/uniray `v0.3.0`）；uniraster 0.3.0 通过 `optix` extra
+  （Python 3.12+）新增可选的 `backend="optix"` 批量渲染器，并让固定相机
+  随 `env_origins` 移动，因此在非零 origin 渲染的 env 现在看到的是其
+  origin 处的场景，零 origin 的渲染结果不变
+  （unilabsim/uniraster `v0.3.0`）。
 
 ### Fixed / 修复
 

@@ -90,8 +90,8 @@ uv run eval --algo sac --task g1_walk_flat --sim mujoco --render-mode viser
 
 # sim2sim
 #   motrixsim
-uv run --extra motrix eval --algo sac --task g1_walk_flat --sim motrix --render-mode interactive --load-run -1
-#   newton
+uv run --extra motrix eval --algo sac --task g1_walk_flat --sim motrix --load-run -1
+#   newton (native rendering needs a display or EGL; use --render-mode none on headless hosts)
 uv run --extra newton eval --algo sac --task g1_walk_flat --sim newton --load-run -1
 #   isaacgym
 bash scripts/tools/setup_isaacgym_env.sh
@@ -103,7 +103,8 @@ uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwa
 # Two GPUs
 CUDA_VISIBLE_DEVICES=0,1 \
   uv run --extra mjwarp train --algo flashsac --task g1_motion_tracking --sim mjwarp
-uv run --extra genesis eval --algo flashsac --task g1_motion_tracking --sim genesis --load-run -1
+# Avoids unilabsim/unisim#635 until a fixed unisim-core is pinned.
+uv run --extra genesis eval --algo flashsac --task g1_motion_tracking --sim genesis --load-run -1 training.play_env_num=1
 ```
 
 To use MPS, start one service per selected GPU before training, append

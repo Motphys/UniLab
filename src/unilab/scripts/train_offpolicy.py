@@ -671,6 +671,13 @@ def main(cfg: DictConfig) -> None:
     if world_size > 1:
         if rank == 0:
             selected_visible_entries(world_size=world_size)
+            device_count = torch.cuda.device_count()
+            if device_count < world_size:
+                raise RuntimeError(
+                    f"Requested {world_size} data-parallel ranks via CUDA_VISIBLE_DEVICES, "
+                    f"but only {device_count} CUDA device(s) are visible on this host. "
+                    "Select one entry per physical GPU."
+                )
         _export_inferred_dp_world_size(world_size)
     _prepare_rank_zero_dp_visibility(world_size)
     # Genesis/Quadrants binds the first CUDA_VISIBLE_DEVICES entry, and even
