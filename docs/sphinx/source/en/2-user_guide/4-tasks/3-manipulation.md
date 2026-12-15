@@ -204,6 +204,11 @@ evaluation and cap:
 "Speed-up" here divides the 420 s of the Playground statement below by the
 training process.
 
+With uniraster 0.3.1, the version this repository locks, the same two commands on the
+RTX 4090 took 17 s to 32 s in five of five seeds for the privileged critic, and 55 s
+to 91 s in three of five for pixels only. The other numbers of this page were measured
+before that version (see "uniraster's OptiX backend").
+
 Seed 7 passed at iteration 50, the first probe. Seeds 1 and 3 read 92.5 % and
 92.6 % on that screen and failed their confirmations; seeds 2, 4, 5, 6 and 8 read
 0.4 %, 81.0 % and 0.00 % three times. Seeds 1 to 4 and 8 passed at 75 or 100, seed
@@ -363,107 +368,145 @@ learn to pick within 10M env steps. The owner therefore keeps the actions unboun
 
 ### uniraster's OptiX backend
 
-uniraster 0.3.0 has two backends: `splitspace`, the CUDA rasterizer that the owners of
-this page use by default, and `optix`, which traces the camera rays with NVIDIA OptiX.
-The second is one append override away ("Commands") and needs the `optix` extra of this
-package, an NVIDIA GPU and an R590 driver or later. The RTX 4090 hosts behind the tables
-above run R580 drivers, on which the backend does not load. The comparison below
-therefore ran on one RTX 6000D with driver 595.112.07, the `splitspace` runs included,
-and its numbers are not comparable with the RTX 4090 tables above. As a reference,
-the ten `splitspace` runs of uniraster 0.3.0 on the RTX 4090 hosts read like those
-tables: five of five for the privileged critic in 28 s to 43 s, and three of five for
-pixels only in 55 s to 88 s, the other two ending at the cap with 97.51 % and 99.96 %.
+uniraster has two backends: `splitspace`, the CUDA rasterizer that the owners of this
+page use by default, and `optix`, which traces the camera rays with NVIDIA OptiX and
+arrived in 0.3.0. The second is one append override away ("Commands") and needs the
+`optix` extra of this package, an NVIDIA GPU and an R590 driver or later. The RTX 4090
+hosts behind the tables above run R580 drivers, on which the backend does not load, so
+the backend comparison below ran on one RTX 6000D with driver 595.112.07, the
+`splitspace` runs included, and is not comparable with the RTX 4090 tables above.
+Everything below is uniraster 0.3.1, the version this repository locks; the numbers of
+0.3.0 are quoted where the two differ.
+
+**The image changed in 0.3.1.** 0.3.1 rebuilt the `splitspace` rasterizer and aligned
+its shading and focal length with `optix`, so the default camera image of this task got
+darker: the mean colour over 1024 environments went from (0.60, 0.71, 0.78) in 0.3.0 to
+(0.38, 0.51, 0.60), the value `optix` had all along. A policy trained on the earlier
+image loses success on the new one. The ten checkpoints that the 0.3.0 runs of the two
+RTX 4090 hosts left, each evaluated once more under 0.3.0 and then under 0.3.1 (1024
+envs x 210 steps, deterministic actions, floor-start success):
+
+| Owner | Seed | Images of 0.3.0 | Images of 0.3.1 |
+| --- | --- | ---: | ---: |
+| Privileged critic | 1 | 100.00 % | 86.09 % |
+| Privileged critic | 2 | 100.00 % | 98.39 % |
+| Privileged critic | 3 | 100.00 % | 93.80 % |
+| Privileged critic | 4 | 100.00 % | 7.58 % |
+| Privileged critic | 5 | 100.00 % | 93.12 % |
+| Pixels only | 1 | 99.97 % | 91.78 % |
+| Pixels only | 2 | 97.41 % | 86.71 % |
+| Pixels only | 3 | 99.85 % | 55.16 % |
+| Pixels only | 4 | 99.98 % | 78.36 % |
+| Pixels only | 5 | 99.99 % | 91.39 % |
+
+The configuration is the same before and after, so the sim2sim contract does not see
+the change. Evaluate a vision checkpoint trained before 0.3.1 before relying on it, or
+train it again. Training on the new image works as before: on the RTX 4090 with the
+default command, the privileged critic passed in five of five runs in 17 s to 32 s and
+pixels only in three of five (55 s, 75 s and 91 s; the other two reached the cap at
+99.99 % and 5.41 %).
+
+**The two backends now render nearly the same image.**
 
 ```{figure} /_static/images/uniraster_optix_franka.png
-:alt: The front camera of eight environments at the same poses, rendered by uniraster's splitspace backend and by its optix backend, with the absolute difference below
+:alt: The front camera of eight environments at the same poses, rendered by uniraster's splitspace backend and by its optix backend with the absolute difference between them, and below it the brighter image of uniraster 0.3.0
 :width: 100%
 
-The `front` camera of eight of the 1024 environments at the same poses, after eight
+The `front` camera of eight of the 1024 environments at the same poses after eight
 iterations of the privileged critic, at the 64x64 of the task and enlarged 4x with
-nearest neighbours: `splitspace`, `optix`, and twice the absolute difference, where a
-darker pixel is a larger one.
+nearest neighbours: `splitspace`, `optix`, and eight times their absolute difference,
+where a brighter pixel is a larger one. The last row is the `splitspace` image of
+0.3.0, from another run and at other poses.
 ```
 
-The two backends shade the scene each in their own way, so they do not render the same
-image: `optix` draws the background and the floor darker, and the arm a little darker.
-Over the 1024 environments of that render, 99.76 % of the RGB values differ by more than
-2/255, with a mean absolute difference of 0.204 on the scale from 0 to 1, and 99.95 % of
-the pixels are darker under `optix`. The mean colour is (0.60, 0.71, 0.78) under
-`splitspace` and (0.38, 0.51, 0.60) under `optix`. The depth agrees: a mean of 0.66992 m
-under both backends, and 0.008 % of the pixels further apart than 1 cm. Rendered a second
-time from the same poses, `optix` returns the same image to the last bit and
-`splitspace` differs in eight pixels out of 4.2 million.
+Over the 1024 environments of that render, the mean absolute RGB difference between the
+two backends is 0.002 on the scale from 0 to 1 (0.204 in 0.3.0), and 0.27 % of the
+values differ by more than 2/255 (99.76 % in 0.3.0). The arm, the floor and the
+background differ by one or two levels of 255; the red box is darker under
+`splitspace`, with a red channel of 139 to 184 against 162 to 215 in the frames of the
+figure. The depth buffer has a mean difference of 0.00002 m, and 0.009 % of the pixels
+lie further apart than 1 cm. Rendered a second time from the same poses, both backends
+return the same image to the last bit.
 
-Render time on the RTX 6000D, one render after another from the same poses, each timed
-with CUDA events, the median of 100 renders after 10 of warm-up:
+One defect came with 0.3.1: `splitspace` leaves single pixels of a dynamic mesh showing
+its far side or what lies behind it. In the scene of
+`tests/envs/test_mjwarp_camera_observation.py`, a sphere under a camera, one of the
+four pixels of the sphere reads 1.06 m instead of 0.93 m at 8x8, and at 64x64 four of
+its 188 pixels are missing; 0.3.0 had neither at any size. The test judges the sphere
+by the median of its four pixels.
 
-| One camera | `splitspace` | `optix` |
-| --- | ---: | ---: |
-| 1024 envs at 64x64, this task | 7.2 ms | 0.45 ms |
-| 128 envs at 64x64 | 1.5 ms | 0.15 ms |
-| 1024 envs at 128x128 | 7.2 ms | 1.3 ms |
-| 1024 envs at 256x256 | 9.8 ms | 4.4 ms |
+**Render time**, one render after another from the same poses, each timed with CUDA
+events, the median of 100 renders after 10 of warm-up, on the RTX 6000D:
 
-One more renderer also holds less memory with `optix`: at 128x128 the torch allocation
-grows by 2.8 GB when a `splitspace` renderer is created and by 128 MB for an `optix` one.
-The training loop gains a smaller share than that, because the render is one part of the
-control step. The collection of one iteration took 128 ms to 132 ms with `optix` and
-166 ms to 186 ms with `splitspace` for the privileged critic, and 128 ms to 140 ms
-against 166 ms to 201 ms for pixels only; a whole iteration took 220 ms against 260 ms
-to 285 ms, and 420 ms to 440 ms against 460 ms to 490 ms.
+| One camera | `splitspace` 0.3.0 | `splitspace` 0.3.1 | `optix` |
+| --- | ---: | ---: | ---: |
+| 1024 envs at 64x64, this task | 7.2 ms | 1.8 ms | 0.45 ms |
+| 128 envs at 64x64 | 1.5 ms | 0.29 ms | 0.15 ms |
+| 1024 envs at 128x128 | 7.2 ms | 2.4 ms | 1.3 ms |
+| 1024 envs at 256x256 | 9.8 ms | 3.5 ms | 4.3 ms |
 
-Five seeds per backend and owner, one run each, with the default budget and the stop
-rule; the training process is the whole `train` command. The last checkpoint of every
-run was then evaluated with the images of the backend it was trained with and with those
-of the other backend (1024 envs x 210 steps, deterministic actions):
+On the RTX 4090, where only `splitspace` runs, the same loop went from 7.2 ms to
+1.9 ms at 64x64, from 7.4 ms to 2.6 ms at 128x128 and from 10.1 ms to 3.9 ms at
+256x256 (the two versions on two hosts with that GPU). A `splitspace` renderer of 1024
+images at 256x256 holds 2.4 GB of torch allocation instead of 6.3 GB. The training loop
+gains a smaller share than that, because the render is one part of the control step.
+The collection of one iteration took 140 ms to 149 ms with `splitspace` and 105 ms to
+140 ms with `optix` for the privileged critic, and 120 ms to 144 ms against 106 ms to
+140 ms for pixels only; with `splitspace` 0.3.0 it was 166 ms to 186 ms and 166 ms to
+201 ms. On the RTX 4090 the privileged critic's collection went from 169 ms to 187 ms
+per iteration to 136 ms to 142 ms.
+
+Five seeds per backend and owner, one run each on the RTX 6000D, with the default
+budget and the stop rule; the training process is the whole `train` command. The last
+checkpoint of every run was evaluated with the images of the backend it was trained
+with and with those of the other backend (1024 envs x 210 steps, deterministic
+actions):
 
 | Owner | Seed | Backend | Stopped at iteration | Training process | Floor-start success, own images | Floor-start success, other backend's images |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Privileged critic | 1 | `splitspace` | 75 | 27 s | 100.00 % | 97.50 % |
-| Privileged critic | 1 | `optix` | 50 | 17 s | 100.00 % | 59.74 % |
-| Privileged critic | 2 | `splitspace` | 100 | 35 s | 99.99 % | 99.99 % |
-| Privileged critic | 2 | `optix` | 75 | 25 s | 100.00 % | 88.83 % |
-| Privileged critic | 3 | `splitspace` | 100 | 34 s | 100.00 % | 95.34 % |
-| Privileged critic | 3 | `optix` | 147 (cap) | 36 s | 82.67 % | 0.00 % |
-| Privileged critic | 4 | `splitspace` | 75 | 31 s | 100.00 % | 99.13 % |
-| Privileged critic | 4 | `optix` | 50 | 17 s | 100.00 % | 100.00 % |
-| Privileged critic | 5 | `splitspace` | 125 | 40 s | 100.00 % | 99.89 % |
-| Privileged critic | 5 | `optix` | 75 | 25 s | 99.99 % | 26.39 % |
-| Pixels only | 1 | `splitspace` | 100 | 56 s | 100.00 % | 99.11 % |
-| Pixels only | 1 | `optix` | 147 (cap) | 70 s | 100.00 % | 75.45 % |
-| Pixels only | 2 | `splitspace` | 147 (cap) | 84 s | 99.98 % | 76.05 % |
-| Pixels only | 2 | `optix` | 147 (cap) | 71 s | 100.00 % | 80.31 % |
-| Pixels only | 3 | `splitspace` | 147 (cap) | 78 s | 0.00 % | 0.00 % |
-| Pixels only | 3 | `optix` | 100 | 50 s | 99.96 % | 9.89 % |
-| Pixels only | 4 | `splitspace` | 125 | 73 s | 100.00 % | 98.49 % |
-| Pixels only | 4 | `optix` | 147 (cap) | 72 s | 99.92 % | 36.73 % |
-| Pixels only | 5 | `splitspace` | 147 (cap) | 80 s | 98.97 % | 74.80 % |
-| Pixels only | 5 | `optix` | 50 | 29 s | 99.99 % | 49.10 % |
+| Privileged critic | 1 | `splitspace` | 75 | 28 s | 100.00 % | 100.00 % |
+| Privileged critic | 1 | `optix` | 50 | 21 s | 100.00 % | 100.00 % |
+| Privileged critic | 2 | `splitspace` | 50 | 19 s | 99.92 % | 99.89 % |
+| Privileged critic | 2 | `optix` | 75 | 25 s | 100.00 % | 100.00 % |
+| Privileged critic | 3 | `splitspace` | 100 | 31 s | 99.99 % | 99.99 % |
+| Privileged critic | 3 | `optix` | 147 (cap) | 40 s | 79.79 % | 77.19 % |
+| Privileged critic | 4 | `splitspace` | 75 | 26 s | 100.00 % | 100.00 % |
+| Privileged critic | 4 | `optix` | 100 | 29 s | 99.95 % | 100.00 % |
+| Privileged critic | 5 | `splitspace` | 75 | 23 s | 100.00 % | 100.00 % |
+| Privileged critic | 5 | `optix` | 75 | 24 s | 99.99 % | 100.00 % |
+| Pixels only | 1 | `splitspace` | 125 | 62 s | 99.94 % | 99.92 % |
+| Pixels only | 1 | `optix` | 100 | 52 s | 99.93 % | 99.87 % |
+| Pixels only | 2 | `splitspace` | 147 (cap) | 80 s | 81.41 % | 79.70 % |
+| Pixels only | 2 | `optix` | 147 (cap) | 78 s | 99.89 % | 99.81 % |
+| Pixels only | 3 | `splitspace` | 125 | 61 s | 100.00 % | 100.00 % |
+| Pixels only | 3 | `optix` | 147 (cap) | 69 s | 0.39 % | 0.20 % |
+| Pixels only | 4 | `splitspace` | 100 | 53 s | 99.97 % | 99.94 % |
+| Pixels only | 4 | `optix` | 147 (cap) | 73 s | 99.91 % | 99.97 % |
+| Pixels only | 5 | `splitspace` | 147 (cap) | 70 s | 99.68 % | 99.18 % |
+| Pixels only | 5 | `optix` | 100 | 53 s | 99.94 % | 99.98 % |
 
-The privileged critic passed in five of five runs with `splitspace` and in four of five
-with `optix`. The passing `optix` runs took 17 s to 25 s and stopped at iterations 50 and
-75; the `splitspace` runs took 27 s to 40 s and stopped at 75 to 125. The fifth `optix`
-seed read 0.00 % at the first three probes and 0.10 % at 125, and reached the cap at
-82.67 %. With pixels only, two seeds passed with either backend. The three `optix` seeds
-that reached the cap read 98.76 %, 95.89 % and 95.92 % at the last probe, iteration 125,
-and 99.92 % to 100.00 % at the final checkpoint: they crossed the criterion inside the
-21 iterations that the cap leaves after that probe. The three `splitspace` seeds at the
-cap ended at 99.98 %, 0.00 % and 98.97 %.
-
-On the images of the other backend the policies are not the same. The nine `splitspace`
-runs that learned kept between 74.80 % and 99.99 % on `optix` images, seven of them at
-least 95 %. The ten `optix` runs read between 0.00 % and 100.00 % on `splitspace` images,
-one of them above 95 %, and the 0.00 % is the run that ended at 82.67 %. This page does
-not explain why the loss is one-sided; it says that a checkpoint belongs to the backend
-it was trained with.
+The privileged critic passed in five of five runs with `splitspace` (19 s to 31 s) and
+in four of five with `optix` (21 s to 29 s; the fifth read 1.44 % at the last probe
+and 79.79 % at the cap). Pixels only passed in three of five runs with `splitspace`
+(53 s to 62 s) and in two of five with `optix` (52 s and 53 s); at the cap the others
+ended at 99.68 % and 81.41 % with `splitspace`, and at 99.89 %, 99.91 % and 0.39 %
+with `optix`. The two backends are now close in the training loop: the passing
+`splitspace` runs took about as long as the passing `optix` runs. Of the seventeen
+runs that reached 99 % on their own images, the largest loss on the other backend's
+images is 0.50 points. With 0.3.0 the same twenty runs gave five of five and four of
+five for the privileged critic and two of five for pixels only on both backends, and a
+policy did not move between the backends: of the ten `optix` runs only one stayed
+above 95 % on `splitspace` images, while seven of the nine learned `splitspace` runs
+did on `optix` images.
 
 `env.observations` is part of the sim2sim contract, so `uv run eval` compares the
 override with the run before it builds the environment. A run trained with `optix`
-evaluates with the same override and is refused with `CrossBackendIncompatibleError` when
-the override names `splitspace` or is missing. `training.sim2sim_strict=false` turns the
-refusal into a warning; the last column above was measured with it. With the two commands
-of the Commands block, one more run of the privileged critic with `optix` passed at
-iteration 75 in 23 s, and its checkpoint behaved as described here.
+evaluates with the same override and is refused with `CrossBackendIncompatibleError`
+when the override names `splitspace` or is missing. `training.sim2sim_strict=false`
+turns the refusal into a warning; the last column above was measured with it. With
+the two commands of the Commands block, one more run of the privileged critic with
+`optix` passed at iteration 100 in 32 s and evaluated at 99.87 % with the same
+override.
 
 ## Throughput
 
@@ -494,6 +537,10 @@ steps/s with 0.26 s / 0.49 s per iteration. On the backward pass the gradient
 differs from the previous encoder's by about 1e-6 relative, which is also how much
 it differs between two runs of the same encoder: the convolution backward of cuDNN
 is not reproducible to the last bit.
+
+uniraster 0.3.1, the version this repository locks, brings the privileged critic's
+collection on the RTX 4090 down to 0.14 s per iteration (0.18 s in the last row,
+0.17 s to 0.19 s with 0.3.0).
 
 Enabling TF32 matmuls gave no gain. The throughput was 8,175 against 7,995 and 8,115 env
 steps/s on the RTX 4090 with Menagerie meshes, 10,649 against 10,893 on the RTX 6000D with
