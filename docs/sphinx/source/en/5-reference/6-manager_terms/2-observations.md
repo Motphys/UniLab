@@ -254,6 +254,26 @@ A declared plugin whose package is not installed raises `OptionalDependencyError
 naming the package. `renderer_options` are forwarded to the renderer factory
 and may not override `num_envs`, `num_cameras`, `width` or `height`.
 
+**Backend of `uniraster`.** uniraster 0.3.0 and later ship two backends, selected with
+`renderer_options.backend`: `"splitspace"`, the CUDA rasterizer and uniraster's
+default, and `"optix"`, which traces the camera rays with NVIDIA OptiX. Since 0.3.1
+the two render nearly the same image. `"optix"`
+needs the `optix` extra (`uv sync --extra optix`: Linux, Python 3.12 or newer), an
+NVIDIA GPU and an R590 driver or later, because the backend is built against
+OptiX 9.1; on an older driver the renderer fails at read-phase binding. The
+Franka pick-cube vision owners carry no `renderer_options`, so the switch takes
+Hydra's append form:
+`+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`.
+`env.observations` is part of the sim2sim contract, so a policy trained on one
+backend plays with that backend unless `training.sim2sim_strict=false`. The
+Franka pick-cube page under Tasks compares the two backends on that task.
+
+A new version of `uniraster` can change the image of the default backend as well.
+0.3.1 made it darker, and on the Franka pick-cube task the checkpoints trained on
+0.3.0 lost success on the new image. The configuration is the same before and
+after, so the sim2sim contract does not see such a change: evaluate a vision
+checkpoint again after a renderer upgrade.
+
 **Fail-closed cases.** A backend without the render projection (only `mujoco`
 and `mjwarp` declare it), an unknown camera, a scene without the Manager packed
 read plan, a dynamic body that no scene entity lists in its `body_names`, and a

@@ -243,6 +243,22 @@ term 的 env 返回空映射。
 `renderer_options` 透传给渲染器工厂，不能覆盖 `num_envs`、`num_cameras`、
 `width` 或 `height`。
 
+**`uniraster` 的后端。** uniraster 0.3.0 起有两个后端，由 `renderer_options.backend`
+选择：`"splitspace"` 是 CUDA 光栅化器，也是 uniraster 的默认值；`"optix"` 用
+NVIDIA OptiX 追踪相机光线。自 0.3.1 起两个后端渲染的图像几乎相同。`"optix"` 需要
+`optix` extra（`uv sync --extra optix`：
+Linux、Python 3.12 及以上）、NVIDIA GPU 和 R590 及以上的驱动，因为该后端基于
+OptiX 9.1 构建；驱动过旧时渲染器会在读阶段绑定时失败。Franka 取方块视觉任务的
+owner 不带 `renderer_options`，因此切换使用 Hydra 的追加形式：
+`+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`。
+`env.observations` 属于 sim2sim 契约，所以在一种后端上训练的策略默认用该后端回放，
+除非设置 `training.sim2sim_strict=false`。两个后端在该任务上的对比见“任务”下的
+Franka 取方块页面。
+
+新版本的 `uniraster` 也可能改变默认后端的图像。0.3.1 把它变暗了，在 Franka 取方块
+任务上，用 0.3.0 训练的 checkpoint 在新图像上丢失了成功率。前后配置相同，因此 sim2sim
+契约看不到这类变化：升级渲染器之后要重新评估视觉 checkpoint。
+
 **Fail-closed 场景。** 后端没有渲染投影（当前只有 `mujoco` 与 `mjwarp`
 声明了该能力）、相机名不存在、场景缺少 Manager 打包的 read plan、某个动态
 body 没有出现在任何 scene entity 的 `body_names` 中，以及场景引用了纹理而

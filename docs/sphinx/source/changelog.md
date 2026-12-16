@@ -13,7 +13,7 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
-## Unreleased
+## 1.7.0 (2026-12-16)
 
 ### Added / 新增
 
@@ -143,6 +143,34 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   但加在本 owner 高斯分布上的限制不是那种分布：使用它时三个 seed 中有两个在最终
   checkpoint 上达到至少 99.66 % 的地面起点成功率，第三个没有学会
   （[#2728](https://github.com/Motphys/UniLab/issues/2728)）。
+- Added the `optix` extra for the OptiX backend of `mdp.CameraImage`.
+  `uv sync --extra optix` installs `uniraster[optix]~=0.3.2` for Linux on
+  Python 3.12 or newer; `uv.lock` pins `warp-optix` 0.4.0 and `pyoptix`
+  9.1.5, and the ROCm profile does not declare the extra.
+  `renderer_options: {backend: optix}` on the camera term selects that
+  backend, where uniraster defaults to its `splitspace` CUDA rasterizer. The
+  backend is built against OptiX 9.1 and needs an NVIDIA R590 driver or later.
+  No owner changes: `env.observations` belongs to the sim2sim contract, so the
+  switch takes Hydra's append form,
+  `+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`,
+  and a run trained with it plays with the same override. On uniraster 0.3.1,
+  whose image 0.3.2 keeps except for repaired edge pixels, the two backends
+  render nearly the same image: of seventeen Franka pick-cube runs that reached
+  99 % on their own backend, the largest loss on the other backend's image is
+  0.50 points. There `optix` renders 1024 64x64 images in
+  0.45 ms against 1.8 ms in a tight loop; the task page has the comparison.
+- 新增 `optix` extra，用于 `mdp.CameraImage` 的 OptiX 后端。`uv sync --extra optix`
+  在 Linux、Python 3.12 及以上安装 `uniraster[optix]~=0.3.2`；`uv.lock` 钉定
+  `warp-optix` 0.4.0 与 `pyoptix` 9.1.5，ROCm profile 不声明该 extra。在相机 term 上
+  设置 `renderer_options: {backend: optix}` 即选择该后端，uniraster 的默认值是其
+  `splitspace` CUDA 光栅化器。该后端基于 OptiX 9.1 构建，需要 NVIDIA R590 及以上的
+  驱动。owner 不变：`env.observations` 属于 sim2sim 契约，因此切换使用 Hydra 的追加
+  形式 `+env.observations.policy.terms.rgb.params.renderer_options={backend: optix}`，
+  这样训练的 run 回放时带同一条 override。在 uniraster 0.3.1 下两个后端渲染的图像
+  几乎相同（0.3.2 的图像除修复的边缘像素外与 0.3.1 相同）：Franka 取方块任务上在
+  自己的后端上达到 99 % 的十七次训练，换到另一个后端的图像最多损失 0.50 个百分点。
+  紧循环里 `optix` 渲染 1024 张 64x64 图像用时
+  0.45 ms，`splitspace` 为 1.8 ms；对比见任务页。
 
 ### Removed / 移除
 
@@ -237,6 +265,40 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   [#2723](https://github.com/Motphys/UniLab/issues/2723)）。
 ### Changed / 变更
 
+- Moved the `render` extra to `uniraster~=0.3.2`. Its `splitspace` rasterizer
+  ("CUDA v4") renders 1024 64x64 images of the Franka pick-cube scene in 1.8 ms
+  against 7.2 ms in a tight loop on an RTX 6000D (1.9 ms against 7.2 ms on an
+  RTX 4090), holds 2.4 GB instead of 6.3 GB at 256x256, and brings the
+  collection of one training iteration of the Franka pick-cube privileged
+  critic from 169 ms to 187 ms down to 136 ms to 142 ms on the RTX 4090
+  (measured on 0.3.1, which 0.3.2 matches in render time). The
+  camera image changes: 0.3.1 aligns the `splitspace` shading with the OptiX
+  backend, which makes the image darker, and the ten Franka pick-cube
+  checkpoints trained on 0.3.0 lose success on it (pixels-only 55.16 % to
+  91.78 % floor-start success, from 97.41 % to 99.99 %; privileged critic
+  7.58 % to 98.39 %, from 100 %). The configuration is the same, so the sim2sim
+  contract does not see the difference: evaluate a vision checkpoint trained
+  before this change before relying on it, or train it again. 0.3.2 keeps that
+  image except for the single pixels of a dynamic mesh where 0.3.1 showed its
+  far side or the background behind it (unilabsim/uniraster#13): about 70 of
+  the 4.2 million pixels of one Franka pick-cube render change, with a fixed
+  and with a mounted camera alike, and the real-renderer test judges its sphere
+  by the centre pixel again. The Linux x86-64 wheel of 0.3.1 and later needs
+  glibc 2.24 or later instead of 2.17.
+- `render` extra 升级到 `uniraster~=0.3.2`。其 `splitspace` 光栅化器（"CUDA v4"）在
+  紧循环里渲染 1024 张 64x64 的 Franka 取方块图像：RTX 6000D 上 1.8 ms，此前为
+  7.2 ms（RTX 4090 上 1.9 ms 对 7.2 ms）；256x256 下占用 2.4 GB，此前为 6.3 GB；
+  RTX 4090 上 Franka 取方块特权 critic 每次迭代的采样从 169 ms 到 187 ms 降到
+  136 ms 到 142 ms（在 0.3.1 上测得，0.3.2 的渲染时间与之相同）。相机图像变了：
+  0.3.1 把 `splitspace` 的着色对齐到 OptiX 后端，图像因此变暗，用 0.3.0 训练的
+  十个 Franka 取方块 checkpoint 在新图像上丢失成功率（纯像素 55.16 % 到
+  91.78 %，此前 97.41 % 到 99.99 %；特权 critic 7.58 % 到 98.39 %，此前 100 %）。
+  配置没有变，所以 sim2sim 契约看不到这一差别：本次变更之前训练的视觉 checkpoint
+  要先重新评估再依赖它，或者重新训练。0.3.1 曾在动态网格上留下个别像素，显示其
+  背面或背后的背景（unilabsim/uniraster#13）；0.3.2 修复了它，其余图像不变：Franka
+  取方块场景的一次渲染中，420 万个像素里约 70 个改变，固定相机和挂载相机都一样，
+  真实渲染测试重新用中心像素判断球体。0.3.1 及之后的 Linux x86-64 wheel 需要
+  glibc 2.24 及以上，此前为 2.17。
 - The offline recording and the viewer of the Franka pick-cube tasks render a
   showcase scene after the look of the Isaac Lab lift task: a floor grid, an
   amber outline of every pick bay, a stand under the `front` camera, a riser

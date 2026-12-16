@@ -736,6 +736,49 @@ def test_camera_image_reset_boundary_drives_a_second_renderer_of_the_capacity(mo
     assert [renderer.closed for renderer in created] == [1, 1]
 
 
+def test_camera_image_forwards_renderer_options_to_every_renderer(monkeypatch) -> None:
+    """``renderer_options`` reach the factory of the main and of the reset renderer."""
+    calls: list[dict[str, Any]] = []
+
+    def factory(name, **options):
+        calls.append({"renderer": name, **options})
+        return _SpyRenderer(
+            num_envs=options["num_envs"],
+            num_cameras=1,
+            width=options["width"],
+            height=options["height"],
+        )
+
+    monkeypatch.setattr("unilab.envs.mdp.camera_observation._create_batch_renderer", factory)
+    term, _values = _make(
+        _four_env(),
+        renderer="uniraster",
+        reset_render_max_envs=2,
+        renderer_options={"backend": "optix"},
+    )
+    term.bind_read_phase()
+
+    assert calls == [
+        {
+            "renderer": "uniraster",
+            "num_envs": _ROWS,
+            "num_cameras": 1,
+            "width": _WIDTH,
+            "height": _HEIGHT,
+            "backend": "optix",
+        },
+        {
+            "renderer": "uniraster",
+            "num_envs": 2,
+            "num_cameras": 1,
+            "width": _WIDTH,
+            "height": _HEIGHT,
+            "backend": "optix",
+        },
+    ]
+    term.close()
+
+
 def test_camera_image_rejects_a_changed_reset_render_capacity(monkeypatch) -> None:
     _renderer_factory(monkeypatch)
     term, values = _make(_four_env(), reset_render_max_envs=2)
