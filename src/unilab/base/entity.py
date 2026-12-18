@@ -4186,12 +4186,12 @@ class Entity:
 
     def write_mocap_pose_to_sim(
         self,
-        poses: np.ndarray,
+        poses: np.ndarray | torch.Tensor,
         env_ids: torch.Tensor | slice | None = None,
         *,
         term_name: str = "mocap_pose",
     ) -> None:
-        """Stage poses to commit after the ordinary reset state upload."""
+        """Stage NumPy or Torch poses to commit after the ordinary reset state upload."""
         if self._reset_state is None or self._mocap_body_name is None:
             raise RuntimeError(f"Entity '{self.name}' must bind its mocap pose before writing")
         self._reset_state.write_mocap_pose(

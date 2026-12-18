@@ -205,6 +205,7 @@ class _PackedTensorResetBackend(_TensorResetBackend):
         )
 
     def set_mocap_pose_tensor(self, body_name, env_indices, poses):
+        poses = poses.as_subclass(torch.Tensor)
         self.tensor_mocap_calls.append((body_name, env_indices.clone(), poses.clone()))
         ids = env_indices.detach().cpu().numpy()
         self.mocap_poses[ids] = poses.detach().cpu().numpy()
@@ -1273,15 +1274,26 @@ def test_packed_motion_root_state_payloads_remain_contiguous() -> None:
 
 
 def test_packed_tensor_transaction_commits_mocap_only_through_public_composer() -> None:
+    class _HostGuardTensor(torch.Tensor):
+        def cpu(self, *args, **kwargs):
+            raise AssertionError("mocap poses reached the host before the public composer")
+
+        def numpy(self, *args, **kwargs):
+            raise AssertionError("mocap poses reached the host before the public composer")
+
+        def __array__(self, dtype=None, copy=None):
+            raise AssertionError("mocap poses reached the host before the public composer")
+
     backend = _PackedTensorResetBackend()
     transaction = _transaction(backend)
     transaction.declare_packed_reset_device(torch.device("cpu"))
     transaction.bind_mocap_pose("palm")
     reset_mask = torch.tensor([False, True, False, True])
-    poses = np.array(
+    expected_poses = torch.tensor(
         ((1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0), (4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0)),
-        dtype=np.float32,
+        dtype=torch.float32,
     )
+    poses = expected_poses.as_subclass(_HostGuardTensor)
 
     with transaction.scoped_device_event_tensor(reset_mask):
         transaction.write_mocap_pose(
@@ -1293,8 +1305,8 @@ def test_packed_tensor_transaction_commits_mocap_only_through_public_composer() 
     body_name, committed_rows, committed_poses = backend.tensor_mocap_calls[0]
     assert body_name == "palm"
     torch.testing.assert_close(committed_rows, torch.tensor([1, 3]))
-    torch.testing.assert_close(committed_poses, torch.as_tensor(poses))
-    np.testing.assert_allclose(backend.mocap_poses[[1, 3]], poses, rtol=0.0)
+    torch.testing.assert_close(committed_poses, expected_poses)
+    np.testing.assert_allclose(backend.mocap_poses[[1, 3]], expected_poses.numpy(), rtol=0.0)
     assert transaction.last_commit_had_writes
     assert transaction.last_set_state_timing_ms["packed_reset_total_ms"] >= 0.0
 

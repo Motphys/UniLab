@@ -1725,9 +1725,14 @@ class ResetStateTransaction:
         return poses
 
     def write_mocap_pose(
-        self, body_name: str, env_ids: torch.Tensor, poses: np.ndarray, *, term_name: str
+        self,
+        body_name: str,
+        env_ids: torch.Tensor,
+        poses: np.ndarray | torch.Tensor,
+        *,
+        term_name: str,
     ) -> None:
-        """Stage poses; upload only after the ordinary reset state has committed."""
+        """Stage NumPy or Torch poses; upload after ordinary reset state commits."""
         self._require_active()
         if body_name not in self._mocap_bindings:
             raise RuntimeError(f"Mocap body {body_name!r} must be bound before writing")
