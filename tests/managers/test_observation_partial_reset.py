@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from unilab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
+from unilab.managers._noise import UniformNoiseCfg
 
 from .conftest import FakeEnv
 
@@ -43,7 +44,7 @@ def test_selected_reset_passes_env_ids_and_invalidates_cache() -> None:
     assert reset_obs["policy"].shape == full_obs["policy"].shape
 
 
-def test_reset_path_compute_requires_update_history_and_stays_full_width() -> None:
+def test_reset_path_compute_requires_update_history_and_returns_full_width_result() -> None:
     env = FakeEnv(seed=3)
     manager = ObservationManager(
         {
@@ -62,12 +63,129 @@ def test_reset_path_compute_requires_update_history_and_stays_full_width() -> No
     manager.reset(ids)
     rows = manager.compute(update_history=True, env_ids=ids)
     # The reset path publishes full-width rows; the env merges them through
-    # the reset mask. The observation cache stays invalidated until the next
-    # per-step compute refreshes it.
+    # the reset mask.
     assert rows["policy"].shape == full["policy"].shape
-    assert manager._obs_buffer is None
+
+
+def test_partial_reset_cache_does_not_skip_plain_observation_terms() -> None:
+    env = FakeEnv(seed=3)
+    plain_calls = 0
+
+    def plain_state(env: FakeEnv) -> torch.Tensor:
+        nonlocal plain_calls
+        plain_calls += 1
+        return env.obs + float(plain_calls)
+
+    class StatefulTerm:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.reset_ids: list[torch.Tensor] = []
+
+        def __call__(self, env: FakeEnv) -> torch.Tensor:
+            self.calls += 1
+            return env.obs + float(self.calls)
+
+        def reset(self, env_ids: torch.Tensor) -> None:
+            self.reset_ids.append(env_ids.clone())
+
+    stateful = StatefulTerm()
+
+    manager = ObservationManager(
+        {
+            "policy": ObservationGroupCfg(
+                terms={
+                    "plain": ObservationTermCfg(func=plain_state),
+                    "stateful": ObservationTermCfg(func=stateful),
+                },
+                concatenate_terms=False,
+            )
+        },
+        env,
+    )
+    stateful = manager.get_term_cfg("policy", "stateful").func
     manager.compute(update_history=True)
-    assert manager._obs_buffer is not None
+    assert plain_calls == stateful.calls == 2
+    env_ids = torch.tensor([1], dtype=torch.int64)
+    manager.reset(env_ids)
+    manager.compute(update_history=True, env_ids=env_ids)
+    assert plain_calls == stateful.calls == 3
+    assert len(stateful.reset_ids) == 1
+    torch.testing.assert_close(stateful.reset_ids[0], env_ids)
+    assert manager._obs_buffer is None
+
+    refreshed = manager.compute(update_history=False)
+
+    assert plain_calls == stateful.calls == 4
+    assert manager._obs_buffer is refreshed
+    assert manager.compute(update_history=False) is refreshed
+    assert plain_calls == stateful.calls == 4
+
+
+def test_partial_reset_reread_preserves_noise_transform_history_and_delay_pipeline() -> None:
+    env = FakeEnv(seed=17)
+    state_calls = 0
+    delay_calls = 0
+
+    def state(env: FakeEnv) -> torch.Tensor:
+        nonlocal state_calls
+        state_calls += 1
+        return env.obs
+
+    def delayed(env: FakeEnv) -> torch.Tensor:
+        nonlocal delay_calls
+        delay_calls += 1
+        return env.obs
+
+    manager = ObservationManager(
+        {
+            "policy": ObservationGroupCfg(
+                terms={
+                    "state": ObservationTermCfg(
+                        func=state,
+                        noise=UniformNoiseCfg(n_min=-0.25, n_max=0.25),
+                        clip=(-2.0, 2.0),
+                        scale=2.0,
+                        history_length=2,
+                    ),
+                    "delayed": ObservationTermCfg(
+                        func=delayed,
+                        delay_min_lag=1,
+                        delay_max_lag=1,
+                    ),
+                },
+                enable_corruption=True,
+                concatenate_terms=False,
+            )
+        },
+        env,
+    )
+    constructor_state_calls = state_calls
+    constructor_delay_calls = delay_calls
+    for _ in range(2):
+        manager.compute(update_history=True)
+
+    reset_ids = torch.tensor([1], dtype=torch.int64)
+    manager.reset(reset_ids)
+    manager.compute(update_history=True, env_ids=reset_ids)
+    assert manager._obs_buffer is None
+    assert state_calls == constructor_state_calls + 3
+    assert delay_calls == constructor_delay_calls + 3
+
+    history = manager._group_obs_term_history_buffer["policy"]["state"]
+    delay = manager._group_obs_term_delay_buffer["policy"]["delayed"]
+    history_before = history.buffer.clone()
+    delay_steps_before = delay._step_count.clone()
+    noise_generation_before = manager._group_term_noise_generation[("policy", "state")]
+
+    refreshed = manager.compute(update_history=False)
+
+    assert state_calls == constructor_state_calls + 4
+    assert delay_calls == constructor_delay_calls + 4
+    assert manager._group_term_noise_generation[("policy", "state")] == noise_generation_before + 1
+    torch.testing.assert_close(history.buffer, history_before)
+    torch.testing.assert_close(delay._step_count, delay_steps_before + 1)
+    assert float(refreshed["policy"]["state"].abs().max()) <= 4.5
+    assert manager._obs_buffer is refreshed
 
 
 @pytest.mark.parametrize(

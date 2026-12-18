@@ -4619,7 +4619,7 @@ def test_body_pair_contacts_refresh_at_reset_update_and_substep_boundaries() -> 
         plan = env.scene.read_plan
         assert plan is not None
         assert plan.body_pair_contact_names == {"robot": _BODY_PAIR_CONTACT_NAMES}
-        assert backend.body_pair_binds == [(_BODY_PAIR_CONTACT_NAMES, torch.device("cpu"))]
+        assert backend.body_pair_binds == [(_BODY_PAIR_CONTACT_NAMES, None)]
         assert backend.body_pair_refreshes == 0
 
         env.init_state()
@@ -4636,7 +4636,7 @@ def test_body_pair_contacts_refresh_at_reset_update_and_substep_boundaries() -> 
         # publications after reset.
         assert backend.body_pair_refreshes == reset_refreshes + 5
         assert set(backend.body_pair_refresh_names) == {_BODY_PAIR_CONTACT_NAMES}
-        assert backend.body_pair_binds == [(_BODY_PAIR_CONTACT_NAMES, torch.device("cpu"))]
+        assert backend.body_pair_binds == [(_BODY_PAIR_CONTACT_NAMES, None)]
     finally:
         env.close()
 

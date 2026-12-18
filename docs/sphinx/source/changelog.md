@@ -17,6 +17,21 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
+- Expose per-site tactile `model_types` in `TactileSensorCfg`, forward it to
+  UniTac providers, and update the Sharpa TacMap examples and integration tests
+  to use the `sharpa-tacmap` provider name and current `unitac.sharpa_tacmap`
+  module path.
+- 在 `TactileSensorCfg` 中公开每个 site 的触觉 `model_types` 并传递给 UniTac
+  provider；同时将 Sharpa TacMap 示例和集成测试更新为 `sharpa-tacmap` provider
+  名称及当前的 `unitac.sharpa_tacmap` 模块路径。
+
+### Fixed / 修复
+
+- Allow repeated per-site tactile `model_types` values, such as multiple `W01`
+  sensors, while retaining duplicate-name validation for sites and other named
+  fields.
+- 允许每个 site 的触觉 `model_types` 使用重复值（例如多个 `W01` 传感器），同时继续
+  对 site 和其他命名字段执行重复名称校验。
 - Accepted Torch tensors as well as NumPy arrays in the public mocap pose-write
   contract, allowing device-resident poses to reach the packed reset composer
   without a host round trip. NumPy behavior is unchanged.
@@ -35,6 +50,22 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 ## 1.7.0 (2026-12-16)
 
 ### Added / 新增
+
+- Added the Manager observation term `TactileScan` and `TactileSensorCfg` for
+  UniTac providers. The term binds declared sites and authored body-pair
+  contacts through the existing scene read plan, shares one sensor runtime
+  across observation groups and exposes selected output fields with their
+  declared tensor shapes. Added scene-pose reads for collision-based tactile
+  observations; RayScan uses the full-scene pose aggregation path.
+- Bind tactile collision scenes after backend materialization and startup
+  events. Add opt-in reset-boundary geometry synchronization; preserve Sharpa
+  history during in-place updates and fail closed on partial HydroShear rebuilds.
+- 新增 Manager 观测项 `TactileScan` 与 `TactileSensorCfg`，用于接入 UniTac
+  provider。该观测项通过现有场景读取计划绑定声明的 site 和已配置 body-pair
+  接触传感器，在多个观测组间共享同一传感器运行时，并按声明张量形状发布所选输出字段。
+  RayScan 采用全场景位姿聚合，碰撞式触觉观测通过场景位姿读取器读取。
+- 触觉碰撞场景在后端物化和 startup events 后绑定。新增可选的 reset 边界几何同步；
+  Sharpa 原位同步时保留历史，HydroShear 部分 reset 需要重建时明确报错。
 
 - Added the Manager-Based camera image observation `mdp.CameraImage`. It
   renders one fixed camera for every environment through the UniSim

@@ -651,26 +651,35 @@ class RayScan(ManagerTermBase):
 
         scene = collision.scene
         source = self._pose_sources.get(self._entity_name)
-        attachment_name = self._attachment_body_name
-        assert attachment_name is not None
-        if source is None or attachment_name not in source[0]:
+        attachment_index = self._attachment_body_index
+        assert attachment_index is not None
+        if source is None or attachment_index not in source[1].tolist():
             raise KeyError(
-                f"ray pattern attachment body {attachment_name!r} is not owned by "
+                f"ray pattern attachment body {self._attachment_body_name!r} is not owned by "
                 f"entity {self._entity_name!r}"
             )
-        covered = {
-            body_name for local_names, _ in self._pose_sources.values() for body_name in local_names
+        owners_by_index: dict[int, list[str]] = {}
+        for entity_name, (_, destinations) in self._pose_sources.items():
+            for destination in destinations.tolist():
+                owners_by_index.setdefault(destination, []).append(entity_name)
+        duplicates = {
+            scene.body_names[index]: owners
+            for index, owners in owners_by_index.items()
+            if len(owners) > 1
         }
-        uncovered = set(scene.body_names) - covered
-        root_name = scene.body_names[0]
-        if uncovered and (
-            uncovered != {root_name}
+        if duplicates:
+            raise ValueError(f"RayScan full-scene bodies have multiple entity owners: {duplicates}")
+        uncovered_indices = set(range(len(scene.body_names))) - set(owners_by_index)
+        root_index = 0
+        if uncovered_indices and (
+            uncovered_indices != {root_index}
             or (collision.body_parent_ids is not None and int(collision.body_parent_ids[0]) != -1)
         ):
+            uncovered_names = tuple(scene.body_names[index] for index in sorted(uncovered_indices))
             raise NotImplementedError(
                 "RayScan full-scene pose aggregation requires every non-root body to "
                 "belong to a scene entity with a packed body read; uncovered bodies: "
-                f"{sorted(uncovered)}"
+                f"{uncovered_names}"
             )
 
     def _refresh_full_pose(self, read_plan: Any) -> PoseTensorView:

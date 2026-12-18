@@ -34,9 +34,13 @@ def test_unisim_dependency_uses_an_approved_source() -> None:
         "UniSim local validation must use an editable sibling checkout"
     )
     source = Path(url.removeprefix("file://")).resolve()
-    expected = (_REPO_ROOT.parent / "unisim").resolve()
-    assert source == expected, (
-        f"UniSim editable source must be the sibling checkout at {expected}, got {source}"
+    expected_sources = (
+        (_REPO_ROOT.parent / "unisim").resolve(),
+        (_REPO_ROOT.parent / "UniTac" / "third_party" / "unisim").resolve(),
+    )
+    assert source in expected_sources, (
+        "UniSim editable source must be the sibling checkout or the UniTac submodule at "
+        f"{expected_sources}, got {source}"
     )
     assert (source / "src" / "unisim").is_dir(), f"UniSim checkout is incomplete: {source}"
 

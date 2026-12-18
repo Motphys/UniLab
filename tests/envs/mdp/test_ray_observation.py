@@ -579,7 +579,7 @@ def test_ray_scan_fails_closed_on_uncovered_non_root_body(monkeypatch) -> None:
         max_distance=2.0,
     )
     term = RayScan(ManagerTermBaseCfg(func=RayScan, params={"ray_pattern": pattern}), env)
-    with pytest.raises(NotImplementedError, match="uncovered bodies"):
+    with pytest.raises(NotImplementedError, match="full-scene pose aggregation requires"):
         term.bind_read_phase()
 
 
