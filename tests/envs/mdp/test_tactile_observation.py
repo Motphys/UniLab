@@ -16,7 +16,12 @@ from unisim.perception.ray_query import (
     RayGeometryState,
     RaySceneDescription,
 )
-from unisim.tactile import TactileFieldSpec, TactileSensorCapabilities
+
+pytest.importorskip(
+    "unisim.perception.tactile",
+    reason="tactile contract is provided by the UniSim feat/unitac change",
+)
+from unisim.perception.tactile import TactileFieldSpec, TactileSensorCapabilities
 
 from unilab.envs import ManagerBasedRlEnv
 from unilab.envs.mdp.tactile_observation import TactileScan, TactileSensorCfg
@@ -211,6 +216,35 @@ def test_tactile_sensor_config_supports_per_site_contact_bodies() -> None:
             attachment_sites=("thumb_site", "index_site"),
             contact_body_names=("thumb_pad",),
             outputs=("tactile_forces",),
+        )
+
+
+def test_tactile_sensor_config_exposes_per_site_model_types() -> None:
+    config = TactileSensorCfg(
+        sensor_type="fake",
+        entity_name="robot",
+        attachment_sites=("thumb_site", "index_site"),
+        outputs=("tactile_forces",),
+        model_types=("W01", "W01"),
+    )
+    assert config.model_types == ("W01", "W01")
+
+    with pytest.raises(ValueError, match="one model type per attachment site"):
+        TactileSensorCfg(
+            sensor_type="fake",
+            entity_name="robot",
+            attachment_sites=("thumb_site", "index_site"),
+            outputs=("tactile_forces",),
+            model_types=("W01",),
+        )
+
+    with pytest.raises(ValueError, match="model_types"):
+        TactileSensorCfg(
+            sensor_type="fake",
+            entity_name="robot",
+            attachment_sites=("thumb_site",),
+            outputs=("tactile_forces",),
+            model_config={"model_types": ("W01",)},
         )
 
 
@@ -490,6 +524,34 @@ def test_rebuild_only_provider_rebuilds_after_full_geometry_reset(
     assert created[0].rebuild_calls[0].geometry_state.geom_names == ("object_geom",)
     assert created[0].rebuild_calls[0].geometry_state.geom_sizes[0, 0, 0] == pytest.approx(0.09)
     torch.testing.assert_close(created[0].value, torch.zeros_like(created[0].value))
+    manager.close()
+
+
+def test_tactile_runtime_forwards_model_types(monkeypatch: pytest.MonkeyPatch) -> None:
+    env, created = _tactile_env(monkeypatch)
+    sensor_cfg = TactileSensorCfg(
+        sensor_type="fake",
+        entity_name="robot",
+        attachment_sites=("finger_pad",),
+        outputs=("image", "depth"),
+        model_types=("W01",),
+    )
+    manager = ObservationManager(
+        {
+            "actor": ObservationGroupCfg(
+                terms={
+                    "image": ObservationTermCfg(
+                        func=TactileScan,
+                        params={"tactile_sensor": sensor_cfg, "field": "image"},
+                    )
+                }
+            )
+        },
+        env,
+    )
+    manager.bind_read_phase()
+    assert created[0].num_sensors == 1
+    assert env.sensor_factory_configs[0]["model_types"] == ("W01",)
     manager.close()
 
 

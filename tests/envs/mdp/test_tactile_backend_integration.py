@@ -125,7 +125,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
     if not force_only:
         model_config.update(map_types=("4F",), resolution_step=9)
     tactile_cfg = TactileSensorCfg(
-        sensor_type="sharpa",
+        sensor_type="sharpa-tacmap",
         entity_name="robot",
         attachment_sites=("pad_site",),
         target_bodies=("ground",),
@@ -133,6 +133,7 @@ def test_tactile_scan_tracks_real_backend_contact_and_partial_reset(
         target_geom_names=None if force_only else ("ground_geom",),
         outputs=selected_outputs,
         model_config=model_config,
+        model_types=None if force_only else ("W01",),
         sync_geometry=not force_only and backend_name != "motrix",
     )
     tactile_terms = {
@@ -431,13 +432,14 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
         )
 
     tactile_cfg = TactileSensorCfg(
-        sensor_type="sharpa",
+        sensor_type="sharpa-tacmap",
         entity_name="sensor",
         attachment_sites=("pad_site",),
         target_bodies=("object",),
         target_geom_names=("object_geom",),
         outputs=("distance_along_normal",),
         model_config={"map_types": ("4F",), "resolution_step": 9},
+        model_types=("W01",),
         sync_geometry=True,
     )
     ray_cfg = mdp.RayPatternCfg(
@@ -559,7 +561,7 @@ def test_geometry_randomization_keeps_ray_and_tactile_descriptions_isolated(
     ("backend_name", "backend_device"),
     [("mujoco", "cpu"), ("mjwarp", "cuda:0"), ("motrix", "cpu")],
 )
-def test_sharpa_image_only_scan_uses_real_scene_pose_and_collision(
+def test_sharpa_tacmap_image_only_scan_uses_real_scene_pose_and_collision(
     backend_name: str, backend_device: str, tmp_path: Path
 ) -> None:
     pytest.importorskip("unitac")
@@ -574,7 +576,7 @@ def test_sharpa_image_only_scan_uses_real_scene_pose_and_collision(
     else:
         pytest.importorskip("mjbatch")
 
-    from unitac.sharpa.maps import load_maps
+    from unitac.sharpa_tacmap.maps import load_maps
 
     step = 9
     map_points, map_normals = load_maps("4F")
@@ -614,7 +616,7 @@ def test_sharpa_image_only_scan_uses_real_scene_pose_and_collision(
         primary_entity="object",
     )
     tactile_cfg = TactileSensorCfg(
-        sensor_type="sharpa",
+        sensor_type="sharpa-tacmap",
         entity_name="sensor",
         attachment_sites=("pad_site",),
         target_bodies=("object",),
@@ -624,6 +626,7 @@ def test_sharpa_image_only_scan_uses_real_scene_pose_and_collision(
             "map_types": ("4F",),
             "resolution_step": 9,
         },
+        model_types=("W01",),
     )
     cfg = ManagerBasedRlEnvCfg(
         scene=scene,

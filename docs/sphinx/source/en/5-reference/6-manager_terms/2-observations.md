@@ -436,8 +436,9 @@ current result without advancing. A partial reset invalidates that result,
 resets and recomputes only the selected rows, and leaves other rows' sensor
 history unchanged.
 
-Declare output selection only in `TactileSensorCfg.outputs`; `model_config`
-holds provider-specific model parameters. Sensor tensors inherit the
+Declare output selection only in `TactileSensorCfg.outputs`; `model_types`
+declares the hardware model for each attachment site, while `model_config`
+holds the remaining provider-specific model parameters. Sensor tensors inherit the
 environment tensor device. To run a CUDA sensor with a CPU physics backend,
 set the environment's `collector_tensor_device` to CUDA. `attachment_sites`
 define sensor frames; `contact_body_names` optionally names the bodies whose
@@ -463,11 +464,12 @@ from unilab.envs import mdp
 from unilab.managers.observation_manager import ObservationTermCfg
 
 tactile = mdp.TactileSensorCfg(
-    sensor_type="sharpa",
+    sensor_type="sharpa-tacmap",
     entity_name="hand",
     attachment_sites=("thumb_pad", "index_pad"),
     target_bodies=("object",),
     outputs=("tactile_forces", "distance_along_normal"),
+    model_types=("W01", "W01"),
     model_config={"map_types": ("TH", "TH")},
 )
 

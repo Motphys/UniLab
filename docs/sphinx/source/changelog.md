@@ -13,6 +13,18 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased / 未发布
+
+### Changed / 变更
+
+- Expose per-site tactile `model_types` in `TactileSensorCfg`, forward it to
+  UniTac providers, and update the Sharpa TacMap examples and integration tests
+  to use the `sharpa-tacmap` provider name and current `unitac.sharpa_tacmap`
+  module path.
+- 在 `TactileSensorCfg` 中公开每个 site 的触觉 `model_types` 并传递给 UniTac
+  provider；同时将 Sharpa TacMap 示例和集成测试更新为 `sharpa-tacmap` provider
+  名称及当前的 `unitac.sharpa_tacmap` 模块路径。
+
 ## 1.7.0 (2026-12-16)
 
 ### Added / 新增

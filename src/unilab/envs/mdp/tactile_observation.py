@@ -37,8 +37,9 @@ def _names(value: Sequence[str], name: str, *, allow_empty: bool = False) -> tup
 class TactileSensorCfg:
     """Declare one UniTac sensor mounted at entity sites.
 
-    ``model_config`` contains provider-specific options. Select output fields
-    only through ``outputs``; the sensor device follows the environment's
+    ``model_types`` optionally declares one hardware model identity per
+    attachment site; ``model_config`` contains remaining provider-specific
+    options. Select output fields only through ``outputs``; the sensor device follows the environment's
     tensor device. Configure ``collector_tensor_device`` on the environment
     when a sensor needs CUDA alongside a CPU physics backend. ``target_bodies``
     explicitly limits collision and contact inputs; backend contact sensors
@@ -55,6 +56,7 @@ class TactileSensorCfg:
     name: str | None = None
     contact_body_names: Sequence[str] | None = None
     sync_geometry: bool = False
+    model_types: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.sensor_type, str) or not self.sensor_type:
@@ -93,14 +95,19 @@ class TactileSensorCfg:
                 "target_geom_names",
                 _names(self.target_geom_names, "target_geom_names"),
             )
+        if self.model_types is not None:
+            model_types = _names(self.model_types, "model_types")
+            if len(model_types) != len(self.attachment_sites):
+                raise ValueError("model_types must contain one model type per attachment site")
+            object.__setattr__(self, "model_types", model_types)
         if not isinstance(self.model_config, Mapping):
             raise TypeError("TactileSensorCfg model_config must be a mapping")
-        reserved = {"outputs", "device"}.intersection(self.model_config)
+        reserved = {"model_types", "outputs", "device"}.intersection(self.model_config)
         if reserved:
             names = ", ".join(sorted(reserved))
             raise ValueError(
-                f"TactileSensorCfg {names} must be configured through outputs and the "
-                "UniLab environment tensor device, not model_config"
+                f"TactileSensorCfg {names} must be configured through the UniLab tactile "
+                "config or environment tensor device, not model_config"
             )
         object.__setattr__(self, "model_config", dict(self.model_config))
 
@@ -217,7 +224,8 @@ class _TactileRuntime:
     """One shared sensor lifecycle and result carrier per environment config."""
 
     def __init__(self, cfg: TactileSensorCfg, env: ManagerBasedRlEnv) -> None:
-        from unisim import TactileContactBatch, TactileSceneDescription, create_tactile_sensor
+        from unisim import create_tactile_sensor
+        from unisim.perception.tactile import TactileContactBatch, TactileSceneDescription
 
         self.cfg = cfg
         self.env = env
@@ -245,6 +253,8 @@ class _TactileRuntime:
         model_config = dict(cfg.model_config)
         model_config["outputs"] = tuple(cfg.outputs)
         model_config["device"] = str(self.device)
+        if cfg.model_types is not None:
+            model_config["model_types"] = tuple(cfg.model_types)
         self.sensor = create_tactile_sensor(
             cfg.sensor_type,
             num_envs=env.num_envs,

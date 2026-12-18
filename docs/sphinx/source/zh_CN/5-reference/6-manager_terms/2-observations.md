@@ -403,8 +403,8 @@ reset 只刷新选中的环境行。
 只读取当前结果，不推进传感器。部分 reset 会使缓存失效，只重置并重新计算选中行，其他
 环境行的传感器时序状态保持不变。
 
-输出字段只在 `TactileSensorCfg.outputs` 中声明；`model_config` 只放 provider 专属的
-模型参数。传感器张量设备继承环境张量设备。若物理后端使用 CPU、传感器需要 CUDA，
+输出字段只在 `TactileSensorCfg.outputs` 中声明；`model_types` 为每个安装 site 声明
+硬件型号，`model_config` 只放其余 provider 专属的模型参数。传感器张量设备继承环境张量设备。若物理后端使用 CPU、传感器需要 CUDA，
 将环境的 `collector_tensor_device` 设为 CUDA。`attachment_sites` 定义传感器坐标系；
 可选的 `contact_body_names` 为每个 site 指定提供已声明接触传感器的 body，该 body
 可以不同于 site 所属 body。
@@ -424,11 +424,12 @@ from unilab.envs import mdp
 from unilab.managers.observation_manager import ObservationTermCfg
 
 tactile = mdp.TactileSensorCfg(
-    sensor_type="sharpa",
+    sensor_type="sharpa-tacmap",
     entity_name="hand",
     attachment_sites=("thumb_pad", "index_pad"),
     target_bodies=("object",),
     outputs=("tactile_forces", "distance_along_normal"),
+    model_types=("W01", "W01"),
     model_config={"map_types": ("TH", "TH")},
 )
 
