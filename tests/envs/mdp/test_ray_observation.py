@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -775,6 +776,39 @@ def test_camera_pattern_generates_normalized_pinhole_rays() -> None:
         atol=1e-6,
         rtol=0.0,
     )
+
+
+def test_camera_pattern_uses_explicit_off_center_intrinsics() -> None:
+    pattern = RayCameraPatternCfg(width=3, height=2, fx=2.0, fy=4.0, cx=0.5, cy=0.5)
+    directions = pattern.directions(torch.device("cpu"))
+
+    assert pattern.ray_count == 6
+    torch.testing.assert_close(directions[0], torch.tensor((1.0, 0.0, 0.0)))
+    torch.testing.assert_close(
+        directions[1],
+        torch.tensor((1.0, -0.5, 0.0)) / math.sqrt(1.25),
+        atol=1e-6,
+        rtol=0.0,
+    )
+    torch.testing.assert_close(
+        directions[-1],
+        torch.tensor((1.0, -1.0, -0.25)) / math.sqrt(2.0625),
+        atol=1e-6,
+        rtol=0.0,
+    )
+
+
+def test_camera_pattern_rejects_ambiguous_or_partial_intrinsics() -> None:
+    for kwargs in (
+        {},
+        {"fovy": 90.0, "fx": 2.0, "fy": 2.0, "cx": 1.0, "cy": 1.0},
+        {"fx": 2.0, "fy": 2.0, "cx": 1.0},
+        {"fx": 0.0, "fy": 2.0, "cx": 1.0, "cy": 1.0},
+        {"fx": 2.0, "fy": float("nan"), "cx": 1.0, "cy": 1.0},
+        {"fx": 2.0, "fy": 2.0, "cx": float("inf"), "cy": 1.0},
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            RayCameraPatternCfg(width=2, height=2, **kwargs)
 
 
 def test_ray_scan_publishes_optional_hit_point(monkeypatch) -> None:
