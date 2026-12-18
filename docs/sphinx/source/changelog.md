@@ -32,6 +32,20 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   fields.
 - 允许每个 site 的触觉 `model_types` 使用重复值（例如多个 `W01` 传感器），同时继续
   对 site 和其他命名字段执行重复名称校验。
+- Accepted Torch tensors as well as NumPy arrays in the public mocap pose-write
+  contract, allowing device-resident poses to reach the packed reset composer
+  without a host round trip. NumPy behavior is unchanged.
+- 公共 mocap 位姿写入接口同时接受 Torch 张量和 NumPy 数组，使设备端位姿无需
+  经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
+### Added / 新增
+
+- Added explicit off-center pinhole intrinsics `fx`, `fy`, `cx`, and `cy` to
+  `RayCameraPatternCfg`. The existing `fovy` pattern is unchanged; specifying
+  both parameterizations or only part of the intrinsics fails closed
+  ([#2743](https://github.com/Motphys/UniLab/issues/2743)).
+- 为 `RayCameraPatternCfg` 新增显式离轴针孔内参 `fx`、`fy`、`cx` 和 `cy`。
+  原有 `fovy` 模式保持不变；同时指定两种参数化或仅指定部分内参时 fail closed
+  （[#2743](https://github.com/Motphys/UniLab/issues/2743)）。
 
 ## 1.7.0 (2026-12-16)
 
