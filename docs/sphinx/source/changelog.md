@@ -13,6 +13,16 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased / 未发布
+
+### Changed / 变更
+
+- Accepted Torch tensors as well as NumPy arrays in the public mocap pose-write
+  contract, allowing device-resident poses to reach the packed reset composer
+  without a host round trip. NumPy behavior is unchanged.
+- 公共 mocap 位姿写入接口同时接受 Torch 张量和 NumPy 数组，使设备端位姿无需
+  经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
+
 ## 1.7.0 (2026-12-16)
 
 ### Added / 新增
