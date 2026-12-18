@@ -25,6 +25,14 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   provider；同时将 Sharpa TacMap 示例和集成测试更新为 `sharpa-tacmap` provider
   名称及当前的 `unitac.sharpa_tacmap` 模块路径。
 
+### Fixed / 修复
+
+- Allow repeated per-site tactile `model_types` values, such as multiple `W01`
+  sensors, while retaining duplicate-name validation for sites and other named
+  fields.
+- 允许每个 site 的触觉 `model_types` 使用重复值（例如多个 `W01` 传感器），同时继续
+  对 site 和其他命名字段执行重复名称校验。
+
 ## 1.7.0 (2026-12-16)
 
 ### Added / 新增

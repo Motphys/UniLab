@@ -20,7 +20,13 @@ if TYPE_CHECKING:
     from unilab.managers.types import ManagerBasedRlEnv
 
 
-def _names(value: Sequence[str], name: str, *, allow_empty: bool = False) -> tuple[str, ...]:
+def _names(
+    value: Sequence[str],
+    name: str,
+    *,
+    allow_empty: bool = False,
+    allow_duplicates: bool = False,
+) -> tuple[str, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise TypeError(f"{name} must be a sequence of names")
     result = tuple(value)
@@ -28,7 +34,7 @@ def _names(value: Sequence[str], name: str, *, allow_empty: bool = False) -> tup
         not isinstance(item, str) or not item for item in result
     ):
         raise ValueError(f"{name} must contain non-empty strings")
-    if len(set(result)) != len(result):
+    if not allow_duplicates and len(set(result)) != len(result):
         raise ValueError(f"{name} must not contain duplicates")
     return result
 
@@ -96,7 +102,7 @@ class TactileSensorCfg:
                 _names(self.target_geom_names, "target_geom_names"),
             )
         if self.model_types is not None:
-            model_types = _names(self.model_types, "model_types")
+            model_types = _names(self.model_types, "model_types", allow_duplicates=True)
             if len(model_types) != len(self.attachment_sites):
                 raise ValueError("model_types must contain one model type per attachment site")
             object.__setattr__(self, "model_types", model_types)
