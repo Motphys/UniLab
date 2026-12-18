@@ -167,9 +167,13 @@ class RayCameraPatternCfg:
 
     width: int
     height: int
-    fovy: float
+    fovy: float | None = None
     forward: Sequence[float] = (1.0, 0.0, 0.0)
     up: Sequence[float] = (0.0, 0.0, 1.0)
+    fx: float | None = None
+    fy: float | None = None
+    cx: float | None = None
+    cy: float | None = None
 
     def __post_init__(self) -> None:
         """Validate the camera geometry and frame vectors."""
@@ -179,10 +183,29 @@ class RayCameraPatternCfg:
             raise TypeError("RayCameraPatternCfg height must be an integer")
         if self.width <= 0 or self.height <= 0:
             raise ValueError("RayCameraPatternCfg width and height must be positive")
-        if isinstance(self.fovy, bool) or not isinstance(self.fovy, (int, float)):
-            raise TypeError("RayCameraPatternCfg fovy must be a real number")
-        if not math.isfinite(float(self.fovy)) or not 0.0 < float(self.fovy) < 180.0:
-            raise ValueError("RayCameraPatternCfg fovy must be in (0, 180) degrees")
+        intrinsics = (self.fx, self.fy, self.cx, self.cy)
+        if any(value is not None for value in intrinsics):
+            if self.fovy is not None:
+                raise ValueError("RayCameraPatternCfg fovy and fx/fy/cx/cy are mutually exclusive")
+            if any(value is None for value in intrinsics):
+                raise ValueError("RayCameraPatternCfg requires all of fx, fy, cx, and cy")
+            for name, value in (("fx", self.fx), ("fy", self.fy)):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise TypeError(f"RayCameraPatternCfg {name} must be a real number")
+                if not math.isfinite(float(value)) or value <= 0.0:
+                    raise ValueError(f"RayCameraPatternCfg {name} must be positive and finite")
+            for name, value in (("cx", self.cx), ("cy", self.cy)):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise TypeError(f"RayCameraPatternCfg {name} must be a real number")
+                if not math.isfinite(float(value)):
+                    raise ValueError(f"RayCameraPatternCfg {name} must be finite")
+        else:
+            if self.fovy is None:
+                raise ValueError("RayCameraPatternCfg requires fovy or all of fx, fy, cx, and cy")
+            if isinstance(self.fovy, bool) or not isinstance(self.fovy, (int, float)):
+                raise TypeError("RayCameraPatternCfg fovy must be a real number")
+            if not math.isfinite(float(self.fovy)) or not 0.0 < float(self.fovy) < 180.0:
+                raise ValueError("RayCameraPatternCfg fovy must be in (0, 180) degrees")
         forward = _real_sequence(self.forward, "RayCameraPatternCfg forward", 3)
         up = _real_sequence(self.up, "RayCameraPatternCfg up", 3)
         forward_tensor = torch.tensor(forward, dtype=torch.float64)
@@ -211,9 +234,15 @@ class RayCameraPatternCfg:
         up = torch.tensor(self.up, dtype=torch.float32, device=device)
         right = torch.linalg.cross(forward, up)
         right = right / torch.linalg.vector_norm(right)
-        focal = (self.height / 2.0) / math.tan(math.radians(self.fovy) / 2.0)
-        x = ((torch.arange(self.width, device=device) + 0.5) - self.width / 2.0) / focal
-        y = ((torch.arange(self.height, device=device) + 0.5) - self.height / 2.0) / focal
+        if self.fx is None:
+            assert self.fovy is not None
+            fx = fy = (self.height / 2.0) / math.tan(math.radians(self.fovy) / 2.0)
+            cx, cy = self.width / 2.0, self.height / 2.0
+        else:
+            assert self.fy is not None and self.cx is not None and self.cy is not None
+            fx, fy, cx, cy = self.fx, self.fy, self.cx, self.cy
+        x = ((torch.arange(self.width, device=device) + 0.5) - cx) / fx
+        y = ((torch.arange(self.height, device=device) + 0.5) - cy) / fy
         grid_x, grid_y = torch.meshgrid(x, y, indexing="xy")
         directions = (
             forward[None, None, :]

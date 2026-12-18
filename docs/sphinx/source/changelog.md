@@ -13,6 +13,18 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased / 未发布
+
+### Added / 新增
+
+- Added explicit off-center pinhole intrinsics `fx`, `fy`, `cx`, and `cy` to
+  `RayCameraPatternCfg`. The existing `fovy` pattern is unchanged; specifying
+  both parameterizations or only part of the intrinsics fails closed
+  ([#2743](https://github.com/Motphys/UniLab/issues/2743)).
+- 为 `RayCameraPatternCfg` 新增显式离轴针孔内参 `fx`、`fy`、`cx` 和 `cy`。
+  原有 `fovy` 模式保持不变；同时指定两种参数化或仅指定部分内参时 fail closed
+  （[#2743](https://github.com/Motphys/UniLab/issues/2743)）。
+
 ## 1.7.0 (2026-12-16)
 
 ### Added / 新增
