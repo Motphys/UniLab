@@ -172,9 +172,12 @@ class ReplayBuffer:
                 (slot_rows, self._storage_width),
                 dtype=torch.float32,
                 device=self._ingress_device,
-            ).share_memory_()
+            )
             for _ in range(depth)
         ]
+        if self._ipc:
+            for slot in self._ingress_slots:
+                slot.share_memory_()
         self._ingress_starts = torch.zeros(depth, dtype=torch.int64).share_memory_()
         self._ingress_counts = torch.zeros(depth, dtype=torch.int64).share_memory_()
         self._published_ptr = torch.zeros(1, dtype=torch.int64).share_memory_()

@@ -328,15 +328,19 @@ class SharedInferenceRing:
                 (self.capacity, self.num_envs, self.obs_dim),
                 dtype=torch.float32,
                 device=target,
-            ).share_memory_()
+            )
             self.dones = torch.empty(
                 (self.capacity, self.num_envs), dtype=torch.float32, device=target
-            ).share_memory_()
+            )
             self.actions = torch.empty(
                 (self.capacity, self.num_envs, self.action_dim),
                 dtype=torch.float32,
                 device=target,
-            ).share_memory_()
+            )
+            if self._interprocess:
+                self.observations.share_memory_()
+                self.dones.share_memory_()
+                self.actions.share_memory_()
 
             self._free_slots = _SPAWN_CTX.Semaphore(self.capacity)
             self._observation_ready = _SPAWN_CTX.Semaphore(0)
