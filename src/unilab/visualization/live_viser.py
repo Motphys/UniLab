@@ -5,10 +5,10 @@ Streams a bounded subset of training environments to a browser ``viser`` server
 without stalling training:
 
 - Zero-overhead fast path when no browser clients are connected or rendering is
-  paused in the UI (no physics snapshot, ``mj_forward``, or WebSocket send).
+  paused in the UI (no physics snapshot, ``mj_kinematics``, or WebSocket send).
 - Wall-clock FPS throttling decoupled from simulation step rate.
-- Non-blocking single-slot background thread for ``mj_forward`` and Viser scene
-  updates, dropping intermediate frames when busy.
+- Non-blocking single-slot background thread for ``mj_kinematics`` and Viser
+  scene updates, dropping intermediate frames when busy.
 """
 
 from __future__ import annotations
@@ -115,15 +115,14 @@ def _apply_state_row(
     state_row: np.ndarray,
     mocap_row: tuple[np.ndarray, np.ndarray] | None,
 ) -> None:
-    """Apply one detached physics-state row to ``data`` and run ``mj_forward``."""
+    """Apply one detached physics-state row to ``data`` and run ``mj_kinematics``."""
     parts = layout.split_state(state_row)
     data.time = float(parts.time)
     data.qpos[:] = parts.qpos
-    data.qvel[:] = parts.qvel
     if model.nmocap:
         data.mocap_pos[:] = mocap_row[0] if mocap_row is not None else parts.mocap_pos
         data.mocap_quat[:] = mocap_row[1] if mocap_row is not None else parts.mocap_quat
-    mujoco.mj_forward(model, data)
+    mujoco.mj_kinematics(model, data)
 
 
 class LiveViserViewer:
@@ -307,6 +306,8 @@ class LiveViserViewer:
                         name_prefix="/mujoco/live/batch",
                         position_offsets=self._offsets,
                         render_plane=True,
+                        cast_shadow=False,
+                        receive_shadow=False,
                     ),
                 }
             ]
@@ -374,7 +375,7 @@ class LiveViserViewer:
                 self._pub_cond.notify()
 
     def _publish_loop(self) -> None:
-        """Apply queued snapshots with ``mj_forward`` and push transforms to Viser."""
+        """Apply queued snapshots with ``mj_kinematics`` and push transforms to Viser."""
         active_mode, active_slot = self._display_mode, self._selected_slot
         while True:
             with self._pub_cond:
