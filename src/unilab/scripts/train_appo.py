@@ -38,6 +38,7 @@ from unilab.training import (
 from unilab.training.experiment import ExperimentTracker, build_device_resolution
 from unilab.training.onnx_export import export_policy_onnx, verify_policy_onnx
 from unilab.training.run import (
+    maybe_wrap_live_viser_env_factory,
     reject_removed_validation_keys,
     resolve_run_log_dir,
     run_viser_playback_if_selected,
@@ -120,8 +121,10 @@ def build_appo_runner_kwargs(
 
     runner_kwargs = {
         "env_name": cfg.training.task_name,
-        "env_factory": registry_env_factory(
-            str(cfg.training.task_name), str(cfg.training.sim_backend)
+        "env_factory": maybe_wrap_live_viser_env_factory(
+            registry_env_factory(str(cfg.training.task_name), str(cfg.training.sim_backend)),
+            cfg,
+            entrypoint="train_appo",
         ),
         "env_cfg_overrides": routed_env_cfg_override,
         "rl_cfg": rl_cfg,
