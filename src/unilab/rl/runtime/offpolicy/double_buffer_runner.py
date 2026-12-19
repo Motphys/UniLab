@@ -1604,6 +1604,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             ingress_device=self.device if gpu_centric_collector else "cpu",
             # Host transport still owns a CUDA replay device and CPU ingress.
             require_completion_receipt=self.produces_completion_receipts,
+            ipc=self.collector_execution == "spawn",
         )
         self._active_replay_buffer = replay_buffer
         self._shared_resources.append(replay_buffer)
@@ -1658,6 +1659,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             device=inference_ring_device,
             capacity=self.inference_slot_capacity,
             epoch=self.inference_epoch,
+            interprocess=self.collector_execution == "spawn",
         )
         self._active_inference_ring = inference_slot
         self._shared_resources.append(inference_slot)

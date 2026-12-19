@@ -39,6 +39,7 @@ class ReplayBuffer:
         ingress_depth: int = DEFAULT_INGRESS_DEPTH,
         ingress_device: str | torch.device = "cpu",
         require_completion_receipt: bool = True,
+        ipc: bool = True,
     ):
         self.capacity = capacity
         self.device = device
@@ -47,6 +48,7 @@ class ReplayBuffer:
         self._action_dim = action_dim
         self._critic_dim = critic_dim
         self._require_completion_receipt = bool(require_completion_receipt)
+        self._ipc = bool(ipc)
         self.last_incremental_h2d_time_s = 0.0
         self.trace_recorder: Any | None = None
         self.trace_thread_time = False
@@ -335,7 +337,7 @@ class ReplayBuffer:
         ingress semaphores. Driver and IPC export failures must fail closed
         instead of becoming a missing receipt.
         """
-        if not isinstance(completion, EventCompletion):
+        if not self._ipc or not isinstance(completion, EventCompletion):
             return
         handle = bytes(completion.event.ipc_handle())
         producer = completion.producer_id.encode("utf-8")
@@ -392,6 +394,8 @@ class ReplayBuffer:
 
     def import_ingress_publication(self) -> CompletionTokenProtocol | None:
         """Import the replay-owned publication receipt once per new shared version."""
+        if not self._ipc:
+            return self._last_completion
         version = int(self._completion_metadata_version[0])
         if version == self._completion_metadata_local_version:
             return self._last_completion
@@ -639,6 +643,7 @@ class ReplayBuffer:
                 completion = record_ingress_publication(
                     completion,
                     stream=self._ingress_read_stream(),
+                    interprocess=self._ipc,
                 )
                 completion = publication_receipt(
                     completion,

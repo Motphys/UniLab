@@ -1373,6 +1373,7 @@ def test_runner_constructs_only_bounded_device_replay(
         "ingress_depth": 2,
         "ingress_device": "cpu",
         "require_completion_receipt": True,
+        "ipc": True,
     }
     assert _FakePipeline.last_kwargs == {
         "device": "cuda",

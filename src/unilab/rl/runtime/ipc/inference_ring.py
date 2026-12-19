@@ -261,6 +261,7 @@ class SharedInferenceRing:
         device: str | torch.device = "cpu",
         capacity: int = 1,
         epoch: int = 0,
+        interprocess: bool = True,
     ) -> None:
         if isinstance(num_envs, bool) or not isinstance(num_envs, int):
             raise TypeError("inference ring num_envs must be an integer")
@@ -277,6 +278,7 @@ class SharedInferenceRing:
         if epoch < 0:
             raise ValueError("inference ring epoch must be non-negative")
 
+        self._interprocess = bool(interprocess)
         target = torch.device(device)
         if target.type not in {"cpu", "cuda"}:
             raise ValueError(f"inference rings support CPU and CUDA only, got {target!s}")
@@ -285,7 +287,7 @@ class SharedInferenceRing:
                 raise RuntimeError(f"CUDA inference ring requested on unavailable {target}")
             if target.index is None:
                 target = torch.device("cuda", index=torch.cuda.current_device())
-            if not hasattr(torch.cuda.Event, "from_ipc_handle"):
+            if self._interprocess and not hasattr(torch.cuda.Event, "from_ipc_handle"):
                 raise RuntimeError("PyTorch CUDA events do not support interprocess handles")
 
         self.num_envs = int(num_envs)
@@ -366,10 +368,10 @@ class SharedInferenceRing:
                     handles = []
                     try:
                         for slot in range(self.capacity):
-                            event = torch.cuda.Event(interprocess=True)
+                            event = torch.cuda.Event(interprocess=self._interprocess)
                             events.append(event)
                             local_events[slot] = event
-                            handles.append(event.ipc_handle())
+                            handles.append(event.ipc_handle() if self._interprocess else b"")
                     finally:
                         if len(handles) != self.capacity:
                             local_events.clear()
@@ -380,11 +382,17 @@ class SharedInferenceRing:
                             else:
                                 self._consumer_done_event_handles = ()
                         elif event_kind == "observation":
-                            self._observation_event_handles = tuple(handles)
+                            self._observation_event_handles = (
+                                tuple(handles) if self._interprocess else ()
+                            )
                         elif event_kind == "action":
-                            self._action_event_handles = tuple(handles)
+                            self._action_event_handles = (
+                                tuple(handles) if self._interprocess else ()
+                            )
                         else:
-                            self._consumer_done_event_handles = tuple(handles)
+                            self._consumer_done_event_handles = (
+                                tuple(handles) if self._interprocess else ()
+                            )
         except BaseException:
             # Keep constructor failures deterministic: no partially allocated
             # tensor, local CUDA event, IPC handle, semaphore, or lock is left

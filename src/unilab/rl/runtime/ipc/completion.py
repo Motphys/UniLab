@@ -123,6 +123,7 @@ def record_ingress_publication(
     completion: CompletionTokenProtocol,
     *,
     stream: Any | None,
+    interprocess: bool = True,
 ) -> CompletionTokenProtocol:
     """Record a replay-owned publication receipt after ingress writes are enqueued."""
     if stream is None or getattr(stream.device, "type", None) != "cuda":
@@ -135,7 +136,7 @@ def record_ingress_publication(
         sequence=completion.sequence,
         producer_id=completion.producer_id,
     )
-    event = torch.cuda.Event(interprocess=True)
+    event = torch.cuda.Event(interprocess=interprocess)
     event.record(stream)
     return EventCompletion(
         contract_version=completion.contract_version,
