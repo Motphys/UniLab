@@ -602,7 +602,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             target_frequency=self.target_frequency,
             policy_before_critic=self.policy_before_critic,
         )
-        self._warm_representative_actor(context)
+        if self.collector_execution != "inline":
+            self._warm_representative_actor(context)
         pipeline_warmup = getattr(replay_pipeline, "warmup", None)
         replay_batch = None
         if callable(pipeline_warmup):
