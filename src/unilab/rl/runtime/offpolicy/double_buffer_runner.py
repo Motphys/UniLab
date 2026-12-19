@@ -1756,10 +1756,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             queue_factory = (
                 queue_module.Queue if self.collector_execution == "inline" else _SPAWN_CTX.Queue
             )
-            inference_request_queue = queue_factory(maxsize=1)
-            inference_response_queue = queue_factory(maxsize=1)
+            inference_request_queue: Any = queue_factory(maxsize=1)
+            inference_response_queue: Any = queue_factory(maxsize=1)
 
-            metrics_queue = queue_factory(maxsize=100)
+            metrics_queue: Any = queue_factory(maxsize=100)
 
             # --- DP init broadcast must land before the collector's first ---
             # --- inference request reaches learner.actor ---
