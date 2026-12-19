@@ -20,6 +20,7 @@ import copy
 import queue
 import threading
 from collections import deque
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -131,6 +132,67 @@ def test_scheduler_rejects_out_of_order_collector_publication() -> None:
 
     with pytest.raises(RuntimeError, match="expected 0, got 1"):
         scheduler.record_inference(1)
+
+
+def test_inline_collector_uses_thread_stream_and_preserves_shared_resources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = object.__new__(device_runner_module.DoubleBufferOffPolicyRunner)
+    runner.collector_execution = "inline"
+    runner.device = "cuda:0"
+    collector_stream = object()
+    runner._collector_stream = collector_stream
+    runner._inline_collector_error = None
+    stream_calls: list[tuple[object, object]] = []
+    monkeypatch.setattr(
+        device_runner_module.torch.cuda,
+        "device",
+        lambda device: stream_calls.append(("device", device)) or nullcontext(),
+    )
+    monkeypatch.setattr(
+        device_runner_module.torch.cuda,
+        "stream",
+        lambda stream: stream_calls.append(("stream", stream)) or nullcontext(),
+    )
+    collector_calls: list[dict] = []
+
+    def collector(**kwargs):
+        collector_calls.append(kwargs)
+
+    runner._start_inline_collector(
+        collector,
+        {"stop_event": threading.Event(), "metrics_queue": queue.Queue()},
+    )
+    runner._collector_process.join(timeout=1.0)
+
+    assert not runner._collector_process.is_alive()
+    assert stream_calls == [("device", "cuda:0"), ("stream", collector_stream)]
+    assert collector_calls[0]["release_ipc_resources"] is False
+
+
+def test_inline_collector_propagates_thread_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = object.__new__(device_runner_module.DoubleBufferOffPolicyRunner)
+    runner.collector_execution = "inline"
+    runner.device = "cuda:0"
+    runner._collector_stream = object()
+    runner._inline_collector_error = None
+    monkeypatch.setattr(device_runner_module.torch.cuda, "device", lambda _device: nullcontext())
+    monkeypatch.setattr(device_runner_module.torch.cuda, "stream", lambda _stream: nullcontext())
+    stop_event = threading.Event()
+    metrics_queue = queue.Queue()
+
+    def fail(**_kwargs):
+        raise ValueError("inline collector failure")
+
+    runner._start_inline_collector(
+        fail,
+        {"stop_event": stop_event, "metrics_queue": metrics_queue},
+    )
+    runner._collector_process.join(timeout=1.0)
+
+    assert stop_event.is_set()
+    assert "inline collector failure" in metrics_queue.get_nowait()["error"]
+    assert "inline collector failure" in runner._read_collector_error()
 
 
 def test_runner_close_releases_ipc_when_terminal_cleanup_fails(monkeypatch) -> None:

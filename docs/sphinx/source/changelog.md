@@ -49,6 +49,12 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
 ### Added / 新增
 
+- Add opt-in single-process dual-CUDA-stream collection for SAC and FlashSAC
+  through `training.collector_execution=inline`, while retaining the spawned
+  collector baseline ([#2748](https://github.com/Motphys/UniLab/issues/2748)).
+- 通过 `training.collector_execution=inline` 为 SAC 和 FlashSAC 新增可选的
+  单进程双 CUDA Stream 采集，并保留 spawned collector 基线路径
+  （[#2748](https://github.com/Motphys/UniLab/issues/2748)）。
 - Added explicit off-center pinhole intrinsics `fx`, `fy`, `cx`, and `cy` to
   `RayCameraPatternCfg`. The existing `fovy` pattern is unchanged; specifying
   both parameterizations or only part of the intrinsics fails closed

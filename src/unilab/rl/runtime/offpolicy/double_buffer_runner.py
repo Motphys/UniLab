@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import queue as queue_module
 import statistics
+import threading
 import time
+import traceback
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
@@ -34,6 +36,7 @@ from unilab.rl.runtime.device import (
     device_runtime_capabilities,
     sync_device,
 )
+from unilab.rl.runtime.ipc.collector_error import collector_error_guard
 from unilab.rl.runtime.ipc.inference_ring import (
     SharedInferenceRing,
     estimate_inference_ring_bytes,
@@ -199,6 +202,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self,
         *,
         replay_prefetch_mode: str = "one_tick",
+        collector_execution: str = "spawn",
         collector_cpu_ids: list[int] | None = None,
         dp_sync: DpParameterSync | None = None,
         learner_prepare_hook: Callable[[Any, OffPolicyWarmupContext], None] | None = None,
@@ -316,6 +320,23 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         )
         self.inference_placement = inference_placement
         self.collector_tensor_native = inference_placement.collector_tensor_native
+        if collector_execution not in {"spawn", "inline"}:
+            raise ValueError(
+                f"collector_execution must be 'spawn' or 'inline', got {collector_execution!r}"
+            )
+        self.collector_execution = collector_execution
+        self._collector_stream: torch.cuda.Stream | None = None
+        self._learner_stream: torch.cuda.Stream | None = None
+        self._inline_collector_error: str | None = None
+        if collector_execution == "inline":
+            if dp_sync is not None:
+                raise ValueError("inline collector execution does not support data parallelism")
+            if inference_placement.mode is not InferenceTransport.CUDA:
+                raise ValueError(
+                    "inline collector execution requires CUDA tensor-native collection"
+                )
+            self._collector_stream = torch.cuda.Stream(device=self.device)
+            self._learner_stream = torch.cuda.Stream(device=self.device)
         self.runtime_settings = runtime_settings
         self.inference_slot_capacity = runtime_settings.inference_slot_capacity
         if isinstance(inference_epoch, bool) or not isinstance(inference_epoch, int):
@@ -350,6 +371,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             "schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION,
             "inference_owner": "learner",
             "collector_actor": False,
+            "collector_execution": self.collector_execution,
+            "collector_processes": 0 if self.collector_execution == "inline" else 1,
             "collector_accelerator_context": self.collector_backend_device is not None,
             "collector_backend_device": self.collector_backend_device,
             "collector_torch_inference": False,
@@ -634,6 +657,40 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self.runtime_manifest.pop("inference_timing", None)
             raise
 
+    def _start_inline_collector(self, target_fn: Callable, kwargs: dict) -> None:
+        """Run collection on its own CUDA stream without spawning a process."""
+        if self.collector_execution != "inline" or self._collector_stream is None:
+            raise RuntimeError(
+                "inline collector startup requires inline execution and a CUDA stream"
+            )
+        self._inline_collector_error = None
+        collector_kwargs = {**kwargs, "release_ipc_resources": False}
+
+        def run() -> None:
+            try:
+                with collector_error_guard(
+                    metrics_queue=collector_kwargs.get("metrics_queue"),
+                    stop_event=collector_kwargs.get("stop_event"),
+                    label="inline collector",
+                ):
+                    with torch.cuda.device(self.device), torch.cuda.stream(self._collector_stream):
+                        target_fn(**collector_kwargs)
+            except Exception:
+                self._inline_collector_error = traceback.format_exc()
+
+        self._collector_process = threading.Thread(
+            target=run,
+            name="offpolicy-inline-collector",
+            daemon=True,
+        )
+        self._collector_process.start()
+
+    def _read_collector_error(self) -> str:
+        """Return the inline traceback or the spawned-process diagnostic."""
+        if self.collector_execution == "inline":
+            return self._inline_collector_error or "Inline collector thread stopped unexpectedly."
+        return super()._read_collector_error()
+
     def _shutdown_collector(self) -> None:
         """Release the lock-step collector without waiting on a tick deadline."""
         # Set the stop event before publishing STOPPED: a collector that
@@ -646,6 +703,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         if process is not None and process.is_alive():
             process.join(timeout=5.0)
             if process.is_alive():
+                if self.collector_execution == "inline":
+                    raise RuntimeError("Inline collector thread did not stop within 5 seconds")
                 process.terminate()
                 process.join(timeout=5.0)
 
@@ -658,8 +717,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
     ) -> None:
         """Consume the collector's final metric publication after quiesce.
 
-        ``_shutdown_collector`` joins the process before this call. The worker
-        publishes its final partial collector-metric window from its ``finally``
+        ``_shutdown_collector`` joins the process or thread before this call. The
+        worker publishes its final partial collector-metric window from its ``finally``
         block, so a bounded queue still preserves every message. Draining here
         is therefore safe even when the process exits between the learner's
         normal polling points.
@@ -1372,13 +1431,17 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_logger = None
         self._active_replay_buffer = None
         self._active_inference_ring = None
+        inline = self.collector_execution == "inline"
+        device_context = torch.cuda.device(self.device) if inline else nullcontext()
+        stream_context = torch.cuda.stream(self._learner_stream) if inline else nullcontext()
         try:
-            self._learn_impl(
-                max_iterations=max_iterations,
-                save_interval=save_interval,
-                log_dir=log_dir,
-                logger_type=logger_type,
-            )
+            with device_context, stream_context:
+                self._learn_impl(
+                    max_iterations=max_iterations,
+                    save_interval=save_interval,
+                    log_dir=log_dir,
+                    logger_type=logger_type,
+                )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
                 self._shutdown_recorder.record_failure(exc)
@@ -1689,11 +1752,14 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_logger = logger
         try:
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/dp_init")
-            # --- inference coordination queues ---
-            inference_request_queue = _SPAWN_CTX.Queue(maxsize=1)
-            inference_response_queue = _SPAWN_CTX.Queue(maxsize=1)
+            # Inline collection uses thread queues; spawned collection uses process queues.
+            queue_factory = (
+                queue_module.Queue if self.collector_execution == "inline" else _SPAWN_CTX.Queue
+            )
+            inference_request_queue = queue_factory(maxsize=1)
+            inference_response_queue = queue_factory(maxsize=1)
 
-            metrics_queue = _SPAWN_CTX.Queue(maxsize=100)
+            metrics_queue = queue_factory(maxsize=100)
 
             # --- DP init broadcast must land before the collector's first ---
             # --- inference request reaches learner.actor ---
@@ -1745,11 +1811,17 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             # learner is still in its startup sleep. It must observe a healthy
             # waiting learner, never the pre-start STOPPED phase.
             self._learner_coordination.mark_waiting()
-            with torch_thread_env(self.torch_thread_runtime, role="collector"):
-                self._start_collector(
+            if self.collector_execution == "inline":
+                self._start_inline_collector(
                     target_fn=offpolicy_collector_fn,
                     kwargs={"stop_event": self._stop_event, **collector_kwargs},
                 )
+            else:
+                with torch_thread_env(self.torch_thread_runtime, role="collector"):
+                    self._start_collector(
+                        target_fn=offpolicy_collector_fn,
+                        kwargs={"stop_event": self._stop_event, **collector_kwargs},
+                    )
             self._shutdown_recorder.set_phase(owner="learner", phase="training/startup_complete")
 
             time.sleep(0.5)

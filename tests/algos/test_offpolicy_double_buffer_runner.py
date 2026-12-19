@@ -136,6 +136,7 @@ def test_offpolicy_config_has_one_replay_path():
     cfg = _offpolicy_cfg()
     assert cfg.training.replay_prefetch_mode == "one_tick"
     assert cfg.training.env_steps_per_sync == 1
+    assert cfg.training.collector_execution == "spawn"
     assert cfg.training.inference_slot_capacity == 1
     assert cfg.training.collector_metrics_interval == 32
     assert cfg.training.replay_ingress_depth == 2
