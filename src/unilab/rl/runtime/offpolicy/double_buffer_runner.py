@@ -1432,6 +1432,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_replay_buffer = None
         self._active_inference_ring = None
         inline = self.collector_execution == "inline"
+        if inline:
+            initialization_stream = torch.cuda.current_stream(self.device)
+            assert self._collector_stream is not None and self._learner_stream is not None
+            self._collector_stream.wait_stream(initialization_stream)
+            self._learner_stream.wait_stream(initialization_stream)
         device_context = torch.cuda.device(self.device) if inline else nullcontext()
         stream_context = torch.cuda.stream(self._learner_stream) if inline else nullcontext()
         try:
