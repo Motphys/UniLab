@@ -341,10 +341,6 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 raise ValueError(
                     "inline collector execution requires CUDA tensor-native collection"
                 )
-            if bool(getattr(self.learner, "use_update_cycle", False)):
-                raise ValueError(
-                    "inline collector execution does not support the learner whole-cycle CUDA graph"
-                )
             self._collector_stream = torch.cuda.Stream(device=self.device)
             self._learner_stream = torch.cuda.Stream(device=self.device)
         self.runtime_settings = runtime_settings

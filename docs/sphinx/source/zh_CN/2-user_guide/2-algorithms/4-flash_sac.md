@@ -56,8 +56,7 @@ training 不受支持。
 `training.collector_execution=inline` 在调用线程执行 collector，并在同一进程的
 后台线程执行 learner，不再启动 collector 子进程。collector 与 learner 使用独立
 CUDA Stream，inference ring 的 CUDA Event 保持观测和动作的顺序依赖。该模式仅支持
-单 rank 的 CUDA tensor-native 采集，并禁用 learner whole-cycle CUDA graph；默认
-`spawn` 模式保留用于子进程基线和其他后端。
+单 rank 的 CUDA tensor-native 采集；默认 `spawn` 模式保留用于子进程基线和其他后端。
 
 日志根目录为 `logs/flash_sac/<task>/`。
 

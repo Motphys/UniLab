@@ -64,9 +64,8 @@ MPS learner device. CPU and XPU training are unsupported.
 collection on the caller thread and a learner thread in the same process. The
 collector and learner use separate CUDA streams, while inference-ring events
 preserve observation/action ordering. This mode requires single-rank CUDA
-tensor-native collection and disables the learner whole-cycle CUDA graph; the
-default `spawn` mode remains available for spawned-process baselines and other
-backends.
+tensor-native collection; the default `spawn` mode remains available for
+spawned-process baselines and other backends.
 
 The log root is `logs/flash_sac/<task>/`.
 
