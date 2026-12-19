@@ -134,16 +134,30 @@ def test_scheduler_rejects_out_of_order_collector_publication() -> None:
         scheduler.record_inference(1)
 
 
-def test_inline_collector_uses_thread_stream_and_preserves_shared_resources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _make_inline_runner():
     runner = object.__new__(device_runner_module.DoubleBufferOffPolicyRunner)
     runner.collector_execution = "inline"
     runner.device = "cuda:0"
-    collector_stream = object()
-    runner._collector_stream = collector_stream
+    runner._collector_stream = SimpleNamespace(wait_stream=lambda _stream: None)
+    runner._learner_stream = SimpleNamespace(wait_stream=lambda _stream: None)
+    runner._inline_collector_start = threading.Event()
+    runner._inline_collector_finished = threading.Event()
+    runner._inline_collector_target = None
     runner._inline_collector_error = None
+    runner._inline_learner_error = None
+    runner._inline_learner_thread = None
+    runner._stop_event = threading.Event()
+    runner._learner_coordination = SimpleNamespace(mark_stopped=lambda: None)
+    return runner
+
+
+def test_inline_collector_uses_caller_and_preserves_shared_resources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _make_inline_runner()
+    collector_calls: list[dict] = []
     stream_calls: list[tuple[object, object]] = []
+    monkeypatch.setattr(device_runner_module.torch.cuda, "current_stream", lambda _device: object())
     monkeypatch.setattr(
         device_runner_module.torch.cuda,
         "device",
@@ -154,43 +168,53 @@ def test_inline_collector_uses_thread_stream_and_preserves_shared_resources(
         "stream",
         lambda stream: stream_calls.append(("stream", stream)) or nullcontext(),
     )
-    collector_calls: list[dict] = []
 
     def collector(**kwargs):
         collector_calls.append(kwargs)
 
-    runner._start_inline_collector(
-        collector,
-        {"stop_event": threading.Event(), "metrics_queue": queue.Queue()},
-    )
-    runner._collector_process.join(timeout=1.0)
+    def learn_impl(**_kwargs):
+        runner._start_inline_collector(
+            collector,
+            {"stop_event": runner._stop_event, "metrics_queue": queue.Queue()},
+        )
+        assert runner._inline_collector_finished.wait(timeout=1.0)
 
-    assert not runner._collector_process.is_alive()
-    assert stream_calls == [("device", "cuda:0"), ("stream", collector_stream)]
+    runner._learn_impl = learn_impl
+    runner._learn_inline(max_iterations=0, save_interval=0, log_dir="logs", logger_type="no_print")
+
     assert collector_calls[0]["release_ipc_resources"] is False
+    assert ("stream", runner._collector_stream) in stream_calls
+    assert ("stream", runner._learner_stream) in stream_calls
+    assert not runner._inline_learner_thread.is_alive()
 
 
-def test_inline_collector_propagates_thread_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    runner = object.__new__(device_runner_module.DoubleBufferOffPolicyRunner)
-    runner.collector_execution = "inline"
-    runner.device = "cuda:0"
-    runner._collector_stream = object()
-    runner._inline_collector_error = None
+def test_inline_collector_propagates_caller_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = _make_inline_runner()
+    monkeypatch.setattr(device_runner_module.torch.cuda, "current_stream", lambda _device: object())
     monkeypatch.setattr(device_runner_module.torch.cuda, "device", lambda _device: nullcontext())
     monkeypatch.setattr(device_runner_module.torch.cuda, "stream", lambda _stream: nullcontext())
-    stop_event = threading.Event()
     metrics_queue = queue.Queue()
 
     def fail(**_kwargs):
         raise ValueError("inline collector failure")
 
-    runner._start_inline_collector(
-        fail,
-        {"stop_event": stop_event, "metrics_queue": metrics_queue},
-    )
-    runner._collector_process.join(timeout=1.0)
+    def learn_impl(**_kwargs):
+        runner._start_inline_collector(
+            fail,
+            {"stop_event": runner._stop_event, "metrics_queue": metrics_queue},
+        )
+        assert runner._inline_collector_finished.wait(timeout=1.0)
 
-    assert stop_event.is_set()
+    runner._learn_impl = learn_impl
+    with pytest.raises(ValueError, match="inline collector failure"):
+        runner._learn_inline(
+            max_iterations=0,
+            save_interval=0,
+            log_dir="logs",
+            logger_type="no_print",
+        )
+
+    assert runner._stop_event.is_set()
     assert "inline collector failure" in metrics_queue.get_nowait()["error"]
     assert "inline collector failure" in runner._read_collector_error()
 

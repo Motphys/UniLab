@@ -328,6 +328,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._collector_stream: torch.cuda.Stream | None = None
         self._learner_stream: torch.cuda.Stream | None = None
         self._inline_collector_error: str | None = None
+        self._inline_learner_error: BaseException | None = None
+        self._inline_collector_start = threading.Event()
+        self._inline_collector_finished = threading.Event()
+        self._inline_collector_target: tuple[Callable, dict] | None = None
+        self._inline_learner_thread: threading.Thread | None = None
         if collector_execution == "inline":
             if dp_sync is not None:
                 raise ValueError("inline collector execution does not support data parallelism")
@@ -658,38 +663,34 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             raise
 
     def _start_inline_collector(self, target_fn: Callable, kwargs: dict) -> None:
-        """Run collection on its own CUDA stream without spawning a process."""
+        """Hand collection to the caller thread while the learner runs in a thread."""
         if self.collector_execution != "inline" or self._collector_stream is None:
             raise RuntimeError(
                 "inline collector startup requires inline execution and a CUDA stream"
             )
         self._inline_collector_error = None
-        collector_kwargs = {**kwargs, "release_ipc_resources": False}
-
-        def run() -> None:
-            try:
-                with collector_error_guard(
-                    metrics_queue=collector_kwargs.get("metrics_queue"),
-                    stop_event=collector_kwargs.get("stop_event"),
-                    label="inline collector",
-                ):
-                    with torch.cuda.device(self.device), torch.cuda.stream(self._collector_stream):
-                        target_fn(**collector_kwargs)
-            except Exception:
-                self._inline_collector_error = traceback.format_exc()
-
-        self._collector_process = threading.Thread(
-            target=run,
-            name="offpolicy-inline-collector",
-            daemon=True,
+        self._inline_collector_target = (
+            target_fn,
+            {**kwargs, "release_ipc_resources": False},
         )
-        self._collector_process.start()
+        self._inline_collector_start.set()
 
     def _read_collector_error(self) -> str:
         """Return the inline traceback or the spawned-process diagnostic."""
         if self.collector_execution == "inline":
-            return self._inline_collector_error or "Inline collector thread stopped unexpectedly."
+            return self._inline_collector_error or "Inline collector stopped unexpectedly."
         return super()._read_collector_error()
+
+    def _check_collector_alive(self) -> bool:
+        """Check the caller-owned collector without treating normal shutdown as death."""
+        if self.collector_execution != "inline":
+            return super()._check_collector_alive()
+        if not self._inline_collector_finished.is_set():
+            return True
+        if self._inline_collector_error is None:
+            return True
+        print(f"\n{self._read_collector_error()}\n", flush=True)
+        return False
 
     def _shutdown_collector(self) -> None:
         """Release the lock-step collector without waiting on a tick deadline."""
@@ -699,12 +700,14 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         # "Learner stopped before inference tick".
         self._stop_event.set()
         self._learner_coordination.mark_stopped()
+        if self.collector_execution == "inline":
+            if not self._inline_collector_finished.wait(timeout=5.0):
+                raise RuntimeError("Inline collector did not stop within 5 seconds")
+            return
         process = self._collector_process
         if process is not None and process.is_alive():
             process.join(timeout=5.0)
             if process.is_alive():
-                if self.collector_execution == "inline":
-                    raise RuntimeError("Inline collector thread did not stop within 5 seconds")
                 process.terminate()
                 process.join(timeout=5.0)
 
@@ -1408,6 +1411,72 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             time.sleep(self.REPLAY_BATCH_READY_POLL_SEC)
         return True
 
+    def _learn_inline(
+        self,
+        *,
+        max_iterations: int,
+        save_interval: int,
+        log_dir: str,
+        logger_type: str,
+    ) -> None:
+        """Run the collector on the caller thread and the learner on its own stream."""
+        self._inline_collector_start.clear()
+        self._inline_collector_finished.clear()
+        self._inline_collector_target = None
+        self._inline_collector_error = None
+        self._inline_learner_error = None
+        initialization_stream = torch.cuda.current_stream(self.device)
+        assert self._collector_stream is not None and self._learner_stream is not None
+        self._collector_stream.wait_stream(initialization_stream)
+        self._learner_stream.wait_stream(initialization_stream)
+
+        def run_learner() -> None:
+            try:
+                with torch.cuda.device(self.device), torch.cuda.stream(self._learner_stream):
+                    self._learn_impl(
+                        max_iterations=max_iterations,
+                        save_interval=save_interval,
+                        log_dir=log_dir,
+                        logger_type=logger_type,
+                    )
+            except BaseException as exc:
+                self._inline_learner_error = exc
+            finally:
+                self._stop_event.set()
+                self._learner_coordination.mark_stopped()
+                self._inline_collector_start.set()
+
+        self._inline_learner_thread = threading.Thread(
+            target=run_learner,
+            name="offpolicy-inline-learner",
+            daemon=True,
+        )
+        self._inline_learner_thread.start()
+        self._inline_collector_start.wait()
+        collector_error: BaseException | None = None
+        try:
+            target = self._inline_collector_target
+            if target is not None:
+                target_fn, kwargs = target
+                with collector_error_guard(
+                    metrics_queue=kwargs.get("metrics_queue"),
+                    stop_event=kwargs.get("stop_event"),
+                    label="inline collector",
+                ):
+                    with torch.cuda.device(self.device), torch.cuda.stream(self._collector_stream):
+                        target_fn(**kwargs)
+        except BaseException as exc:
+            collector_error = exc
+            self._inline_collector_error = traceback.format_exc()
+        finally:
+            self._inline_collector_finished.set()
+            self._stop_event.set()
+            self._inline_learner_thread.join()
+        if self._inline_learner_error is not None:
+            raise self._inline_learner_error
+        if collector_error is not None:
+            raise collector_error
+
     def learn(
         self,
         max_iterations: int = 1500,
@@ -1432,15 +1501,15 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_replay_buffer = None
         self._active_inference_ring = None
         inline = self.collector_execution == "inline"
-        if inline:
-            initialization_stream = torch.cuda.current_stream(self.device)
-            assert self._collector_stream is not None and self._learner_stream is not None
-            self._collector_stream.wait_stream(initialization_stream)
-            self._learner_stream.wait_stream(initialization_stream)
-        device_context = torch.cuda.device(self.device) if inline else nullcontext()
-        stream_context = torch.cuda.stream(self._learner_stream) if inline else nullcontext()
         try:
-            with device_context, stream_context:
+            if inline:
+                self._learn_inline(
+                    max_iterations=max_iterations,
+                    save_interval=save_interval,
+                    log_dir=log_dir,
+                    logger_type=logger_type,
+                )
+            else:
                 self._learn_impl(
                     max_iterations=max_iterations,
                     save_interval=save_interval,
