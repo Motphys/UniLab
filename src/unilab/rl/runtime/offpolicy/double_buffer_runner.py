@@ -210,6 +210,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
         backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
         backend_stream_scope: Callable[[str, Any], Any] | None = None,
+        collector_env: Any = None,
         replay_pipeline_factory: Callable[..., DeviceReplayPipeline] | None = None,
         target_frequency: int = 1,
         policy_before_critic: bool = False,
@@ -331,7 +332,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._learner_stream: torch.cuda.Stream | None = None
         self._inline_collector_error: str | None = None
         self._inline_collector: InlineCollector | None = None
-        self._inline_collector_env: Any = None
+        self._inline_collector_env = collector_env
         if collector_execution == "inline":
             if dp_sync is not None:
                 raise ValueError("inline collector execution does not support data parallelism")
@@ -1732,7 +1733,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         """Run the direct actor/replay/update chain used by inline execution."""
         del logger_type
         os.makedirs(log_dir, exist_ok=True)
-        env = self.env_factory(self.num_envs, self._collector_env_cfg_override())
+        env = self._inline_collector_env or self.env_factory(
+            self.num_envs, self._collector_env_cfg_override()
+        )
+        self._inline_collector_env = env
         inference_ring = SharedInferenceRing(
             self.num_envs,
             self.obs_dim,

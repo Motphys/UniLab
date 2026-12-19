@@ -48,6 +48,7 @@ def build_double_buffer_runner(
     backend_stream_scope: Callable[[str, Any], Any] | None = None,
     runtime_settings: RuntimeSettings | None = None,
     inference_placement: InferencePlacement | None = None,
+    collector_env: Any = None,
 ) -> Any:
     """Build SAC from its Hydra owner config without interpreting it in the entrypoint.
 
@@ -122,6 +123,9 @@ def build_double_buffer_runner(
         "critic_obs_dim": critic_obs_dim,
     }
     learner_kwargs.update(learner_extra_kwargs)
+    collector_execution = str(getattr(cfg.training, "collector_execution", "spawn"))
+    if collector_execution == "inline" and collector_env is None:
+        collector_env = env_factory(cfg.algo.num_envs, env_cfg_override)
     learner = learner_cls(device=device, **learner_kwargs)
 
     return DoubleBufferOffPolicyRunner(
@@ -145,7 +149,8 @@ def build_double_buffer_runner(
         trace_thread_time=cfg.training.trace_thread_time,
         trace_cuda_events=cfg.training.trace_cuda_events,
         replay_prefetch_mode=replay_prefetch_mode,
-        collector_execution=str(getattr(cfg.training, "collector_execution", "spawn")),
+        collector_execution=collector_execution,
+        collector_env=collector_env,
         seed=cfg.algo.seed,
         nan_guard_cfg=nan_guard_cfg,
         nan_guard_factory=nan_guard_factory,
