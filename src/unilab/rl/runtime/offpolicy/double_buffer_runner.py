@@ -1554,7 +1554,6 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             stop_event=self._stop_event,
         )
         self._inline_collector = collector
-        logger.start()
         train_start_wall = time.time()
         best_mean_reward = float("-inf")
         last_mean_reward = 0.0
