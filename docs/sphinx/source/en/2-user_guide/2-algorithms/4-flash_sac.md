@@ -60,11 +60,13 @@ FlashSAC requires synchronized collection and the same sole replay path as SAC:
 bounded host ingress plus one complete replay ring on a CUDA or Apple
 MPS learner device. CPU and XPU training are unsupported.
 
-`training.collector_execution=inline` replaces the collector subprocess with a
-collector thread in the training process. The collector and learner use separate
-CUDA streams, while inference-ring events preserve observation/action ordering.
-This mode requires single-rank CUDA tensor-native collection; the default
-`spawn` mode remains available for spawned-process baselines and other backends.
+`training.collector_execution=inline` replaces the collector subprocess with
+collection on the caller thread and a learner thread in the same process. The
+collector and learner use separate CUDA streams, while inference-ring events
+preserve observation/action ordering. This mode requires single-rank CUDA
+tensor-native collection and disables the learner whole-cycle CUDA graph; the
+default `spawn` mode remains available for spawned-process baselines and other
+backends.
 
 The log root is `logs/flash_sac/<task>/`.
 
