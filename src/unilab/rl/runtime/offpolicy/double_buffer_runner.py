@@ -1487,8 +1487,6 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._learner_stream.wait_stream(initialization_stream)
         os.makedirs(log_dir, exist_ok=True)
         env = self.env_factory(self.num_envs, self._collector_env_cfg_override())
-        if env.state is None:
-            env.init_state()
         replay_buffer = ReplayBuffer(
             capacity=self.replay_buffer_n * self.num_envs,
             obs_dim=self.obs_dim,
@@ -1529,6 +1527,19 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         logger.update_runtime_manifest(self.runtime_manifest)
         self._active_logger = logger
         self._prepare_inference_timing_events()
+        inference_observations = torch.zeros(
+            (self.num_envs, self.obs_dim + self.critic_obs_dim),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        inference_dones = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
+        self._prepare_learner(
+            inference_observations=inference_observations,
+            inference_dones=inference_dones,
+            replay_pipeline=replay_pipeline,
+        )
+        if env.state is None:
+            env.init_state()
         collector = InlineCollector(
             env=env,
             num_envs=self.num_envs,
@@ -1542,17 +1553,6 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             stop_event=self._stop_event,
         )
         self._inline_collector = collector
-        inference_observations = torch.zeros(
-            (self.num_envs, self.obs_dim + self.critic_obs_dim),
-            dtype=torch.float32,
-            device=self.device,
-        )
-        inference_dones = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
-        self._prepare_learner(
-            inference_observations=inference_observations,
-            inference_dones=inference_dones,
-            replay_pipeline=replay_pipeline,
-        )
         logger.start()
         train_start_wall = time.time()
         best_mean_reward = float("-inf")
