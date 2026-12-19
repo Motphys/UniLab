@@ -1873,11 +1873,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._dp_init_broadcast()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
 
-            # Spawned collection captures learner graphs before collector startup.
-            # Inline collection defers capture until the collector has published
-            # tick 3, after its own graph warmup has completed.
-            inline_learner_prepared = self.collector_execution != "inline"
-            if not inline_learner_prepared:
+            # Algorithm-owned compilation, graph capture, actor warmup, and
+            # custom preparation hooks complete before collection starts.
+            inline_learner_prepared = True
+            if inline_learner_prepared:
                 self._prepare_learner(
                     inference_observations=inference_obs_actor,
                     inference_dones=inference_dones_actor,
