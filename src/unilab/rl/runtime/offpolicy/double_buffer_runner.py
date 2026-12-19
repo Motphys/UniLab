@@ -1823,6 +1823,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         epoch=self.inference_epoch,
                     )
                     state = env.step(actions)
+                sync_device(self.device)
                 next_obs, next_critic = split_obs_dict(state.obs)
                 if next_obs is None or next_critic is None:
                     raise TypeError("inline collector requires actor and critic observations")
@@ -1873,6 +1874,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     read_metrics=False,
                 )
                 replay_pipeline.after_tick()
+                sync_device(self.device)
                 self.learner.update_count += 1
                 cycle_times.append(time.perf_counter() - iteration_start)
                 if save_interval > 0 and iteration % save_interval == 0:
