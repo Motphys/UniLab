@@ -144,6 +144,7 @@ def build_double_buffer_runner(
         trace_thread_time=cfg.training.trace_thread_time,
         trace_cuda_events=cfg.training.trace_cuda_events,
         replay_prefetch_mode=replay_prefetch_mode,
+        collector_execution=str(getattr(cfg.training, "collector_execution", "spawn")),
         seed=cfg.algo.seed,
         nan_guard_cfg=nan_guard_cfg,
         nan_guard_factory=nan_guard_factory,

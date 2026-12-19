@@ -53,6 +53,11 @@ FlashSAC 要求同步采集，并与 SAC 共用唯一 replay 路径：有界 hos
 一个驻留在 CUDA 或 Apple MPS learner device 上的完整 replay ring。CPU 与 XPU
 training 不受支持。
 
+`training.collector_execution=inline` 用训练进程内的 collector 线程替代独立
+collector 子进程。collector 与 learner 使用独立 CUDA Stream，inference ring
+的 CUDA Event 保持观测和动作的顺序依赖。该模式仅支持单 rank 的 CUDA
+tensor-native 采集；默认 `spawn` 模式保留用于子进程基线和其他后端。
+
 日志根目录为 `logs/flash_sac/<task>/`。
 
 ## Checkpoint 兼容性
@@ -169,6 +174,7 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `training.play_only` | bool | false | 跳过训练，只回放已有 checkpoint |
 | `training.export_onnx` | bool | true | 回放时导出 `policy.onnx` |
 | `training.cuda_process_sharing` | str / null | null | null = 独立 CUDA context；`mps` 请求 CUDA MPS（守护进程由用户经 `uni-cumps` 管理） |
+| `training.collector_execution` | str | spawn | `spawn` 使用 collector 子进程；`inline` 使用单进程和独立 collector / learner CUDA Stream（仅单 rank CUDA tensor-native 采集） |
 | `training.dp_gradient_wire_dtype` | str | float32 | 多卡梯度传输 dtype；`bfloat16` 仅压缩至少含 1024 个元素的 FP32 组，平均前恢复 FP32，且独立于 AMP 改变数值精度 |
 | `training.replay_storage_dtype` | str | float16 | 设备 replay 存储：`float16` 量化 obs/action/critic 列，rewards/dones/truncated 保持 FP32，采样 batch 上转 FP32；`float32` 保留完整 FP32 ring |
 | `training.nan_guard.enabled` | bool | true | 检测非有限张量并转储诊断信息 |

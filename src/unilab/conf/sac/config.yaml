@@ -96,6 +96,9 @@ training:
   log_root: null
   log_dir: null
   env_steps_per_sync: 1
+  # 'spawn' uses a collector subprocess; 'inline' uses one process with separate
+  # collector/learner CUDA streams (single-rank CUDA tensor-native collection only).
+  collector_execution: spawn
   # Fixed in-flight learner-inference requests; 1 keeps inference strictly
   # serialized (one request in flight per collector).
   inference_slot_capacity: 1
