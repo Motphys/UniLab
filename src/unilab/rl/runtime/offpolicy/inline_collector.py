@@ -60,6 +60,7 @@ class InlineCollector:
         )
         self.inference_tick = 0
         self.total_steps = 0
+        self.actions: torch.Tensor | None = None
         self.ep_rewards: deque[float] = deque(maxlen=100)
         self.ep_lengths: deque[int] = deque(maxlen=100)
         self.ep_reward_components: defaultdict[str, list] = defaultdict(list)
@@ -81,26 +82,18 @@ class InlineCollector:
 
     def publish_observation(self) -> int:
         """Publish the current observation and return its contiguous inference tick."""
-        while not self.stop_event.is_set():
-            published = self.inference_slot.try_publish_observation(
-                tick_id=self.inference_tick,
-                observations=self.obs_t,
-                dones=self.prev_dones,
-                epoch=self.inference_epoch,
-                timeout_sec=0.1,
-            )
-            if published:
-                return self.inference_tick
-        raise RuntimeError("inline collector stopped before observation publication")
+        if self.stop_event.is_set():
+            raise RuntimeError("inline collector stopped before observation publication")
+        return self.inference_tick
 
     def complete_step(self) -> None:
         """Consume the learner action, step the environment, and publish one transition."""
         cycle_timing_ms: dict[str, float] = dict.fromkeys(COLLECTOR_TIMING_KEYS, 0.0)
         start_ns = time.perf_counter_ns()
-        actions, _policy_version = self.inference_slot.consume_action(
-            tick_id=self.inference_tick,
-            epoch=self.inference_epoch,
-        )
+        if self.actions is None:
+            raise RuntimeError("inline collector has no learner action for the current tick")
+        actions = self.actions
+        self.actions = None
         inference_tick = self.inference_tick
         self.inference_tick += 1
         state = self.env.step(actions)

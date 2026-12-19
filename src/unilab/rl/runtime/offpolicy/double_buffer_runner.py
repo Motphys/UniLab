@@ -1163,6 +1163,65 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 )
             return message
 
+    def _serve_inline_inference(
+        self,
+        *,
+        tick_id: int,
+        policy_version: int,
+        trace_recorder: TraceRecorder | None,
+    ) -> dict[str, float]:
+        """Serve actor inference directly from inline collector tensors."""
+        assert self._inline_collector is not None
+        assert self._collector_stream is not None and self._learner_stream is not None
+        self._learner_stream.wait_stream(self._collector_stream)
+        observations = self._inline_collector.obs_t
+        dones = self._inline_collector.prev_dones
+        actor_obs = observations[:, : self.obs_dim]
+        actor_adapter = get_offpolicy_actor_adapter(self.algo_type)
+        actor_context = None
+        if actor_adapter is not None and actor_adapter.actor_context_from_obs is not None:
+            actor_context = actor_adapter.actor_context_from_obs(observations, self.obs_dim)
+        if self.obs_normalization:
+            actor_obs = self.learner.obs_normalizer(actor_obs, update=False)
+        forward_timer: DeviceTimer | None = getattr(self, "_inference_forward_timer", None)
+        if forward_timer is None:
+            raise RuntimeError("Inference forward timer was not prepared at startup")
+        forward_timer.start()
+        forward_start_ns = time.perf_counter_ns()
+        with torch.no_grad():
+            actions = sample_offpolicy_actions(
+                actor=self.learner.actor,
+                algo_type=self.algo_type,
+                obs=actor_obs,
+                prev_dones=dones,
+                priv_info=actor_context,
+            )
+        forward_end_ns = time.perf_counter_ns()
+        forward_timer.stop()
+        self._inline_collector.actions = actions
+        self._collector_stream.wait_stream(self._learner_stream)
+        inference_forward_time = forward_timer.elapsed_s()
+        if trace_recorder:
+            trace_args = {"tick_id": tick_id, "policy_version": policy_version}
+            trace_recorder.add_slice(
+                "learner/inference_forward",
+                category="learner_inference",
+                start_ns=forward_start_ns,
+                end_ns=forward_end_ns,
+                args=trace_args,
+            )
+            trace_recorder.add_counter(
+                "policy_version",
+                policy_version,
+                category="learner_inference",
+            )
+        return {
+            "inference_h2d_time": 0.0,
+            "inference_forward_time": inference_forward_time,
+            "inference_d2h_time": 0.0,
+            "inference_time": inference_forward_time,
+        }
+
     def _serve_learner_inference(
         self,
         inference_slot: SharedInferenceRing,
@@ -1954,17 +2013,24 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         iteration=iteration,
                         coordination_tick=request_tick,
                     )
-                    inference_timings = self._serve_learner_inference(
-                        inference_slot,
-                        tick_id=request_tick,
-                        policy_version=inference_scheduler.policy_version,
-                        obs_device=inference_obs_device,
-                        dones_device=inference_dones_device,
-                        actor_obs_device=inference_obs_actor,
-                        actor_dones_device=inference_dones_actor,
-                        actions_host=inference_actions_host,
-                        trace_recorder=trace_recorder,
-                    )
+                    if self.collector_execution == "inline":
+                        inference_timings = self._serve_inline_inference(
+                            tick_id=request_tick,
+                            policy_version=inference_scheduler.policy_version,
+                            trace_recorder=trace_recorder,
+                        )
+                    else:
+                        inference_timings = self._serve_learner_inference(
+                            inference_slot,
+                            tick_id=request_tick,
+                            policy_version=inference_scheduler.policy_version,
+                            obs_device=inference_obs_device,
+                            dones_device=inference_dones_device,
+                            actor_obs_device=inference_obs_actor,
+                            actor_dones_device=inference_dones_actor,
+                            actions_host=inference_actions_host,
+                            trace_recorder=trace_recorder,
+                        )
                     self._shutdown_recorder.set_phase(
                         owner="learner",
                         phase="training/inference_response",
