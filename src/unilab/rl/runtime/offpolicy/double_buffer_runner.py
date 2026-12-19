@@ -1441,6 +1441,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self.num_envs,
             self._collector_env_cfg_override(),
         )
+        if self._inline_collector_env.state is None:
+            self._inline_collector_env.init_state()
 
         def run_learner() -> None:
             try:

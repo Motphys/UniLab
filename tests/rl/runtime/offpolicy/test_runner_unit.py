@@ -150,7 +150,10 @@ def _make_inline_runner():
     runner._stop_event = threading.Event()
     runner._learner_coordination = SimpleNamespace(mark_stopped=lambda: None)
     runner.num_envs = 64
-    runner.env_factory = lambda _num_envs, _override: SimpleNamespace(close=lambda: None)
+    runner.env_factory = lambda _num_envs, _override: SimpleNamespace(
+        state=object(),
+        close=lambda: None,
+    )
     runner._collector_env_cfg_override = lambda: {}
     return runner
 
