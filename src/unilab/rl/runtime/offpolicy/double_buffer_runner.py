@@ -209,6 +209,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         learner_prepare_hook: Callable[[Any, OffPolicyWarmupContext], None] | None = None,
         backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
         backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
+        backend_stream_scope: Callable[[str, Any], Any] | None = None,
         replay_pipeline_factory: Callable[..., DeviceReplayPipeline] | None = None,
         target_frequency: int = 1,
         policy_before_critic: bool = False,
@@ -353,6 +354,9 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         # Backend-owned process-device configurer forwarded to the collector
         # subprocess (e.g. mjwarp); None for backends that need no binding.
         self.backend_device_configurer = backend_device_configurer
+        self.backend_stream_scope = backend_stream_scope or (
+            lambda _backend, _stream: nullcontext()
+        )
         self.replay_pipeline_factory = replay_pipeline_factory
         self._collector_ready = False
         self._learner_coordination = LearnerCoordinationState()
@@ -1782,7 +1786,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         last_checkpoint: str | None = None
         cycle_times: deque[float] = deque(maxlen=100)
         try:
-            state = env.init_state()
+            with (
+                torch.cuda.stream(self._collector_stream),
+                self.backend_stream_scope(self.sim_backend, self._collector_stream),
+            ):
+                state = env.init_state()
             obs_t, critic_t = split_obs_dict(state.obs)
             if obs_t is None or critic_t is None:
                 raise TypeError("inline collector requires actor and critic observations")
@@ -1817,37 +1825,40 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     actions=actions,
                     epoch=self.inference_epoch,
                 )
-                with torch.cuda.stream(self._collector_stream):
+                with (
+                    torch.cuda.stream(self._collector_stream),
+                    self.backend_stream_scope(self.sim_backend, self._collector_stream),
+                ):
                     actions, _ = inference_ring.consume_action(
                         tick_id=tick_id,
                         epoch=self.inference_epoch,
                     )
                     state = env.step(actions)
+                    next_obs, next_critic = split_obs_dict(state.obs)
+                    if next_obs is None or next_critic is None:
+                        raise TypeError("inline collector requires actor and critic observations")
+                    dones = (state.terminated | state.truncated).to(dtype=torch.float32)
+                    done_mask = dones > 0.5
+                    terminal_final = state.final_observation
+                    replay_buffer.add_batch(
+                        obs_t,
+                        actions,
+                        state.reward.to(dtype=torch.float32).ravel(),
+                        next_obs,
+                        dones,
+                        timeout_bootstrap_mask(state.terminated, state.truncated).ravel(),
+                        terminal_mask=done_mask,
+                        terminal_next_obs=(
+                            None if terminal_final is None else terminal_final.get("obs")
+                        ),
+                        critic=critic_t,
+                        next_critic=next_critic,
+                        terminal_next_critic=(
+                            None if terminal_final is None else terminal_final.get("critic")
+                        ),
+                        completion=state.info.get("completion"),
+                    )
                 sync_device(self.device)
-                next_obs, next_critic = split_obs_dict(state.obs)
-                if next_obs is None or next_critic is None:
-                    raise TypeError("inline collector requires actor and critic observations")
-                dones = (state.terminated | state.truncated).to(dtype=torch.float32)
-                done_mask = dones > 0.5
-                terminal_final = state.final_observation
-                replay_buffer.add_batch(
-                    obs_t,
-                    actions,
-                    state.reward.to(dtype=torch.float32).ravel(),
-                    next_obs,
-                    dones,
-                    timeout_bootstrap_mask(state.terminated, state.truncated).ravel(),
-                    terminal_mask=done_mask,
-                    terminal_next_obs=(
-                        None if terminal_final is None else terminal_final.get("obs")
-                    ),
-                    critic=critic_t,
-                    next_critic=next_critic,
-                    terminal_next_critic=(
-                        None if terminal_final is None else terminal_final.get("critic")
-                    ),
-                    completion=state.info.get("completion"),
-                )
                 obs_t, critic_t = next_obs, next_critic
                 prev_dones = dones
                 total_env_steps += self.num_envs

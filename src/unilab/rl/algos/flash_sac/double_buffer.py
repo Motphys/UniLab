@@ -58,6 +58,7 @@ def build_double_buffer_runner(
     dp_sync: DpParameterSync | None = None,
     backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
     backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
+    backend_stream_scope: Callable[[str, Any], Any] | None = None,
     runtime_settings: RuntimeSettings | None = None,
     inference_placement: InferencePlacement | None = None,
 ) -> Any:
@@ -172,6 +173,7 @@ def build_double_buffer_runner(
         dp_sync=dp_sync,
         backend_device_resolver=backend_device_resolver,
         backend_device_configurer=backend_device_configurer,
+        backend_stream_scope=backend_stream_scope,
         inference_placement=inference_placement,
         runtime_settings=runtime_settings,
         log_interval=int(cfg.training.log_interval),
