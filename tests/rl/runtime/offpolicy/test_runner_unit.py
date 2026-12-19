@@ -20,7 +20,6 @@ import copy
 import queue
 import threading
 from collections import deque
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
