@@ -332,6 +332,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._inline_collector_start = threading.Event()
         self._inline_collector_finished = threading.Event()
         self._inline_collector_target: tuple[Callable, dict] | None = None
+        self._inline_collector_env: Any = None
         self._inline_learner_thread: threading.Thread | None = None
         if collector_execution == "inline":
             if dp_sync is not None:
@@ -669,9 +670,16 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 "inline collector startup requires inline execution and a CUDA stream"
             )
         self._inline_collector_error = None
+        if self._inline_collector_env is None:
+            raise RuntimeError("inline collector environment was not initialized")
+        collector_env = self._inline_collector_env
         self._inline_collector_target = (
             target_fn,
-            {**kwargs, "release_ipc_resources": False},
+            {
+                **kwargs,
+                "env_factory": lambda _num_envs, _override: collector_env,
+                "release_ipc_resources": False,
+            },
         )
         self._inline_collector_start.set()
 
@@ -1429,6 +1437,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         assert self._collector_stream is not None and self._learner_stream is not None
         self._collector_stream.wait_stream(initialization_stream)
         self._learner_stream.wait_stream(initialization_stream)
+        self._inline_collector_env = self.env_factory(
+            self.num_envs,
+            self._collector_env_cfg_override(),
+        )
 
         def run_learner() -> None:
             try:
@@ -1472,6 +1484,13 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._inline_collector_finished.set()
             self._stop_event.set()
             self._inline_learner_thread.join()
+            if self._inline_collector_target is None:
+                cleanup = getattr(self._inline_collector_env, "cleanup", None)
+                if callable(cleanup):
+                    cleanup()
+                else:
+                    self._inline_collector_env.close()
+            self._inline_collector_env = None
         if self._inline_learner_error is not None:
             raise self._inline_learner_error
         if collector_error is not None:

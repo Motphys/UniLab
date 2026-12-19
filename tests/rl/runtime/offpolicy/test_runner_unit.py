@@ -143,11 +143,15 @@ def _make_inline_runner():
     runner._inline_collector_start = threading.Event()
     runner._inline_collector_finished = threading.Event()
     runner._inline_collector_target = None
+    runner._inline_collector_env = None
     runner._inline_collector_error = None
     runner._inline_learner_error = None
     runner._inline_learner_thread = None
     runner._stop_event = threading.Event()
     runner._learner_coordination = SimpleNamespace(mark_stopped=lambda: None)
+    runner.num_envs = 64
+    runner.env_factory = lambda _num_envs, _override: SimpleNamespace(close=lambda: None)
+    runner._collector_env_cfg_override = lambda: {}
     return runner
 
 
