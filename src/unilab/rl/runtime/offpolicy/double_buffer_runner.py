@@ -1480,33 +1480,239 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         log_dir: str,
         logger_type: str,
     ) -> None:
-        """Drive collection and learning on the caller thread with two CUDA streams."""
+        """Drive the validated direct actor/replay/update chain with two CUDA streams."""
         initialization_stream = torch.cuda.current_stream(self.device)
         assert self._collector_stream is not None and self._learner_stream is not None
         self._collector_stream.wait_stream(initialization_stream)
         self._learner_stream.wait_stream(initialization_stream)
-        self._inline_collector_env = self.env_factory(
-            self.num_envs,
-            self._collector_env_cfg_override(),
+        os.makedirs(log_dir, exist_ok=True)
+        env = self.env_factory(self.num_envs, self._collector_env_cfg_override())
+        if env.state is None:
+            env.init_state()
+        replay_buffer = ReplayBuffer(
+            capacity=self.replay_buffer_n * self.num_envs,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            device=self.device,
+            critic_dim=self.critic_obs_dim,
+            ingress_slot_rows=self.replay_ingress_slot_rows,
+            ingress_depth=self.replay_ingress_depth,
+            ingress_device=self.device,
+            require_completion_receipt=self.produces_completion_receipts,
+            ipc=False,
         )
-        if self._inline_collector_env.state is None:
-            self._inline_collector_env.init_state()
+        self._active_replay_buffer = replay_buffer
+        self._shared_resources.append(replay_buffer)
+        sample_count = self.runtime_settings.learner_sample_count
+        replay_pipeline_factory = self.replay_pipeline_factory or DeviceReplayPipeline
+        replay_pipeline = replay_pipeline_factory(
+            replay_buffer,
+            device=self.device,
+            sample_count=sample_count,
+            base_seed=int(self.seed or 0),
+            trace_recorder=None,
+            trace_cuda_events=False,
+        )
+        self._shared_resources.insert(0, replay_pipeline)
+        logger = OffPolicyLogger(
+            algo_name=algo_display_name(self.algo_type),
+            max_iterations=max_iterations,
+            num_envs=self.num_envs,
+            env_name=self.env_name,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            num_gpus=1,
+            log_dir=log_dir,
+            log_backend=logger_type,
+            log_interval=self.log_interval,
+        )
+        logger.update_runtime_manifest(self.runtime_manifest)
+        self._active_logger = logger
+        self._prepare_inference_timing_events()
+        collector = InlineCollector(
+            env=env,
+            num_envs=self.num_envs,
+            replay_buffer=replay_buffer,
+            inference_slot=None,
+            algo_type=self.algo_type,
+            metrics_queue=queue_module.Queue(maxsize=100),
+            inference_epoch=self.inference_epoch,
+            collector_metrics_interval=self.collector_metrics_interval,
+            seed=derive_worker_seed(self.seed, worker_index=0),
+            stop_event=self._stop_event,
+        )
+        self._inline_collector = collector
+        inference_observations = torch.zeros(
+            (self.num_envs, self.obs_dim + self.critic_obs_dim),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        inference_dones = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
+        self._prepare_learner(
+            inference_observations=inference_observations,
+            inference_dones=inference_dones,
+            replay_pipeline=replay_pipeline,
+        )
+        logger.start()
+        train_start_wall = time.time()
+        best_mean_reward = float("-inf")
+        last_mean_reward = 0.0
+        has_logged_reward = False
+        ckpt_path: str | None = None
+        reward_history: deque = deque(maxlen=10)
+        latest_reward_components = RewardComponentWindow()
+        reward_stats_ptr = 0
+        iteration = self.resume_start_iteration - 1
         try:
-            with torch.cuda.device(self.device), torch.cuda.stream(self._learner_stream):
-                self._learn_impl(
-                    max_iterations=max_iterations,
-                    save_interval=save_interval,
-                    log_dir=log_dir,
-                    logger_type=logger_type,
+            for iteration in range(self.resume_start_iteration, max_iterations + 1):
+                iteration_start = time.perf_counter()
+                with torch.cuda.stream(self._collector_stream):
+                    request_tick = collector.publish_observation()
+                inference_timings = self._serve_inline_inference(
+                    tick_id=request_tick,
+                    policy_version=iteration - 1,
+                    trace_recorder=None,
                 )
+                with torch.cuda.stream(self._collector_stream):
+                    collector.complete_step()
+                self._drain_metrics(
+                    collector.metrics_queue,
+                    reward_history,
+                    latest_reward_components,
+                    logger,
+                )
+                replay_pipeline.progress(wait=True)
+                replay_ready = replay_buffer_ready_for_learning(
+                    int(replay_buffer.size[0]),
+                    batch_size=self.batch_size,
+                    learning_starts=self.learning_starts,
+                    num_envs=self.num_envs,
+                )
+                if not replay_ready:
+                    continue
+                if iteration == self.resume_start_iteration:
+                    train_start_wall = logger.start_training_timer()
+                reward_stats_ptr = self._update_reward_stats_from_replay(
+                    replay_buffer,
+                    reward_stats_ptr,
+                    int(replay_buffer.ptr[0]),
+                    replay_source=replay_pipeline,
+                )
+                replay_pipeline.start_prepare(iteration, sample_count)
+                while not replay_pipeline.batch_ready(iteration, sample_count):
+                    replay_pipeline.progress(wait=True)
+                large_batch = replay_pipeline.sample_large_batch(
+                    tick_id=iteration,
+                    sample_count=sample_count,
+                )
+                update_cycle = getattr(self.learner, "update_cycle", None)
+                if not callable(update_cycle):
+                    raise TypeError("inline FlashSAC learner must provide update_cycle")
+                train_start = time.perf_counter()
+                update_cycle(
+                    large_batch,
+                    updates_per_step=self.updates_per_step,
+                    policy_frequency=self.policy_frequency,
+                    target_frequency=self.target_frequency,
+                    policy_before_critic=self.policy_before_critic,
+                    read_metrics=False,
+                )
+                replay_pipeline.after_tick()
+                train_time = time.perf_counter() - train_start
+                iter_metrics = defaultdict(list)
+                deferred_metrics = getattr(self.learner, "read_deferred_cycle_metrics", None)
+                if callable(deferred_metrics):
+                    for key, value in deferred_metrics().items():
+                        iter_metrics[key].append(value)
+                self.learner.update_count += 1
+                self._sync_logger_replay_counters(logger, replay_buffer)
+                avg_metrics = {key: statistics.mean(values) for key, values in iter_metrics.items()}
+                mean_return = statistics.mean(reward_history) if reward_history else None
+                if mean_return is not None:
+                    last_mean_reward = float(mean_return)
+                    best_mean_reward = max(best_mean_reward, last_mean_reward)
+                    has_logged_reward = True
+                logger.log_step(
+                    iteration=iteration,
+                    metrics=avg_metrics,
+                    return_mean_ep100=float(reward_history[-1]) if reward_history else None,
+                    reward_components=latest_reward_components.take(),
+                    train_time=train_time,
+                    collector_wait_time=0.0,
+                    replay_batch_wait_time=0.0,
+                    learner_replay_sample_time=0.0,
+                    sync_coordination_time=0.0,
+                    replay_ingress_h2d_submit_time=0.0,
+                    inference_h2d_time=inference_timings["inference_h2d_time"],
+                    inference_forward_time=inference_timings["inference_forward_time"],
+                    inference_d2h_time=inference_timings["inference_d2h_time"],
+                    inference_time=inference_timings["inference_time"],
+                    iteration_time=time.perf_counter() - iteration_start,
+                    extra_info={
+                        "throughput_steps": self.num_envs,
+                        **build_offpolicy_sample_info(
+                            replay_batch_size_per_rank=self.batch_size,
+                            updates_per_step=self.updates_per_step,
+                        ),
+                    },
+                )
+                if save_interval > 0 and iteration % save_interval == 0:
+                    saved_path = self._save_checkpoint(
+                        log_dir=log_dir,
+                        iteration=iteration,
+                        logger=logger,
+                    )
+                    if saved_path is not None:
+                        ckpt_path = saved_path
+            self._shutdown_collector()
+            self._drain_metrics(
+                collector.metrics_queue,
+                reward_history,
+                latest_reward_components,
+                logger,
+            )
+            replay_pipeline.close()
+            if reward_history:
+                last_mean_reward = float(reward_history[-1])
+                best_mean_reward = max(best_mean_reward, last_mean_reward)
+                has_logged_reward = True
+            final_ckpt_path = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            if ckpt_path != final_ckpt_path:
+                saved_path = self._save_checkpoint(
+                    log_dir=log_dir,
+                    iteration=max_iterations,
+                    logger=logger,
+                )
+                if saved_path is not None:
+                    ckpt_path = saved_path
+            self._sync_logger_replay_counters(logger, replay_buffer)
+            logger.finish()
+            self.last_run_summary = self._make_summary(
+                "completed",
+                iteration,
+                logger,
+                last_mean_reward if has_logged_reward else None,
+                best_mean_reward if has_logged_reward else None,
+                ckpt_path,
+                train_start_wall,
+                None,
+            )
+        except BaseException as exc:
+            self._shutdown_recorder.record_failure(exc)
+            self.last_run_summary = self._make_summary(
+                "failed",
+                iteration,
+                logger,
+                None,
+                None,
+                ckpt_path,
+                train_start_wall,
+                None,
+            )
+            raise
         finally:
-            if self._inline_collector_env is not None:
-                cleanup = getattr(self._inline_collector_env, "cleanup", None)
-                if callable(cleanup):
-                    cleanup()
-                else:
-                    self._inline_collector_env.close()
-                self._inline_collector_env = None
+            self._shutdown_collector()
+            self._active_logger = None
 
     def learn(
         self,

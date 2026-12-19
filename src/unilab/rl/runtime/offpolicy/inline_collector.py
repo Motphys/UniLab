@@ -217,9 +217,12 @@ class InlineCollector:
             msg["reward_components"] = components
         if cycle_timing_ms:
             msg["collector_timing_ms"] = cycle_timing_ms
-        queue_depth, action_backlog, in_flight, publication_lag = _inference_flight_metrics(
-            self.inference_slot
-        )
+        if self.inference_slot is None:
+            queue_depth = action_backlog = in_flight = publication_lag = 0
+        else:
+            queue_depth, action_backlog, in_flight, publication_lag = _inference_flight_metrics(
+                self.inference_slot
+            )
         msg["collector_inference"] = {
             "queue_depth": queue_depth,
             "action_backlog": action_backlog,
