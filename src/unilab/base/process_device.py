@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any, cast
 
 from unisim.backend.base import TensorExecution, validate_torch_device
@@ -578,6 +579,18 @@ def bind_genesis_process_device(resolved: str) -> str:
     return f"cuda:{index}"
 
 
+@contextmanager
+def backend_stream_scope(backend_type: str, stream: Any):
+    """Bind a Torch CUDA stream to the backend's native execution stream."""
+    if _normalize_backend(backend_type) != "mjwarp":
+        yield
+        return
+    import warp as wp
+
+    with wp.ScopedStream(wp.stream_from_torch(stream), sync_enter=False):
+        yield
+
+
 def _reset_genesis_device_pin_for_tests() -> None:
     """Clear the process pin latch; test-only seam (the CVD rewrite itself is
     reverted via ``monkeypatch.setitem``/``delitem`` on ``os.environ``)."""
@@ -591,6 +604,7 @@ __all__ = [
     "canonicalize_collector_tensor_device",
     "apply_backend_env_device_override",
     "apply_collector_tensor_device_override",
+    "backend_stream_scope",
     "bind_backend_process_device",
     "bind_genesis_process_device",
     "configure_backend_process_device",

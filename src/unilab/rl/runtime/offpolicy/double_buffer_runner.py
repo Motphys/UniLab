@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import queue as queue_module
 import statistics
+import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
@@ -19,6 +20,7 @@ import torch
 if TYPE_CHECKING:
     from unilab.rl.runtime.distributed.sync import DpParameterSync
 
+from unilab.base.contracts.observations import split_obs_dict
 from unilab.rl.logging import OffPolicyLogger, TraceRecorder
 from unilab.rl.logging.metric_schema import METRIC_SCHEMA_VERSION, metric_spec, normalize_metric_map
 from unilab.rl.logging.metrics_drain import RewardComponentWindow
@@ -45,6 +47,7 @@ from unilab.rl.runtime.ipc.replay_pipelines.device import (
 )
 from unilab.rl.runtime.offpolicy.actor_adapter import get_offpolicy_actor_adapter
 from unilab.rl.runtime.offpolicy.coordination import LearnerCoordinationState
+from unilab.rl.runtime.offpolicy.inline_collector import InlineCollector
 from unilab.rl.runtime.offpolicy.runner import (
     OffPolicyRunner,
     build_offpolicy_sample_info,
@@ -64,6 +67,7 @@ from unilab.rl.runtime.offpolicy.worker import (
     COLLECTOR_READY_TICK,
     offpolicy_collector_fn,
     sample_offpolicy_actions,
+    timeout_bootstrap_mask,
 )
 from unilab.rl.runtime.placement import (
     InferencePlacement,
@@ -199,11 +203,14 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self,
         *,
         replay_prefetch_mode: str = "one_tick",
+        collector_execution: str = "spawn",
         collector_cpu_ids: list[int] | None = None,
         dp_sync: DpParameterSync | None = None,
         learner_prepare_hook: Callable[[Any, OffPolicyWarmupContext], None] | None = None,
         backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
         backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
+        backend_stream_scope: Callable[[str, Any], Any] | None = None,
+        collector_env: Any = None,
         replay_pipeline_factory: Callable[..., DeviceReplayPipeline] | None = None,
         target_frequency: int = 1,
         policy_before_critic: bool = False,
@@ -316,6 +323,25 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         )
         self.inference_placement = inference_placement
         self.collector_tensor_native = inference_placement.collector_tensor_native
+        if collector_execution not in {"spawn", "inline"}:
+            raise ValueError(
+                f"collector_execution must be 'spawn' or 'inline', got {collector_execution!r}"
+            )
+        self.collector_execution = collector_execution
+        self._collector_stream: torch.cuda.Stream | None = None
+        self._learner_stream: torch.cuda.Stream | None = None
+        self._inline_collector_error: str | None = None
+        self._inline_collector: InlineCollector | None = None
+        self._inline_collector_env = collector_env
+        if collector_execution == "inline":
+            if dp_sync is not None:
+                raise ValueError("inline collector execution does not support data parallelism")
+            if inference_placement.mode is not InferenceTransport.CUDA:
+                raise ValueError(
+                    "inline collector execution requires CUDA tensor-native collection"
+                )
+            self._collector_stream = torch.cuda.Stream(device=self.device)
+            self._learner_stream = torch.cuda.Stream(device=self.device)
         self.runtime_settings = runtime_settings
         self.inference_slot_capacity = runtime_settings.inference_slot_capacity
         if isinstance(inference_epoch, bool) or not isinstance(inference_epoch, int):
@@ -329,6 +355,9 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         # Backend-owned process-device configurer forwarded to the collector
         # subprocess (e.g. mjwarp); None for backends that need no binding.
         self.backend_device_configurer = backend_device_configurer
+        self.backend_stream_scope = backend_stream_scope or (
+            lambda _backend, _stream: nullcontext()
+        )
         self.replay_pipeline_factory = replay_pipeline_factory
         self._collector_ready = False
         self._learner_coordination = LearnerCoordinationState()
@@ -350,6 +379,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             "schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION,
             "inference_owner": "learner",
             "collector_actor": False,
+            "collector_execution": self.collector_execution,
+            "collector_processes": 0 if self.collector_execution == "inline" else 1,
             "collector_accelerator_context": self.collector_backend_device is not None,
             "collector_backend_device": self.collector_backend_device,
             "collector_torch_inference": False,
@@ -578,7 +609,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             target_frequency=self.target_frequency,
             policy_before_critic=self.policy_before_critic,
         )
-        self._warm_representative_actor(context)
+        if self.collector_execution != "inline":
+            self._warm_representative_actor(context)
         pipeline_warmup = getattr(replay_pipeline, "warmup", None)
         replay_batch = None
         if callable(pipeline_warmup):
@@ -634,6 +666,39 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self.runtime_manifest.pop("inference_timing", None)
             raise
 
+    def _start_inline_collector(self, kwargs: dict, logger: OffPolicyLogger) -> None:
+        """Construct the caller-thread collector without creating another worker thread."""
+        if self.collector_execution != "inline" or self._collector_stream is None:
+            raise RuntimeError(
+                "inline collector startup requires inline execution and a CUDA stream"
+            )
+        self._inline_collector_error = None
+        self._inline_collector = InlineCollector(
+            env=self._inline_collector_env,
+            num_envs=self.num_envs,
+            replay_buffer=kwargs["replay_buffer"],
+            inference_slot=kwargs["inference_slot"],
+            algo_type=self.algo_type,
+            metrics_queue=kwargs["metrics_queue"],
+            inference_epoch=self.inference_epoch,
+            collector_metrics_interval=self.collector_metrics_interval,
+            seed=kwargs["seed"],
+            stop_event=self._stop_event,
+        )
+        logger.start()
+
+    def _read_collector_error(self) -> str:
+        """Return the inline traceback or the spawned-process diagnostic."""
+        if self.collector_execution == "inline":
+            return self._inline_collector_error or "Inline collector stopped unexpectedly."
+        return super()._read_collector_error()
+
+    def _check_collector_alive(self) -> bool:
+        """Check the caller-owned collector without treating normal shutdown as death."""
+        if self.collector_execution != "inline":
+            return super()._check_collector_alive()
+        return True
+
     def _shutdown_collector(self) -> None:
         """Release the lock-step collector without waiting on a tick deadline."""
         # Set the stop event before publishing STOPPED: a collector that
@@ -642,6 +707,12 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         # "Learner stopped before inference tick".
         self._stop_event.set()
         self._learner_coordination.mark_stopped()
+        if self.collector_execution == "inline":
+            if self._inline_collector is not None:
+                self._inline_collector.close()
+                self._inline_collector = None
+            self._inline_collector_env = None
+            return
         process = self._collector_process
         if process is not None and process.is_alive():
             process.join(timeout=5.0)
@@ -658,8 +729,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
     ) -> None:
         """Consume the collector's final metric publication after quiesce.
 
-        ``_shutdown_collector`` joins the process before this call. The worker
-        publishes its final partial collector-metric window from its ``finally``
+        ``_shutdown_collector`` joins the process or thread before this call. The
+        worker publishes its final partial collector-metric window from its ``finally``
         block, so a bounded queue still preserves every message. Draining here
         is therefore safe even when the process exits between the learner's
         normal polling points.
@@ -1100,6 +1171,65 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 )
             return message
 
+    def _serve_inline_inference(
+        self,
+        *,
+        tick_id: int,
+        policy_version: int,
+        trace_recorder: TraceRecorder | None,
+    ) -> dict[str, float]:
+        """Serve actor inference directly from inline collector tensors."""
+        assert self._inline_collector is not None
+        assert self._collector_stream is not None and self._learner_stream is not None
+        self._learner_stream.wait_stream(self._collector_stream)
+        observations = self._inline_collector.obs_t
+        dones = self._inline_collector.prev_dones
+        actor_obs = observations[:, : self.obs_dim]
+        actor_adapter = get_offpolicy_actor_adapter(self.algo_type)
+        actor_context = None
+        if actor_adapter is not None and actor_adapter.actor_context_from_obs is not None:
+            actor_context = actor_adapter.actor_context_from_obs(observations, self.obs_dim)
+        if self.obs_normalization:
+            actor_obs = self.learner.obs_normalizer(actor_obs, update=False)
+        forward_timer: DeviceTimer | None = getattr(self, "_inference_forward_timer", None)
+        if forward_timer is None:
+            raise RuntimeError("Inference forward timer was not prepared at startup")
+        forward_timer.start()
+        forward_start_ns = time.perf_counter_ns()
+        with torch.no_grad():
+            actions = sample_offpolicy_actions(
+                actor=self.learner.actor,
+                algo_type=self.algo_type,
+                obs=actor_obs,
+                prev_dones=dones,
+                priv_info=actor_context,
+            )
+        forward_end_ns = time.perf_counter_ns()
+        forward_timer.stop()
+        self._inline_collector.actions = actions
+        self._collector_stream.wait_stream(self._learner_stream)
+        inference_forward_time = forward_timer.elapsed_s()
+        if trace_recorder:
+            trace_args = {"tick_id": tick_id, "policy_version": policy_version}
+            trace_recorder.add_slice(
+                "learner/inference_forward",
+                category="learner_inference",
+                start_ns=forward_start_ns,
+                end_ns=forward_end_ns,
+                args=trace_args,
+            )
+            trace_recorder.add_counter(
+                "policy_version",
+                policy_version,
+                category="learner_inference",
+            )
+        return {
+            "inference_h2d_time": 0.0,
+            "inference_forward_time": inference_forward_time,
+            "inference_d2h_time": 0.0,
+            "inference_time": inference_forward_time,
+        }
+
     def _serve_learner_inference(
         self,
         inference_slot: SharedInferenceRing,
@@ -1294,11 +1424,12 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 self.num_envs * self.env_steps_per_sync
             )
         release_start_ns = time.perf_counter_ns()
-        self._publish_inference_response(
-            queue,
-            value=tick_id,
-            label="inference_response",
-        )
+        if self.collector_execution != "inline":
+            self._publish_inference_response(
+                queue,
+                value=tick_id,
+                label="inference_response",
+            )
         if trace_recorder:
             trace_recorder.add_slice(
                 "learner/inference_response",
@@ -1349,6 +1480,476 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             time.sleep(self.REPLAY_BATCH_READY_POLL_SEC)
         return True
 
+    def _learn_inline_legacy(
+        self,
+        *,
+        max_iterations: int,
+        save_interval: int,
+        log_dir: str,
+        logger_type: str,
+    ) -> None:
+        """Drive the validated direct actor/replay/update chain with two CUDA streams."""
+        initialization_stream = torch.cuda.current_stream(self.device)
+        assert self._collector_stream is not None and self._learner_stream is not None
+        self._collector_stream.wait_stream(initialization_stream)
+        self._learner_stream.wait_stream(initialization_stream)
+        os.makedirs(log_dir, exist_ok=True)
+        env = self.env_factory(self.num_envs, self._collector_env_cfg_override())
+        replay_buffer = ReplayBuffer(
+            capacity=self.replay_buffer_n * self.num_envs,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            device=self.device,
+            critic_dim=self.critic_obs_dim,
+            ingress_slot_rows=self.replay_ingress_slot_rows,
+            ingress_depth=self.replay_ingress_depth,
+            ingress_device=self.device,
+            require_completion_receipt=self.produces_completion_receipts,
+            ipc=False,
+        )
+        self._active_replay_buffer = replay_buffer
+        self._shared_resources.append(replay_buffer)
+        sample_count = self.runtime_settings.learner_sample_count
+        replay_pipeline_factory = self.replay_pipeline_factory or DeviceReplayPipeline
+        replay_pipeline = replay_pipeline_factory(
+            replay_buffer,
+            device=self.device,
+            sample_count=sample_count,
+            base_seed=int(self.seed or 0),
+            trace_recorder=None,
+            trace_cuda_events=False,
+        )
+        self._shared_resources.insert(0, replay_pipeline)
+        logger = OffPolicyLogger(
+            algo_name=algo_display_name(self.algo_type),
+            max_iterations=max_iterations,
+            num_envs=self.num_envs,
+            env_name=self.env_name,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            num_gpus=1,
+            log_dir=log_dir,
+            log_backend=logger_type,
+            log_interval=self.log_interval,
+        )
+        logger.update_runtime_manifest(self.runtime_manifest)
+        self._active_logger = logger
+        self._prepare_inference_timing_events()
+        inference_observations = torch.zeros(
+            (self.num_envs, self.obs_dim + self.critic_obs_dim),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        inference_dones = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
+        self._prepare_learner(
+            inference_observations=inference_observations,
+            inference_dones=inference_dones,
+            replay_pipeline=replay_pipeline,
+        )
+        if env.state is None:
+            env.init_state()
+        collector = InlineCollector(
+            env=env,
+            num_envs=self.num_envs,
+            replay_buffer=replay_buffer,
+            inference_slot=None,
+            algo_type=self.algo_type,
+            metrics_queue=queue_module.Queue(maxsize=100),
+            inference_epoch=self.inference_epoch,
+            collector_metrics_interval=self.collector_metrics_interval,
+            seed=derive_worker_seed(self.seed, worker_index=0),
+            stop_event=self._stop_event,
+        )
+        self._inline_collector = collector
+        train_start_wall = time.time()
+        best_mean_reward = float("-inf")
+        last_mean_reward = 0.0
+        has_logged_reward = False
+        ckpt_path: str | None = None
+        reward_history: deque = deque(maxlen=10)
+        latest_reward_components = RewardComponentWindow()
+        reward_stats_ptr = 0
+        iteration = self.resume_start_iteration - 1
+        try:
+            for iteration in range(self.resume_start_iteration, max_iterations + 1):
+                iteration_start = time.perf_counter()
+                with torch.cuda.stream(self._collector_stream):
+                    request_tick = collector.publish_observation()
+                inference_timings = self._serve_inline_inference(
+                    tick_id=request_tick,
+                    policy_version=iteration - 1,
+                    trace_recorder=None,
+                )
+                with torch.cuda.stream(self._collector_stream):
+                    collector.complete_step()
+                self._drain_metrics(
+                    collector.metrics_queue,
+                    reward_history,
+                    latest_reward_components,
+                    logger,
+                )
+                if int(replay_buffer.size[0]) >= self.train_start_threshold - self.num_envs:
+                    replay_pipeline.progress(wait=True)
+                replay_ready = replay_buffer_ready_for_learning(
+                    int(replay_buffer.size[0]),
+                    batch_size=self.batch_size,
+                    learning_starts=self.learning_starts,
+                    num_envs=self.num_envs,
+                )
+                if not replay_ready:
+                    continue
+                if iteration == self.resume_start_iteration:
+                    train_start_wall = logger.start_training_timer()
+                reward_stats_ptr = self._update_reward_stats_from_replay(
+                    replay_buffer,
+                    reward_stats_ptr,
+                    int(replay_buffer.ptr[0]),
+                    replay_source=replay_pipeline,
+                )
+                replay_pipeline.start_prepare(iteration, sample_count)
+                while not replay_pipeline.batch_ready(iteration, sample_count):
+                    replay_pipeline.progress(wait=True)
+                large_batch = replay_pipeline.sample_large_batch(
+                    tick_id=iteration,
+                    sample_count=sample_count,
+                )
+                update_cycle = getattr(self.learner, "update_cycle", None)
+                if not callable(update_cycle):
+                    raise TypeError("inline FlashSAC learner must provide update_cycle")
+                train_start = time.perf_counter()
+                update_cycle(
+                    large_batch,
+                    updates_per_step=self.updates_per_step,
+                    policy_frequency=self.policy_frequency,
+                    target_frequency=self.target_frequency,
+                    policy_before_critic=self.policy_before_critic,
+                    read_metrics=False,
+                )
+                replay_pipeline.after_tick()
+                train_time = time.perf_counter() - train_start
+                iter_metrics = defaultdict(list)
+                deferred_metrics = getattr(self.learner, "read_deferred_cycle_metrics", None)
+                if callable(deferred_metrics):
+                    for key, value in cast(dict[str, float], deferred_metrics()).items():
+                        iter_metrics[key].append(value)
+                self.learner.update_count += 1
+                self._sync_logger_replay_counters(logger, replay_buffer)
+                avg_metrics = {key: statistics.mean(values) for key, values in iter_metrics.items()}
+                mean_return = statistics.mean(reward_history) if reward_history else None
+                if mean_return is not None:
+                    last_mean_reward = float(mean_return)
+                    best_mean_reward = max(best_mean_reward, last_mean_reward)
+                    has_logged_reward = True
+                logger.log_step(
+                    iteration=iteration,
+                    metrics=avg_metrics,
+                    return_mean_ep100=float(reward_history[-1]) if reward_history else None,
+                    reward_components=latest_reward_components.take(),
+                    train_time=train_time,
+                    collector_wait_time=0.0,
+                    replay_batch_wait_time=0.0,
+                    learner_replay_sample_time=0.0,
+                    sync_coordination_time=0.0,
+                    replay_ingress_h2d_submit_time=0.0,
+                    inference_h2d_time=inference_timings["inference_h2d_time"],
+                    inference_forward_time=inference_timings["inference_forward_time"],
+                    inference_d2h_time=inference_timings["inference_d2h_time"],
+                    inference_time=inference_timings["inference_time"],
+                    iteration_time=time.perf_counter() - iteration_start,
+                    extra_info={
+                        "throughput_steps": self.num_envs,
+                        **build_offpolicy_sample_info(
+                            replay_batch_size_per_rank=self.batch_size,
+                            updates_per_step=self.updates_per_step,
+                        ),
+                    },
+                )
+                if save_interval > 0 and iteration % save_interval == 0:
+                    saved_path = self._save_checkpoint(
+                        log_dir=log_dir,
+                        iteration=iteration,
+                        logger=logger,
+                    )
+                    if saved_path is not None:
+                        ckpt_path = saved_path
+            self._shutdown_collector()
+            self._drain_metrics(
+                collector.metrics_queue,
+                reward_history,
+                latest_reward_components,
+                logger,
+            )
+            replay_pipeline.close()
+            if reward_history:
+                last_mean_reward = float(reward_history[-1])
+                best_mean_reward = max(best_mean_reward, last_mean_reward)
+                has_logged_reward = True
+            final_ckpt_path = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            if ckpt_path != final_ckpt_path:
+                saved_path = self._save_checkpoint(
+                    log_dir=log_dir,
+                    iteration=max_iterations,
+                    logger=logger,
+                )
+                if saved_path is not None:
+                    ckpt_path = saved_path
+            self._sync_logger_replay_counters(logger, replay_buffer)
+            logger.finish()
+            self.last_run_summary = self._make_summary(
+                "completed",
+                iteration,
+                logger,
+                last_mean_reward if has_logged_reward else None,
+                best_mean_reward if has_logged_reward else None,
+                ckpt_path,
+                train_start_wall,
+                None,
+            )
+        except BaseException as exc:
+            self._shutdown_recorder.record_failure(exc)
+            self.last_run_summary = self._make_summary(
+                "failed",
+                iteration,
+                logger,
+                None,
+                None,
+                ckpt_path,
+                train_start_wall,
+                None,
+            )
+            raise
+        finally:
+            self._shutdown_collector()
+            self._active_logger = None
+
+    def _learn_inline(
+        self,
+        *,
+        max_iterations: int,
+        save_interval: int,
+        log_dir: str,
+        logger_type: str,
+    ) -> None:
+        """Run the direct actor/replay/update chain used by inline execution."""
+        del logger_type
+        os.makedirs(log_dir, exist_ok=True)
+        env = self._inline_collector_env or self.env_factory(
+            self.num_envs, self._collector_env_cfg_override()
+        )
+        self._inline_collector_env = env
+        inference_ring = SharedInferenceRing(
+            self.num_envs,
+            self.obs_dim,
+            self.action_dim,
+            device=self.device,
+            capacity=self.inference_slot_capacity,
+            epoch=self.inference_epoch,
+            interprocess=False,
+        )
+        replay_buffer = ReplayBuffer(
+            capacity=self.replay_buffer_n * self.num_envs,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            device=self.device,
+            critic_dim=self.critic_obs_dim,
+            ingress_slot_rows=self.replay_ingress_slot_rows,
+            ingress_depth=self.replay_ingress_depth,
+            ingress_device=self.device,
+            require_completion_receipt=self.produces_completion_receipts,
+            ipc=False,
+        )
+        sample_count = self.runtime_settings.learner_sample_count
+        replay_pipeline_factory = self.replay_pipeline_factory or DeviceReplayPipeline
+        replay_pipeline = replay_pipeline_factory(
+            replay_buffer,
+            device=self.device,
+            sample_count=sample_count,
+            base_seed=int(self.seed or 0),
+            trace_recorder=None,
+            trace_cuda_events=False,
+        )
+        replay_batch = replay_pipeline.warmup()
+        self.learner.prepare_for_collection(
+            OffPolicyWarmupContext(
+                inference_observations=torch.zeros(
+                    (self.num_envs, self.obs_dim + self.critic_obs_dim),
+                    device=self.device,
+                ),
+                inference_dones=torch.zeros(self.num_envs, device=self.device),
+                batch_size=self.batch_size,
+                updates_per_step=self.updates_per_step,
+                policy_frequency=self.policy_frequency,
+                target_frequency=self.target_frequency,
+                policy_before_critic=self.policy_before_critic,
+                replay_batch=replay_batch,
+            )
+        )
+        train_start_wall = time.time()
+        iteration = self.resume_start_iteration - 1
+        total_env_steps = 0
+        last_checkpoint: str | None = None
+        cycle_times: deque[float] = deque(maxlen=100)
+        try:
+            with (
+                torch.cuda.stream(self._collector_stream),
+                self.backend_stream_scope(self.sim_backend, self._collector_stream),
+            ):
+                state = env.init_state()
+            obs_t, critic_t = split_obs_dict(state.obs)
+            if obs_t is None or critic_t is None:
+                raise TypeError("inline collector requires actor and critic observations")
+            prev_dones = torch.zeros(self.num_envs, device=self.device)
+            for iteration in range(self.resume_start_iteration, max_iterations + 1):
+                iteration_start = time.perf_counter()
+                tick_id = iteration - self.resume_start_iteration
+                with torch.cuda.stream(self._collector_stream):
+                    inference_ring.publish_observation(
+                        tick_id=tick_id,
+                        observations=obs_t,
+                        dones=prev_dones,
+                        epoch=self.inference_epoch,
+                    )
+                actor_obs = torch.empty_like(obs_t)
+                actor_dones = torch.empty_like(prev_dones)
+                inference_ring.copy_observation_to(
+                    tick_id=tick_id,
+                    observations=actor_obs,
+                    dones=actor_dones,
+                    epoch=self.inference_epoch,
+                )
+                with torch.no_grad():
+                    actions = self.learner.actor.explore(
+                        actor_obs,
+                        dones=actor_dones,
+                        deterministic=False,
+                    )
+                inference_ring.publish_action(
+                    tick_id=tick_id,
+                    policy_version=iteration - 1,
+                    actions=actions,
+                    epoch=self.inference_epoch,
+                )
+                with (
+                    torch.cuda.stream(self._collector_stream),
+                    self.backend_stream_scope(self.sim_backend, self._collector_stream),
+                ):
+                    actions, _ = inference_ring.consume_action(
+                        tick_id=tick_id,
+                        epoch=self.inference_epoch,
+                    )
+                    state = env.step(actions)
+                    next_obs, next_critic = split_obs_dict(state.obs)
+                    if next_obs is None or next_critic is None:
+                        raise TypeError("inline collector requires actor and critic observations")
+                    dones = (state.terminated | state.truncated).to(dtype=torch.float32)
+                    done_mask = dones > 0.5
+                    terminal_final = state.final_observation
+                    replay_buffer.add_batch(
+                        obs_t,
+                        actions,
+                        state.reward.to(dtype=torch.float32).ravel(),
+                        next_obs,
+                        dones,
+                        timeout_bootstrap_mask(state.terminated, state.truncated).ravel(),
+                        terminal_mask=done_mask,
+                        terminal_next_obs=(
+                            None if terminal_final is None else terminal_final.get("obs")
+                        ),
+                        critic=critic_t,
+                        next_critic=next_critic,
+                        terminal_next_critic=(
+                            None if terminal_final is None else terminal_final.get("critic")
+                        ),
+                        completion=state.info.get("completion"),
+                    )
+                sync_device(self.device)
+                obs_t, critic_t = next_obs, next_critic
+                prev_dones = dones
+                total_env_steps += self.num_envs
+                if not replay_buffer_ready_for_learning(
+                    int(replay_buffer.size[0]),
+                    batch_size=self.batch_size,
+                    learning_starts=self.learning_starts,
+                    num_envs=self.num_envs,
+                ):
+                    continue
+                replay_pipeline.start_prepare(iteration, sample_count)
+                while not replay_pipeline.batch_ready(iteration, sample_count):
+                    replay_pipeline.progress(wait=True)
+                batch = replay_pipeline.sample_large_batch(
+                    tick_id=iteration,
+                    sample_count=sample_count,
+                )
+                self.learner.update_cycle(
+                    batch,
+                    updates_per_step=self.updates_per_step,
+                    policy_frequency=self.policy_frequency,
+                    target_frequency=self.target_frequency,
+                    policy_before_critic=self.policy_before_critic,
+                    read_metrics=False,
+                )
+                replay_pipeline.after_tick()
+                sync_device(self.device)
+                self.learner.update_count += 1
+                cycle_times.append(time.perf_counter() - iteration_start)
+                if save_interval > 0 and iteration % save_interval == 0:
+                    last_checkpoint = os.path.join(log_dir, f"model_{iteration}.pt")
+                    torch.save(self.learner.get_state_dict(), last_checkpoint)
+            last_checkpoint = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            torch.save(self.learner.get_state_dict(), last_checkpoint)
+            elapsed = max(time.time() - train_start_wall, 1e-9)
+            tail_elapsed = max(sum(cycle_times), 1e-9)
+            tail_steps = self.num_envs * len(cycle_times)
+            self.last_run_summary = {
+                "status": "completed",
+                "completed_iterations": iteration,
+                "total_env_steps": total_env_steps,
+                "final_mean_reward": None,
+                "best_mean_reward": None,
+                "mean_episode_length": 0.0,
+                "last_checkpoint": last_checkpoint,
+                "trace_path": None,
+                "training_wall_time_sec": elapsed,
+                "metric_schema_version": METRIC_SCHEMA_VERSION,
+                "runtime_manifest": dict(self.runtime_manifest),
+                "final_env_steps_per_sec": (
+                    self.num_envs / cycle_times[-1] if cycle_times else None
+                ),
+                "tail_env_steps_per_sec": tail_steps / tail_elapsed if cycle_times else None,
+                "tail_iteration_count": len(cycle_times),
+                "tail_window_iterations": 100,
+                "final_learner_replay_rows_per_sec": (
+                    self.batch_size * self.updates_per_step / cycle_times[-1]
+                    if cycle_times
+                    else None
+                ),
+                "final_cycle_wall_ms": cycle_times[-1] * 1000.0 if cycle_times else None,
+                "final_inference_ms": None,
+                "final_inference_h2d_ms": None,
+                "final_inference_forward_ms": None,
+                "final_inference_d2h_ms": None,
+            }
+        except BaseException as exc:
+            self.last_run_summary = {
+                "status": "failed",
+                "completed_iterations": iteration,
+                "total_env_steps": total_env_steps,
+                "last_checkpoint": last_checkpoint,
+                "metric_schema_version": METRIC_SCHEMA_VERSION,
+                "runtime_manifest": dict(self.runtime_manifest),
+                "error": str(exc),
+            }
+            raise
+        finally:
+            cleanup = getattr(env, "cleanup", None)
+            if callable(cleanup):
+                cleanup()
+            else:
+                env.close()
+            inference_ring.close()
+            replay_pipeline.close()
+            replay_buffer.close()
+
     def learn(
         self,
         max_iterations: int = 1500,
@@ -1372,13 +1973,22 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_logger = None
         self._active_replay_buffer = None
         self._active_inference_ring = None
+        inline = self.collector_execution == "inline"
         try:
-            self._learn_impl(
-                max_iterations=max_iterations,
-                save_interval=save_interval,
-                log_dir=log_dir,
-                logger_type=logger_type,
-            )
+            if inline:
+                self._learn_inline(
+                    max_iterations=max_iterations,
+                    save_interval=save_interval,
+                    log_dir=log_dir,
+                    logger_type=logger_type,
+                )
+            else:
+                self._learn_impl(
+                    max_iterations=max_iterations,
+                    save_interval=save_interval,
+                    log_dir=log_dir,
+                    logger_type=logger_type,
+                )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
                 self._shutdown_recorder.record_failure(exc)
@@ -1536,6 +2146,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             ingress_device=self.device if gpu_centric_collector else "cpu",
             # Host transport still owns a CUDA replay device and CPU ingress.
             require_completion_receipt=self.produces_completion_receipts,
+            ipc=self.collector_execution == "spawn",
         )
         self._active_replay_buffer = replay_buffer
         self._shared_resources.append(replay_buffer)
@@ -1590,6 +2201,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             device=inference_ring_device,
             capacity=self.inference_slot_capacity,
             epoch=self.inference_epoch,
+            interprocess=self.collector_execution == "spawn",
         )
         self._active_inference_ring = inference_slot
         self._shared_resources.append(inference_slot)
@@ -1689,11 +2301,14 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._active_logger = logger
         try:
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/dp_init")
-            # --- inference coordination queues ---
-            inference_request_queue = _SPAWN_CTX.Queue(maxsize=1)
-            inference_response_queue = _SPAWN_CTX.Queue(maxsize=1)
+            # Inline collection uses thread queues; spawned collection uses process queues.
+            queue_factory = (
+                queue_module.Queue if self.collector_execution == "inline" else _SPAWN_CTX.Queue
+            )
+            inference_request_queue: Any = queue_factory(maxsize=1)
+            inference_response_queue: Any = queue_factory(maxsize=1)
 
-            metrics_queue = _SPAWN_CTX.Queue(maxsize=100)
+            metrics_queue: Any = queue_factory(maxsize=100)
 
             # --- DP init broadcast must land before the collector's first ---
             # --- inference request reaches learner.actor ---
@@ -1701,17 +2316,17 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
 
             # Algorithm-owned compilation, graph capture, actor warmup, and
-            # custom preparation hooks complete before a collector can request
-            # tick 0. DP initialization remains first so warmup sees broadcast
-            # parameters and can capture rank-aligned graphs.
-            self._prepare_learner(
-                inference_observations=inference_obs_actor,
-                inference_dones=inference_dones_actor,
-                replay_pipeline=replay_pipeline,
-            )
-            graph_manifest = self._cuda_graph_runtime_manifest()
-            self.runtime_manifest["cuda_graph"] = graph_manifest
-            logger.update_runtime_manifest(dict(self.runtime_manifest))
+            # custom preparation hooks complete before collection starts.
+            inline_learner_prepared = True
+            if inline_learner_prepared:
+                self._prepare_learner(
+                    inference_observations=inference_obs_actor,
+                    inference_dones=inference_dones_actor,
+                    replay_pipeline=replay_pipeline,
+                )
+                graph_manifest = self._cuda_graph_runtime_manifest()
+                self.runtime_manifest["cuda_graph"] = graph_manifest
+                logger.update_runtime_manifest(dict(self.runtime_manifest))
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/collector_start")
 
             # --- start collector ---
@@ -1745,11 +2360,14 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             # learner is still in its startup sleep. It must observe a healthy
             # waiting learner, never the pre-start STOPPED phase.
             self._learner_coordination.mark_waiting()
-            with torch_thread_env(self.torch_thread_runtime, role="collector"):
-                self._start_collector(
-                    target_fn=offpolicy_collector_fn,
-                    kwargs={"stop_event": self._stop_event, **collector_kwargs},
-                )
+            if self.collector_execution == "inline":
+                self._start_inline_collector(collector_kwargs, logger)
+            else:
+                with torch_thread_env(self.torch_thread_runtime, role="collector"):
+                    self._start_collector(
+                        target_fn=offpolicy_collector_fn,
+                        kwargs={"stop_event": self._stop_event, **collector_kwargs},
+                    )
             self._shutdown_recorder.set_phase(owner="learner", phase="training/startup_complete")
 
             time.sleep(0.5)
@@ -1802,36 +2420,58 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 inference_time = 0.0
                 next_prepare_min_snapshot_ptr: int | None = None
                 while True:
-                    request_tick = self._wait_for_inference_request(
-                        inference_request_queue,
-                        expected_tick=inference_scheduler.next_tick,
-                        replay_pipeline=replay_pipeline,
-                        metrics_queue=metrics_queue,
-                        reward_history=reward_history,
-                        latest_reward_components=latest_reward_components,
-                        logger=logger,
-                        trace_recorder=trace_recorder,
-                        replay_buffer=replay_buffer,
-                        ckpt_path=ckpt_path,
-                        train_start_wall=train_start_wall,
-                    )
+                    if self.collector_execution == "inline":
+                        assert self._inline_collector is not None
+                        with torch.cuda.stream(self._collector_stream):
+                            request_tick = self._inline_collector.publish_observation()
+                    else:
+                        request_tick = self._wait_for_inference_request(
+                            inference_request_queue,
+                            expected_tick=inference_scheduler.next_tick,
+                            replay_pipeline=replay_pipeline,
+                            metrics_queue=metrics_queue,
+                            reward_history=reward_history,
+                            latest_reward_components=latest_reward_components,
+                            logger=logger,
+                            trace_recorder=trace_recorder,
+                            replay_buffer=replay_buffer,
+                            ckpt_path=ckpt_path,
+                            train_start_wall=train_start_wall,
+                        )
+                    if not inline_learner_prepared and request_tick >= 3:
+                        self._prepare_learner(
+                            inference_observations=inference_obs_actor,
+                            inference_dones=inference_dones_actor,
+                            replay_pipeline=replay_pipeline,
+                        )
+                        inline_learner_prepared = True
+                        graph_manifest = self._cuda_graph_runtime_manifest()
+                        self.runtime_manifest["cuda_graph"] = graph_manifest
+                        logger.update_runtime_manifest(dict(self.runtime_manifest))
                     self._shutdown_recorder.set_phase(
                         owner="learner",
                         phase="training/learner_inference",
                         iteration=iteration,
                         coordination_tick=request_tick,
                     )
-                    inference_timings = self._serve_learner_inference(
-                        inference_slot,
-                        tick_id=request_tick,
-                        policy_version=inference_scheduler.policy_version,
-                        obs_device=inference_obs_device,
-                        dones_device=inference_dones_device,
-                        actor_obs_device=inference_obs_actor,
-                        actor_dones_device=inference_dones_actor,
-                        actions_host=inference_actions_host,
-                        trace_recorder=trace_recorder,
-                    )
+                    if self.collector_execution == "inline":
+                        inference_timings = self._serve_inline_inference(
+                            tick_id=request_tick,
+                            policy_version=inference_scheduler.policy_version,
+                            trace_recorder=trace_recorder,
+                        )
+                    else:
+                        inference_timings = self._serve_learner_inference(
+                            inference_slot,
+                            tick_id=request_tick,
+                            policy_version=inference_scheduler.policy_version,
+                            obs_device=inference_obs_device,
+                            dones_device=inference_dones_device,
+                            actor_obs_device=inference_obs_actor,
+                            actor_dones_device=inference_dones_actor,
+                            actions_host=inference_actions_host,
+                            trace_recorder=trace_recorder,
+                        )
                     self._shutdown_recorder.set_phase(
                         owner="learner",
                         phase="training/inference_response",
@@ -1854,6 +2494,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     _coord_d = time.perf_counter() - _coord_t
                     sync_coordination_time += _coord_d
                     collector_wait_overhead += _coord_d
+                    if self.collector_execution == "inline":
+                        assert self._inline_collector is not None
+                        with torch.cuda.stream(self._collector_stream):
+                            self._inline_collector.complete_step()
                     if frozen_prepare_ptr is not None:
                         next_prepare_min_snapshot_ptr = frozen_prepare_ptr
 
@@ -1879,7 +2523,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         learning_starts=self.learning_starts,
                         num_envs=self.num_envs,
                     )
-                    if replay_ready and inference_scheduler.update_ready:
+                    if (
+                        replay_ready
+                        and inference_scheduler.update_ready
+                        and inline_learner_prepared
+                    ):
                         if prepared_tick != iteration:
                             replay_pipeline.start_prepare(iteration, sample_count)
                             prepared_tick = iteration

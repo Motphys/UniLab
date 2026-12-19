@@ -278,11 +278,13 @@ def offpolicy_collector_fn(
     backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
     learner_coordination: LearnerCoordinationState | None = None,
     learner_pid: int | None = None,
+    release_ipc_resources: bool = True,
 ):
-    """Entry point for the off-policy collector subprocess.
+    """Entry point for the off-policy collector subprocess or inline thread.
 
-    Error handling is provided by ``_collector_entry_wrapper`` in
-    ``async_runner.py``.
+    Spawned workers use ``_collector_entry_wrapper``; inline workers use the
+    runner's thread error guard. ``release_ipc_resources`` is false only when
+    the runner shares its live ring and replay objects with an inline thread.
     """
     _run_collector(
         stop_event=stop_event,
@@ -310,6 +312,7 @@ def offpolicy_collector_fn(
         backend_device_configurer=backend_device_configurer,
         learner_coordination=learner_coordination,
         learner_pid=learner_pid,
+        release_ipc_resources=release_ipc_resources,
     )
 
 
@@ -339,6 +342,7 @@ def _run_collector(
     backend_device_configurer=None,
     learner_coordination=None,
     learner_pid=None,
+    release_ipc_resources=True,
 ):
     # Spawn subprocesses do not inherit the parent's adapter registrations;
     # import the configured modules so registration side effects run here too.
@@ -935,9 +939,11 @@ def _run_collector(
                         env.close()
                 finally:
                     try:
-                        inference_slot.close()
+                        if release_ipc_resources:
+                            inference_slot.close()
                     finally:
-                        replay_buffer.release_ipc()
+                        if release_ipc_resources:
+                            replay_buffer.release_ipc()
         finally:
             # Drop the final tensor/state references before the spawn process
             # exits, including when final validation or cleanup raises.
