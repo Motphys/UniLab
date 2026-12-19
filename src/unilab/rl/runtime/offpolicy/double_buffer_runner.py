@@ -1471,7 +1471,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         self._inline_collector_start.wait()
         collector_error: BaseException | None = None
         try:
-            target = self._inline_collector_target
+            target = cast(tuple[Callable, dict] | None, self._inline_collector_target)
             if target is not None:
                 target_fn, kwargs = target
                 with collector_error_guard(
