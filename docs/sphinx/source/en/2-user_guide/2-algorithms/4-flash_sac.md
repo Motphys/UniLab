@@ -60,6 +60,13 @@ FlashSAC requires synchronized collection and the same sole replay path as SAC:
 bounded host ingress plus one complete replay ring on a CUDA or Apple
 MPS learner device. CPU and XPU training are unsupported.
 
+`training.collector_execution=inline` replaces the collector subprocess with
+collection on the caller thread and a learner thread in the same process. The
+collector and learner use separate CUDA streams, while inference-ring events
+preserve observation/action ordering. This mode requires single-rank CUDA
+tensor-native collection; the default `spawn` mode remains available for
+spawned-process baselines and other backends.
+
 The log root is `logs/flash_sac/<task>/`.
 
 ## Checkpoint compatibility
@@ -178,6 +185,7 @@ uv run train --algo flashsac --task g1_walk_flat --sim mujoco \
 | `training.play_only` | bool | false | Skip training and only play a checkpoint |
 | `training.export_onnx` | bool | true | Export `policy.onnx` during playback |
 | `training.cuda_process_sharing` | str / null | null | null = independent CUDA contexts; `mps` requests CUDA MPS (user-managed daemon via `uni-cumps`) |
+| `training.collector_execution` | str | spawn | `spawn` uses a collector subprocess; `inline` uses one process and separate collector/learner CUDA streams (single-rank CUDA tensor-native collection only) |
 | `training.dp_gradient_wire_dtype` | str | float32 | Multi-GPU gradient wire dtype; `bfloat16` compresses only FP32 groups with at least 1024 elements, restores FP32 before averaging, and changes precision independently of AMP |
 | `training.replay_storage_dtype` | str | float16 | Device replay storage: `float16` quantizes obs/action/critic columns while keeping rewards/dones/truncated in FP32 and up-casting sampled batches to FP32; `float32` keeps the full-FP32 ring |
 | `training.nan_guard.enabled` | bool | true | Detect non-finite tensors and dump diagnostics |

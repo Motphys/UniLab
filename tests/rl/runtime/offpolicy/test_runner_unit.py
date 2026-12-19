@@ -133,6 +133,43 @@ def test_scheduler_rejects_out_of_order_collector_publication() -> None:
         scheduler.record_inference(1)
 
 
+def test_inline_collector_starts_on_caller_without_worker_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = object.__new__(device_runner_module.DoubleBufferOffPolicyRunner)
+    runner.collector_execution = "inline"
+    runner._collector_stream = object()
+    runner._inline_collector_env = object()
+    runner._inline_collector_error = None
+    runner.num_envs = 64
+    runner.algo_type = "flashsac"
+    runner.inference_epoch = 0
+    runner.collector_metrics_interval = 1
+    runner._stop_event = threading.Event()
+    collector_calls: list[dict] = []
+
+    class FakeCollector:
+        def __init__(self, **kwargs):
+            collector_calls.append(kwargs)
+
+    monkeypatch.setattr(device_runner_module, "InlineCollector", FakeCollector)
+    logger = SimpleNamespace(start=lambda: collector_calls.append({"logger_start": True}))
+    kwargs = {
+        "replay_buffer": object(),
+        "inference_slot": object(),
+        "metrics_queue": queue.Queue(),
+        "seed": 42,
+    }
+
+    runner._start_inline_collector(kwargs, logger)
+
+    assert collector_calls[0]["replay_buffer"] is kwargs["replay_buffer"]
+    assert collector_calls[0]["inference_slot"] is kwargs["inference_slot"]
+    assert collector_calls[0]["env"] is runner._inline_collector_env
+    assert collector_calls[1] == {"logger_start": True}
+    assert not isinstance(runner._inline_collector, threading.Thread)
+
+
 def test_runner_close_releases_ipc_when_terminal_cleanup_fails(monkeypatch) -> None:
     events: list[str] = []
 
@@ -1311,6 +1348,7 @@ def test_runner_constructs_only_bounded_device_replay(
         "ingress_depth": 2,
         "ingress_device": "cpu",
         "require_completion_receipt": True,
+        "ipc": True,
     }
     assert _FakePipeline.last_kwargs == {
         "device": "cuda",

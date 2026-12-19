@@ -21,6 +21,7 @@ from unilab.base.config_adapter import create_env
 from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
     apply_backend_env_device_override,
+    backend_stream_scope,
     configure_backend_process_device,
     pin_genesis_device_before_cuda_init,
     resolve_backend_env_device_id,
@@ -381,6 +382,7 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
         # configuration in its own process.
         "backend_device_resolver": resolve_backend_process_device,
         "backend_device_configurer": configure_backend_process_device,
+        "backend_stream_scope": backend_stream_scope,
     }
     # Resolve the spawn-facing tensor-runtime knobs before the one-env probe so
     # invalid training knobs fail closed without materializing a backend.

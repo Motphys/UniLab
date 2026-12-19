@@ -66,6 +66,30 @@ def _take_and_commit(buf: ReplayBuffer) -> tuple[int, int, torch.Tensor]:
     return start, count, packed
 
 
+def test_inline_completion_stays_out_of_ipc_metadata():
+    buf = ReplayBuffer(
+        capacity=16,
+        obs_dim=_OBS_DIM,
+        action_dim=_ACTION_DIM,
+        device="cpu",
+        ingress_slot_rows=4,
+        ipc=False,
+    )
+    completion = EventCompletion(
+        contract_version=3,
+        operation="step",
+        sequence=1,
+        producer_id="inline-test",
+        event=object(),
+    )
+    buf._last_completion = completion
+
+    buf._publish_completion_metadata(completion)
+
+    assert buf.import_ingress_publication() is completion
+    assert not bool(buf._completion_metadata_available[0])
+
+
 def test_host_allocation_is_capacity_independent_and_commit_is_device_owned():
     small = _make_buf(capacity=32, slot_rows=4)
     large = _make_buf(capacity=3200, slot_rows=4)

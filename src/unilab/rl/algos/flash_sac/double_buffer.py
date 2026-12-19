@@ -58,8 +58,10 @@ def build_double_buffer_runner(
     dp_sync: DpParameterSync | None = None,
     backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
     backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
+    backend_stream_scope: Callable[[str, Any], Any] | None = None,
     runtime_settings: RuntimeSettings | None = None,
     inference_placement: InferencePlacement | None = None,
+    collector_env: Any = None,
 ) -> Any:
     """Build FlashSAC with the bounded-ingress device replay pipeline.
 
@@ -138,6 +140,9 @@ def build_double_buffer_runner(
         ),
         "fuse_learner_steps": bool(_algo_param(cfg.algo, "fuse_learner_steps", False)),
     }
+    collector_execution = str(getattr(cfg.training, "collector_execution", "spawn"))
+    if collector_execution == "inline" and collector_env is None:
+        collector_env = env_factory(cfg.algo.num_envs, env_cfg_override)
     learner = FlashSACLearner(device=device, **learner_kwargs)
 
     return DoubleBufferOffPolicyRunner(
@@ -164,6 +169,8 @@ def build_double_buffer_runner(
         trace_thread_time=cfg.training.trace_thread_time,
         trace_cuda_events=cfg.training.trace_cuda_events,
         replay_prefetch_mode=replay_prefetch_mode,
+        collector_execution=collector_execution,
+        collector_env=collector_env,
         nan_guard_cfg=nan_guard_cfg,
         nan_guard_factory=nan_guard_factory,
         torch_thread_runtime=torch_thread_runtime,
@@ -171,6 +178,7 @@ def build_double_buffer_runner(
         dp_sync=dp_sync,
         backend_device_resolver=backend_device_resolver,
         backend_device_configurer=backend_device_configurer,
+        backend_stream_scope=backend_stream_scope,
         inference_placement=inference_placement,
         runtime_settings=runtime_settings,
         log_interval=int(cfg.training.log_interval),
