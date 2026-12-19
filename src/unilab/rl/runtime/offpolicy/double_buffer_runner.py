@@ -1622,7 +1622,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 iter_metrics = defaultdict(list)
                 deferred_metrics = getattr(self.learner, "read_deferred_cycle_metrics", None)
                 if callable(deferred_metrics):
-                    for key, value in deferred_metrics().items():
+                    for key, value in cast(dict[str, float], deferred_metrics()).items():
                         iter_metrics[key].append(value)
                 self.learner.update_count += 1
                 self._sync_logger_replay_counters(logger, replay_buffer)
