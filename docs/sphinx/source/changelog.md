@@ -17,6 +17,16 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
+- Raised the `unisim-core` floor to `~=2.12.0` across the base dependency and
+  the engine extras (CUDA and ROCm tracks), unlocking the public tactile-sensor
+  contract (`unisim.perception.tactile`, ordered body-pair contact batches on
+  MuJoCo/Motrix/MJWarp) for downstream tactile plugins such as `unitac`; the
+  compatible-release pins on `uniray` and `uniraster` accept their floor-relaxed
+  patch releases. 将 `unisim-core` 依赖下限提升至 `~=2.12.0`（基础依赖与引擎
+  extras 同步，CUDA 与 ROCm 双轨一致），解锁公开触觉传感器契约
+  （`unisim.perception.tactile`、MuJoCo/Motrix/MJWarp 的有序 body-pair 接触
+  批量）以供 `unitac` 等下游触觉插件使用；`uniray` 与 `uniraster` 的兼容版本
+  约束可接受其放低下限后的补丁版本。
 - Expose per-site tactile `model_types` in `TactileSensorCfg`, forward it to
   UniTac providers, and update the Sharpa TacMap examples and integration tests
   to use the `sharpa-tacmap` provider name and current `unitac.sharpa_tacmap`
