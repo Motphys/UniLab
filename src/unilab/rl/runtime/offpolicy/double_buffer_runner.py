@@ -1861,18 +1861,19 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._dp_init_broadcast()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
 
-            # Algorithm-owned compilation, graph capture, actor warmup, and
-            # custom preparation hooks complete before a collector can request
-            # tick 0. DP initialization remains first so warmup sees broadcast
-            # parameters and can capture rank-aligned graphs.
-            self._prepare_learner(
-                inference_observations=inference_obs_actor,
-                inference_dones=inference_dones_actor,
-                replay_pipeline=replay_pipeline,
-            )
-            graph_manifest = self._cuda_graph_runtime_manifest()
-            self.runtime_manifest["cuda_graph"] = graph_manifest
-            logger.update_runtime_manifest(dict(self.runtime_manifest))
+            # Spawned collection captures learner graphs before collector startup.
+            # Inline collection defers capture until the collector has published
+            # tick 3, after its own graph warmup has completed.
+            inline_learner_prepared = self.collector_execution != "inline"
+            if not inline_learner_prepared:
+                self._prepare_learner(
+                    inference_observations=inference_obs_actor,
+                    inference_dones=inference_dones_actor,
+                    replay_pipeline=replay_pipeline,
+                )
+                graph_manifest = self._cuda_graph_runtime_manifest()
+                self.runtime_manifest["cuda_graph"] = graph_manifest
+                logger.update_runtime_manifest(dict(self.runtime_manifest))
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/collector_start")
 
             # --- start collector ---
@@ -1982,6 +1983,16 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         ckpt_path=ckpt_path,
                         train_start_wall=train_start_wall,
                     )
+                    if not inline_learner_prepared and request_tick >= 3:
+                        self._prepare_learner(
+                            inference_observations=inference_obs_actor,
+                            inference_dones=inference_dones_actor,
+                            replay_pipeline=replay_pipeline,
+                        )
+                        inline_learner_prepared = True
+                        graph_manifest = self._cuda_graph_runtime_manifest()
+                        self.runtime_manifest["cuda_graph"] = graph_manifest
+                        logger.update_runtime_manifest(dict(self.runtime_manifest))
                     self._shutdown_recorder.set_phase(
                         owner="learner",
                         phase="training/learner_inference",
@@ -2046,7 +2057,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         learning_starts=self.learning_starts,
                         num_envs=self.num_envs,
                     )
-                    if replay_ready and inference_scheduler.update_ready:
+                    if (
+                        replay_ready
+                        and inference_scheduler.update_ready
+                        and inline_learner_prepared
+                    ):
                         if prepared_tick != iteration:
                             replay_pipeline.start_prepare(iteration, sample_count)
                             prepared_tick = iteration
