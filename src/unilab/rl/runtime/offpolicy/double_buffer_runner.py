@@ -1581,7 +1581,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     latest_reward_components,
                     logger,
                 )
-                replay_pipeline.progress(wait=True)
+                if int(replay_buffer.size[0]) >= self.train_start_threshold - self.num_envs:
+                    replay_pipeline.progress(wait=True)
                 replay_ready = replay_buffer_ready_for_learning(
                     int(replay_buffer.size[0]),
                     batch_size=self.batch_size,
