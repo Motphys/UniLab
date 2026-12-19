@@ -172,6 +172,40 @@ def is_viser_play_render_mode(play_render_mode: str | None) -> bool:
     return play_render_mode is not None and str(play_render_mode).strip().lower() == "viser"
 
 
+def _resolve_live_viser_cfg_if_selected(cfg: DictConfig, *, entrypoint: str) -> Any | None:
+    raw_mode = OmegaConf.select(cfg, "training.live_render_mode", default="none")
+    normalized = "none" if raw_mode is None else str(raw_mode).strip().lower()
+    if normalized in {"", "none"}:
+        return None
+    if normalized != "viser":
+        raise ValueError(
+            f"Unsupported training.live_render_mode={raw_mode!r}; expected 'none' or 'viser'"
+        )
+    from unilab.visualization.live_viser import resolve_live_viser_cfg
+
+    return resolve_live_viser_cfg(cfg, entrypoint=entrypoint)
+
+
+def maybe_wrap_live_viser_env(env: Any, cfg: DictConfig, *, entrypoint: str) -> Any:
+    """Wrap ``env`` with a lazy live Viser proxy when ``training.live_render_mode=viser``."""
+    viewer_cfg = _resolve_live_viser_cfg_if_selected(cfg, entrypoint=entrypoint)
+    if viewer_cfg is None:
+        return env
+    from unilab.visualization.live_viser import LiveViserEnvProxy
+
+    return LiveViserEnvProxy(env, viewer_cfg)
+
+
+def maybe_wrap_live_viser_env_factory(env_factory: Any, cfg: DictConfig, *, entrypoint: str) -> Any:
+    """Wrap a picklable ``EnvFactory`` with live Viser when ``training.live_render_mode=viser``."""
+    viewer_cfg = _resolve_live_viser_cfg_if_selected(cfg, entrypoint=entrypoint)
+    if viewer_cfg is None:
+        return env_factory
+    from unilab.visualization.live_viser import wrap_env_factory_with_live_viser
+
+    return wrap_env_factory_with_live_viser(env_factory, viewer_cfg)
+
+
 def run_viser_playback_if_selected(session: Any, cfg: DictConfig, *, entrypoint: str) -> bool:
     """Run browser-based viser playback when the configured render mode selects it.
 

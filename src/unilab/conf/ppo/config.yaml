@@ -83,6 +83,7 @@ training:
   tf32_matmul: ieee
   sim2sim_strict: true
   play_render_mode: auto
+  live_render_mode: none
   play_env_num: 16
   render_spacing: 1.0
   play_steps: 200
@@ -148,9 +149,11 @@ interactive:
 
 viser:
   port: 8080
+  host: 0.0.0.0
   env_idx: 0
   display_mode: all
   max_envs: 16
+  fps: 20.0
 
 hydra:
   run:

@@ -30,6 +30,7 @@ SUPPORTED_SIMS = (
     "isaacgym",
 )
 SUPPORTED_RENDER_MODES = ("auto", "interactive", "record", "viser", "none")
+SUPPORTED_LIVE_RENDER_MODES = ("none", "viser")
 OFFPOLICY_ALGOS = {"sac", "flashsac"}
 # Built-in algos whose entrypoint script does not follow the train_<algo>.py
 # naming convention.
@@ -403,6 +404,7 @@ def build_command(
     profile: str | None = None,
     load_run: str | None = None,
     render_mode: str | None = None,
+    live_render_mode: str | None = None,
     root: Path | None = None,
 ) -> list[str]:
     selected_root = root or package_root()
@@ -428,7 +430,18 @@ def build_command(
     )
     selected_mode = _override_value(overrides, "training.play_render_mode") or render_mode
     viser_mode_requested = selected_mode is not None and selected_mode.strip().lower() == "viser"
-    if viser_mode_requested and sim in VISER_UNSUPPORTED_SIMS:
+    selected_live_mode = _override_value(overrides, "training.live_render_mode") or live_render_mode
+    if selected_live_mode is not None:
+        normalized_live_mode = selected_live_mode.strip().lower()
+        if normalized_live_mode not in SUPPORTED_LIVE_RENDER_MODES:
+            raise SystemExit(
+                f"Unsupported live render mode {selected_live_mode!r}; "
+                f"expected one of {', '.join(SUPPORTED_LIVE_RENDER_MODES)}."
+            )
+    else:
+        normalized_live_mode = "none"
+    live_viser_requested = normalized_live_mode == "viser"
+    if (viser_mode_requested or live_viser_requested) and sim in VISER_UNSUPPORTED_SIMS:
         raise SystemExit(
             f"render mode 'viser' renders through the physics-state playback contract, "
             f"which the {sim} backend does not implement in upstream unisim; "
@@ -445,7 +458,7 @@ def build_command(
             "extra. Install it with `pip install unilab[mujoco]` (or `uv sync --extra "
             "mujoco` in a source checkout)."
         )
-    if viser_mode_requested and find_spec("mujoco") is None:
+    if (viser_mode_requested or live_viser_requested) and find_spec("mujoco") is None:
         raise SystemExit(
             "viser playback renders MuJoCo playback models and requires the MuJoCo "
             "package. Install it with `pip install unilab[mujoco]` (or `uv sync "
@@ -498,6 +511,11 @@ def build_command(
         generated.append(f"training.sim_backend={sim_backend_override}")
     if render_mode is not None and _override_value(overrides, "training.play_render_mode") is None:
         generated.append(f"training.play_render_mode={render_mode}")
+    if (
+        live_render_mode is not None
+        and _override_value(overrides, "training.live_render_mode") is None
+    ):
+        generated.append(f"training.live_render_mode={live_render_mode}")
     if (
         mode == "eval"
         and sim == "superdex"
@@ -556,6 +574,16 @@ def _train_eval_parser(*, mode: str) -> argparse.ArgumentParser:
     parser.add_argument("--sim", required=True, choices=SUPPORTED_SIMS)
     parser.add_argument("--profile", default=None)
     parser.add_argument("--render-mode", choices=SUPPORTED_RENDER_MODES, default=None)
+    if mode == "train":
+        parser.add_argument(
+            "--live-render-mode",
+            choices=SUPPORTED_LIVE_RENDER_MODES,
+            default=None,
+            help=(
+                "optional live visualization streamed during training "
+                f"({', '.join(SUPPORTED_LIVE_RENDER_MODES)}; default: none)"
+            ),
+        )
     if mode == "eval":
         parser.add_argument("--load-run", default=None)
     return parser
@@ -582,6 +610,7 @@ def _run_train_eval(mode: str, argv: Sequence[str] | None = None) -> int:
         overrides=overrides,
         load_run=getattr(args, "load_run", None),
         render_mode=args.render_mode,
+        live_render_mode=getattr(args, "live_render_mode", None),
     )
     try:
         return run_process_with_graceful_interrupt(command)

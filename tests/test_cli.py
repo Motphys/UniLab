@@ -480,6 +480,67 @@ def test_train_viser_render_mode_routes_to_train_script(
     assert "training.play_render_mode=viser" in command
 
 
+def test_train_live_viser_render_mode_forwards_override_and_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scripts_dir = _make_mujoco_viser_checkout(tmp_path)
+    _pretend_mujoco_is_installed(monkeypatch)
+
+    command = cli.build_command(
+        mode="train",
+        algo="ppo",
+        task="go2_joystick_flat",
+        sim="mujoco",
+        overrides=[],
+        live_render_mode="viser",
+        root=tmp_path,
+    )
+
+    assert command[1] == str(scripts_dir / "train_rsl_rl.py")
+    assert "training.live_render_mode=viser" in command
+
+    # Unsupported sim fails closed.
+    owner_dir = tmp_path / "conf" / "ppo" / "task" / "go2_joystick_flat"
+    (owner_dir / "genesis.yaml").write_text("training:\n  sim_backend: genesis\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "unisim.backend.genesis.dependencies.genesis_dependencies_available",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        cli,
+        "find_spec",
+        lambda name: ModuleSpec(name, loader=None) if name == "mujoco" else None,
+    )
+    with pytest.raises(SystemExit, match="physics-state playback contract"):
+        cli.build_command(
+            mode="train",
+            algo="ppo",
+            task="go2_joystick_flat",
+            sim="genesis",
+            overrides=[],
+            live_render_mode="viser",
+            root=tmp_path,
+        )
+
+    # Missing mujoco package fails closed for live viser even when the physics sim is installed.
+    (owner_dir / "motrix.yaml").write_text("training:\n  sim_backend: motrix\n", encoding="utf-8")
+    monkeypatch.setattr(
+        cli,
+        "find_spec",
+        lambda name: ModuleSpec(name, loader=None) if name == "motrixsim" else None,
+    )
+    with pytest.raises(SystemExit, match="requires the MuJoCo package"):
+        cli.build_command(
+            mode="train",
+            algo="ppo",
+            task="go2_joystick_flat",
+            sim="motrix",
+            overrides=[],
+            live_render_mode="viser",
+            root=tmp_path,
+        )
+
+
 def _pretend_mjwarp_is_installed(
     monkeypatch: pytest.MonkeyPatch, *, with_mujoco: bool = True
 ) -> None:
