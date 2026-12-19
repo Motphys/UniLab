@@ -20,6 +20,7 @@ import torch
 if TYPE_CHECKING:
     from unilab.rl.runtime.distributed.sync import DpParameterSync
 
+from unilab.base.contracts.observations import split_obs_dict
 from unilab.rl.logging import OffPolicyLogger, TraceRecorder
 from unilab.rl.logging.metric_schema import METRIC_SCHEMA_VERSION, metric_spec, normalize_metric_map
 from unilab.rl.logging.metrics_drain import RewardComponentWindow
@@ -66,6 +67,7 @@ from unilab.rl.runtime.offpolicy.worker import (
     COLLECTOR_READY_TICK,
     offpolicy_collector_fn,
     sample_offpolicy_actions,
+    timeout_bootstrap_mask,
 )
 from unilab.rl.runtime.placement import (
     InferencePlacement,
@@ -1473,7 +1475,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             time.sleep(self.REPLAY_BATCH_READY_POLL_SEC)
         return True
 
-    def _learn_inline(
+    def _learn_inline_legacy(
         self,
         *,
         max_iterations: int,
@@ -1714,6 +1716,222 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         finally:
             self._shutdown_collector()
             self._active_logger = None
+
+    def _learn_inline(
+        self,
+        *,
+        max_iterations: int,
+        save_interval: int,
+        log_dir: str,
+        logger_type: str,
+    ) -> None:
+        """Run the direct actor/replay/update chain used by inline execution."""
+        del logger_type
+        os.makedirs(log_dir, exist_ok=True)
+        env = self.env_factory(self.num_envs, self._collector_env_cfg_override())
+        inference_ring = SharedInferenceRing(
+            self.num_envs,
+            self.obs_dim,
+            self.action_dim,
+            device=self.device,
+            capacity=self.inference_slot_capacity,
+            epoch=self.inference_epoch,
+            interprocess=False,
+        )
+        replay_buffer = ReplayBuffer(
+            capacity=self.replay_buffer_n * self.num_envs,
+            obs_dim=self.obs_dim,
+            action_dim=self.action_dim,
+            device=self.device,
+            critic_dim=self.critic_obs_dim,
+            ingress_slot_rows=self.replay_ingress_slot_rows,
+            ingress_depth=self.replay_ingress_depth,
+            ingress_device=self.device,
+            require_completion_receipt=self.produces_completion_receipts,
+            ipc=False,
+        )
+        sample_count = self.runtime_settings.learner_sample_count
+        replay_pipeline_factory = self.replay_pipeline_factory or DeviceReplayPipeline
+        replay_pipeline = replay_pipeline_factory(
+            replay_buffer,
+            device=self.device,
+            sample_count=sample_count,
+            base_seed=int(self.seed or 0),
+            trace_recorder=None,
+            trace_cuda_events=False,
+        )
+        replay_batch = replay_pipeline.warmup()
+        self.learner.prepare_for_collection(
+            OffPolicyWarmupContext(
+                inference_observations=torch.zeros(
+                    (self.num_envs, self.obs_dim + self.critic_obs_dim),
+                    device=self.device,
+                ),
+                inference_dones=torch.zeros(self.num_envs, device=self.device),
+                batch_size=self.batch_size,
+                updates_per_step=self.updates_per_step,
+                policy_frequency=self.policy_frequency,
+                target_frequency=self.target_frequency,
+                policy_before_critic=self.policy_before_critic,
+                replay_batch=replay_batch,
+            )
+        )
+        train_start_wall = time.time()
+        iteration = self.resume_start_iteration - 1
+        total_env_steps = 0
+        last_checkpoint: str | None = None
+        cycle_times: deque[float] = deque(maxlen=100)
+        try:
+            state = env.init_state()
+            obs_t, critic_t = split_obs_dict(state.obs)
+            if obs_t is None or critic_t is None:
+                raise TypeError("inline collector requires actor and critic observations")
+            prev_dones = torch.zeros(self.num_envs, device=self.device)
+            for iteration in range(self.resume_start_iteration, max_iterations + 1):
+                iteration_start = time.perf_counter()
+                tick_id = iteration - self.resume_start_iteration
+                with torch.cuda.stream(self._collector_stream):
+                    inference_ring.publish_observation(
+                        tick_id=tick_id,
+                        observations=obs_t,
+                        dones=prev_dones,
+                        epoch=self.inference_epoch,
+                    )
+                actor_obs = torch.empty_like(obs_t)
+                actor_dones = torch.empty_like(prev_dones)
+                inference_ring.copy_observation_to(
+                    tick_id=tick_id,
+                    observations=actor_obs,
+                    dones=actor_dones,
+                    epoch=self.inference_epoch,
+                )
+                with torch.no_grad():
+                    actions = self.learner.actor.explore(
+                        actor_obs,
+                        dones=actor_dones,
+                        deterministic=False,
+                    )
+                inference_ring.publish_action(
+                    tick_id=tick_id,
+                    policy_version=iteration - 1,
+                    actions=actions,
+                    epoch=self.inference_epoch,
+                )
+                with torch.cuda.stream(self._collector_stream):
+                    actions, _ = inference_ring.consume_action(
+                        tick_id=tick_id,
+                        epoch=self.inference_epoch,
+                    )
+                    state = env.step(actions)
+                next_obs, next_critic = split_obs_dict(state.obs)
+                if next_obs is None or next_critic is None:
+                    raise TypeError("inline collector requires actor and critic observations")
+                dones = (state.terminated | state.truncated).to(dtype=torch.float32)
+                done_mask = dones > 0.5
+                terminal_final = state.final_observation
+                replay_buffer.add_batch(
+                    obs_t,
+                    actions,
+                    state.reward.to(dtype=torch.float32).ravel(),
+                    next_obs,
+                    dones,
+                    timeout_bootstrap_mask(state.terminated, state.truncated).ravel(),
+                    terminal_mask=done_mask,
+                    terminal_next_obs=(
+                        None if terminal_final is None else terminal_final.get("obs")
+                    ),
+                    critic=critic_t,
+                    next_critic=next_critic,
+                    terminal_next_critic=(
+                        None if terminal_final is None else terminal_final.get("critic")
+                    ),
+                    completion=state.info.get("completion"),
+                )
+                obs_t, critic_t = next_obs, next_critic
+                prev_dones = dones
+                total_env_steps += self.num_envs
+                if not replay_buffer_ready_for_learning(
+                    int(replay_buffer.size[0]),
+                    batch_size=self.batch_size,
+                    learning_starts=self.learning_starts,
+                    num_envs=self.num_envs,
+                ):
+                    continue
+                replay_pipeline.start_prepare(iteration, sample_count)
+                while not replay_pipeline.batch_ready(iteration, sample_count):
+                    replay_pipeline.progress(wait=True)
+                batch = replay_pipeline.sample_large_batch(
+                    tick_id=iteration,
+                    sample_count=sample_count,
+                )
+                self.learner.update_cycle(
+                    batch,
+                    updates_per_step=self.updates_per_step,
+                    policy_frequency=self.policy_frequency,
+                    target_frequency=self.target_frequency,
+                    policy_before_critic=self.policy_before_critic,
+                    read_metrics=False,
+                )
+                replay_pipeline.after_tick()
+                self.learner.update_count += 1
+                cycle_times.append(time.perf_counter() - iteration_start)
+                if save_interval > 0 and iteration % save_interval == 0:
+                    last_checkpoint = os.path.join(log_dir, f"model_{iteration}.pt")
+                    torch.save(self.learner.get_state_dict(), last_checkpoint)
+            last_checkpoint = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            torch.save(self.learner.get_state_dict(), last_checkpoint)
+            elapsed = max(time.time() - train_start_wall, 1e-9)
+            tail_elapsed = max(sum(cycle_times), 1e-9)
+            tail_steps = self.num_envs * len(cycle_times)
+            self.last_run_summary = {
+                "status": "completed",
+                "completed_iterations": iteration,
+                "total_env_steps": total_env_steps,
+                "final_mean_reward": None,
+                "best_mean_reward": None,
+                "mean_episode_length": 0.0,
+                "last_checkpoint": last_checkpoint,
+                "trace_path": None,
+                "training_wall_time_sec": elapsed,
+                "metric_schema_version": METRIC_SCHEMA_VERSION,
+                "runtime_manifest": dict(self.runtime_manifest),
+                "final_env_steps_per_sec": (
+                    self.num_envs / cycle_times[-1] if cycle_times else None
+                ),
+                "tail_env_steps_per_sec": tail_steps / tail_elapsed if cycle_times else None,
+                "tail_iteration_count": len(cycle_times),
+                "tail_window_iterations": 100,
+                "final_learner_replay_rows_per_sec": (
+                    self.batch_size * self.updates_per_step / cycle_times[-1]
+                    if cycle_times
+                    else None
+                ),
+                "final_cycle_wall_ms": cycle_times[-1] * 1000.0 if cycle_times else None,
+                "final_inference_ms": None,
+                "final_inference_h2d_ms": None,
+                "final_inference_forward_ms": None,
+                "final_inference_d2h_ms": None,
+            }
+        except BaseException as exc:
+            self.last_run_summary = {
+                "status": "failed",
+                "completed_iterations": iteration,
+                "total_env_steps": total_env_steps,
+                "last_checkpoint": last_checkpoint,
+                "metric_schema_version": METRIC_SCHEMA_VERSION,
+                "runtime_manifest": dict(self.runtime_manifest),
+                "error": str(exc),
+            }
+            raise
+        finally:
+            cleanup = getattr(env, "cleanup", None)
+            if callable(cleanup):
+                cleanup()
+            else:
+                env.close()
+            inference_ring.close()
+            replay_pipeline.close()
+            replay_buffer.close()
 
     def learn(
         self,
