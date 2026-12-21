@@ -1,7 +1,7 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/envs/mdp/terminations.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for the Torch Manager runtime; Apache-2.0.
+# Modified by UniLab for the Torch Manager runtime; MITNC-1.0.
 """Community-style termination terms for the Torch manager runtime."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Hydra config resolution for the off-policy tensor-runtime contract.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.utils.tensor_runtime``. Reading the owner ``DictConfig`` is training
 assembly business, so these resolvers live here; the bounded constants and
 value objects they produce live in :mod:`unilab.rl.runtime.settings` and

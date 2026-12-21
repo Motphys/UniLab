@@ -1,6 +1,6 @@
 """UniLab RL subsystem: contracts, adapters, algorithms, runtime, logging.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0.
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time).
 
 This package init is intentionally lightweight: importing ``unilab.rl`` must
 not pull in Torch, TensorDict, or any algorithm stack. The public surface

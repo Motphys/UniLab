@@ -1,7 +1,7 @@
 <!-- Derived from mujocolab/mjlab 0fb8a681, src/mjlab/tasks/cartpole/cartpole.xml.
      Copyright 2025, The mjlab Developers. Modified by UniLab to embed the
      source SimulationCfg contact flag and inline replicated visual colors;
-     Apache-2.0. -->
+     MITNC-1.0. -->
 <mujoco model="mjlab_cartpole_fixture">
   <option timestep="0.01">
     <flag contact="disable"/>

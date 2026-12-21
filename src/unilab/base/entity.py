@@ -145,7 +145,7 @@ def _readonly_array(values: np.ndarray) -> np.ndarray:
 
 # Matching semantics derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/utils/lab_api/string.py. Copyright 2025, The mjlab Developers;
-# adapted for the UniLab NumPy facade under Apache-2.0.
+# adapted for the UniLab NumPy facade under MITNC-1.0.
 def _resolve_matching_names(
     keys: str | Sequence[str], names: Sequence[str], preserve_order: bool
 ) -> tuple[list[int], list[str]]:

@@ -13,7 +13,7 @@
   <a href="https://arxiv.org/abs/2605.30313"><img src="https://img.shields.io/badge/CoRL-2026-orange" alt="CoRL 2026"></a>
   <a href="https://unilabsim.github.io/UniLab-doc/"><img src="https://img.shields.io/badge/docs-UniLab--doc-blue" alt="Documentation"></a>
   <a href="https://pypi.org/project/unilab/"><img src="https://img.shields.io/pypi/v/unilab" alt="PyPI"></a>
-  <a href="https://github.com/unilabsim/UniLab/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License"></a>
+  <a href="https://github.com/unilabsim/UniLab/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red" alt="MITNC-1.0 许可"></a>
 </p>
 
 <h3 align="center">🎉 🎉 UniLab 已被 <b>CoRL 2026</b> 接收！ 🎉 🎉</h3>
@@ -182,7 +182,7 @@ recipe，同时消费同一套 task、backend 和 RL contract。目前的下游�
 }
 ```
 
-UniLab 以 [Apache License 2.0](LICENSE) 发布。独立的
+UniLab 以 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE）发布，版权所有 (c) 2026 UniLab Team。独立的
 [UniSim](https://github.com/unilabsim/unisim) 仓库包含各自的发布和引用信息。
 RL 栈（算法、异步 runtime、训练日志）内置在本仓库的 `src/unilab/rl/` 中；它并自原
 [unilab_rl](https://github.com/unilabsim/unilab_rl) 仓库，该仓库保留为历史出处。

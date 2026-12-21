@@ -1,6 +1,6 @@
 """Per-rank collector CPU affinity partitioning.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.ipc.dp_launcher``.
 """
 

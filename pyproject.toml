@@ -18,8 +18,8 @@ name = "unilab"
 version = "1.7.0"
 description = "Configurable, contract-driven robot learning across physics backends"
 readme = "README.md"
-license = "Apache-2.0"
-license-files = ["LICENSE"]
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE", "NOTICE", "licenses/Apache-2.0.txt"]
 authors = [{ name = "UniLab Authors" }]
 keywords = ["robot-learning", "reinforcement-learning", "mujoco", "simulation"]
 classifiers = [

@@ -1,5 +1,5 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), manager tests.
-# Modified by UniLab for NumPy scheduling and unsupported capability errors; Apache-2.0.
+# Modified by UniLab for NumPy scheduling and unsupported capability errors; MITNC-1.0.
 
 from __future__ import annotations
 

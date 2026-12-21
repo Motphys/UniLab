@@ -1,6 +1,6 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), src/mjlab/managers/metrics_manager.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for the tensor-only Manager runtime; licensed under Apache-2.0.
+# Modified by UniLab for the tensor-only Manager runtime; licensed under MITNC-1.0.
 """Metrics manager for logging custom per-step metrics during training."""
 
 from __future__ import annotations

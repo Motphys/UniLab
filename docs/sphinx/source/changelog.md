@@ -17,6 +17,7 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
+- Relicensed UniLab from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`); `LICENSE` names Copyright (c) 2026 UniLab Team, and third-party notices are unchanged (upstream file headers, the new `NOTICE`, and the Apache-2.0 copy in `licenses/Apache-2.0.txt`). UniLab 的许可证由 Apache-2.0 更换为 MITNC-1.0（MIT + NO CLAUDE；SPDX `LicenseRef-MITNC-1.0`）；`LICENSE` 署名 Copyright (c) 2026 UniLab Team，第三方声明保持不变（上游文件头、新增的 `NOTICE` 以及 `licenses/Apache-2.0.txt` 中的 Apache-2.0 副本）。
 - Raised the `unisim-core` floor to `~=2.12.0` across the base dependency and
   the engine extras (CUDA and ROCm tracks), unlocking the public tactile-sensor
   contract (`unisim.perception.tactile`, ordered body-pair contact batches on

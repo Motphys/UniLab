@@ -1,0 +1,19 @@
+UniLab
+Copyright (c) 2026 UniLab Team
+
+UniLab is licensed under MITNC-1.0 (see LICENSE). Third-party components
+keep their own licenses and copyright notices:
+
+- Apache License, Version 2.0. Files derived from google-deepmind/mujoco_playground
+  and google/brax (Copyright 2026 Google LLC):
+  src/unilab/tasks/manipulation/franka/{pixel_models,manager_terms,kinematics}.py and
+  src/unilab/assets/robots/franka/scene_pick_cube{,_visual}.xml;
+  src/unilab/assets/robots/franka/franka.xml, derived from MuJoCo Menagerie
+  mjx_panda.xml; and scripts/benchmark/xmls/humanoid/humanoid.xml
+  (Copyright 2021 DeepMind Technologies Limited). Upstream-origin code in
+  these files remains under Apache-2.0; the modifications by the UniLab Team
+  are licensed under MITNC-1.0. A copy of the Apache License is in
+  licenses/Apache-2.0.txt.
+- BSD-3-Clause and Apache-2.0. Files derived from isaac-sim/IsaacLab,
+  mujocolab/mjlab and google-deepmind/mujoco keep their upstream copyright
+  and license lines in the file headers.

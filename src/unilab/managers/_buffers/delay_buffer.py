@@ -1,6 +1,6 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), src/mjlab/utils/buffers/delay_buffer.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for Torch temporal buffers and UniLab contracts; Apache-2.0.
+# Modified by UniLab for Torch temporal buffers and UniLab contracts; MITNC-1.0.
 """Delay buffer for stochastically delayed observations."""
 
 from __future__ import annotations
