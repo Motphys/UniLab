@@ -380,9 +380,9 @@ hosts behind the tables above run R580 drivers, on which the backend does not lo
 the backend comparison below ran on one RTX 6000D with driver 595.112.07, the
 `splitspace` runs included, and is not comparable with the RTX 4090 tables above.
 Everything below was measured on uniraster 0.3.1, except the render times and the
-runs marked 0.3.2. 0.3.2, the version this repository locks, is 0.3.1 with the edge
-pixels of `splitspace` repaired (see below); the numbers of 0.3.0 are quoted where they
-differ.
+runs marked 0.3.2. 0.3.2 is 0.3.1 with the edge pixels of `splitspace` repaired (see
+below), and 0.3.4, the version this repository locks, renders the same image on this
+task (see below); the numbers of 0.3.0 are quoted where they differ.
 
 **The image changed in 0.3.1.** 0.3.1 rebuilt the `splitspace` rasterizer and aligned
 its shading and focal length with `optix`, so the default camera image of this task got
@@ -449,6 +449,16 @@ differences beyond 1 cm that do not lie on a silhouette edge go from one pixel t
 none; the 307 to 311 on silhouette edges are the same before and after, because a
 rasterizer and a ray tracer fill an edge differently. The test judges the sphere by
 its centre pixel again.
+
+**0.3.3 and 0.3.4 keep that image.** 0.3.3 ships the CUDA library of 0.3.2 unchanged
+and adds native AMD GPU support to `splitspace`. 0.3.4 makes the rasterizer faster
+and, in a tile that holds more triangles than its list takes, rasterizes all of
+them, where the versions before it dropped some. 0.3.4 differs from 0.3.3 only in
+the `splitspace` CUDA library and the version string; its `optix` backend was not run
+again. On this task at 64x64 no pixel changes: on the RTX 4090, the 1024
+environments at the poses of a privileged critic run in training, rendered by 0.3.4,
+are bit for bit the frames of 0.3.3, RGB and depth alike. 0.3.4 was not timed in
+training.
 
 **Render time**, one render after another from the same poses, each timed with CUDA
 events, the median of 100 renders after 10 of warm-up, on the RTX 6000D:
@@ -555,9 +565,10 @@ differs from the previous encoder's by about 1e-6 relative, which is also how mu
 it differs between two runs of the same encoder: the convolution backward of cuDNN
 is not reproducible to the last bit.
 
-uniraster 0.3.1 and 0.3.2, the version this repository locks, bring the privileged
-critic's collection on the RTX 4090 down to 0.14 s per iteration (0.18 s in the last
-row, 0.17 s to 0.19 s with 0.3.0).
+uniraster 0.3.1 and 0.3.2 bring the privileged critic's collection on the RTX 4090
+down to 0.14 s per iteration (0.18 s in the last row, 0.17 s to 0.19 s with 0.3.0).
+0.3.4, the version this repository locks, renders the same image ("uniraster's OptiX
+backend") and was not timed in training.
 
 Enabling TF32 matmuls gave no gain. The throughput was 8,175 against 7,995 and 8,115 env
 steps/s on the RTX 4090 with Menagerie meshes, 10,649 against 10,893 on the RTX 6000D with

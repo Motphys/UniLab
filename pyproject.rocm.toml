@@ -66,6 +66,12 @@ mujoco = [
     "mjbatch-uni==0.3.5",
 ]
 motrix = ["unisim-core[motrix]~=2.12.0"]
+# Batch camera rendering on ROCm: uniraster 0.3.3 and later render through HIP on a
+# ROCm PyTorch build. The wheel carries no compiled HIP binary, so the first camera
+# image compiles the kernels with the host's `hipcc` (on PATH or under ROCM_PATH/bin).
+# Same compatible release as the default profile; `optix` is NVIDIA-only and is not
+# declared here.
+render = ["uniraster~=0.3.4"]
 genesis = ["genesis-world==1.3.3"]
 # Keep the training-stack extra aligned with pyproject.toml.
 unirl = [

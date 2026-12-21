@@ -261,6 +261,16 @@ ROCm notes:
   existing device-resident direct lifecycle with HIP/ROCm Torch and exact
   `gs.amdgpu`; other CUDA-only physics backends remain unsupported on ROCm. See
   {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`.
+- The `render` extra exists on this profile: after `make sync-rocm`, `uv sync
+  --extra mujoco --extra render` installs `uniraster~=0.3.4`, whose `splitspace`
+  rasterizer renders through HIP on a ROCm PyTorch build. uniraster ships no
+  compiled HIP binary: the first camera image compiles the kernels with the host's
+  `hipcc` (on `PATH`, or under `ROCM_PATH/bin`, `/opt/rocm` by default) and caches
+  them under `~/.cache/uniraster`, so install a ROCm toolkit beside the PyTorch
+  wheels. On ROCm, pair `mdp.CameraImage` with the `mujoco` host bridge; `mjwarp`
+  is CUDA-only. `optix` and `ray` are not declared on this profile. This
+  repository's tests do not exercise the HIP path: they run the real renderer on
+  `mjwarp` with CUDA only.
 - When installing from PyPI instead of a source checkout, `make sync-rocm` does
   not apply. Install the torch build validated by the repository from the
   PyTorch ROCm index first, then `unilab`. The published dependency range is
