@@ -108,13 +108,12 @@ def test_ray_optional_dependencies_use_published_packages() -> None:
 
 
 def test_render_optional_dependency_uses_published_packages() -> None:
-    default_project = _project(ROOT / "pyproject.toml")
-    assert default_project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.3.2"]
+    # Both profiles ship the batch camera renderer as the same compatible release;
+    # on ROCm, uniraster renders through its HIP kernels.
+    for path in (ROOT / "pyproject.toml", ROOT / "pyproject.rocm.toml"):
+        project = _project(path)
+        assert project["project"]["optional-dependencies"]["render"] == ["uniraster~=0.3.4"]
 
-    rocm_project = _project(ROOT / "pyproject.rocm.toml")
-    assert "render" not in rocm_project["project"]["optional-dependencies"]
-
-    for project in (default_project, rocm_project):
         sources = project["tool"]["uv"]["sources"]
         assert "unisim-core" not in sources
         assert "uniraster" not in sources
@@ -127,7 +126,7 @@ def test_optix_optional_dependency_uses_published_packages() -> None:
     # is NVIDIA-free and neither declares it nor locks its runtime.
     default_project = _project(ROOT / "pyproject.toml")
     assert default_project["project"]["optional-dependencies"]["optix"] == [
-        "uniraster[optix]~=0.3.2 ; python_version >= '3.12' and sys_platform == 'linux'"
+        "uniraster[optix]~=0.3.4 ; python_version >= '3.12' and sys_platform == 'linux'"
     ]
 
     rocm_project = _project(ROOT / "pyproject.rocm.toml")
@@ -160,8 +159,8 @@ def test_compatible_release_packages_use_one_range_per_profile() -> None:
 def test_locks_pin_one_version_inside_the_range() -> None:
     # pyproject states the allowed range; each lockfile still pins the tested
     # version, so `uv sync` (UV_FROZEN in CI) installs it unless someone
-    # re-locks. The ROCm profile declares neither plugin package, so its lock
-    # must not require them either.
+    # re-locks. The ROCm profile declares uniraster but not uniray, so its lock
+    # must not require uniray either.
     for project_path, lock_path in (
         (ROOT / "pyproject.toml", ROOT / "uv.lock"),
         (ROOT / "pyproject.rocm.toml", ROOT / "uv.rocm.lock"),

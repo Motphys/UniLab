@@ -243,6 +243,10 @@ term 的 env 返回空映射。
 `renderer_options` 透传给渲染器工厂，不能覆盖 `num_envs`、`num_cameras`、
 `width` 或 `height`。
 
+ROCm PyTorch 构建走 CUDA 这一行：它的设备同样是 `cuda`，ROCm 配置档也声明了
+`render` extra。此时 uniraster 在第一次渲染时用主机上的 `hipcc` 为 GPU 编译
+`splitspace`（见“安装”页的 ROCm 说明）；`optix` 需要 NVIDIA。
+
 **`uniraster` 的后端。** uniraster 0.3.0 起有两个后端，由 `renderer_options.backend`
 选择：`"splitspace"` 是 CUDA 光栅化器，也是 uniraster 的默认值；`"optix"` 用
 NVIDIA OptiX 追踪相机光线。自 0.3.1 起两个后端渲染的图像几乎相同。`"optix"` 需要
