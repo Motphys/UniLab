@@ -194,22 +194,10 @@ class LiveViserViewer:
         self._client_count = 0
         self._connect_seq = 0
         self._last_connect_seq = 0
+        self._gui_lock = threading.Lock()
         self._supports_client_hooks = hasattr(self._server, "on_client_connect") and hasattr(
             self._server, "on_client_disconnect"
         )
-        if self._supports_client_hooks:
-
-            @self._server.on_client_connect
-            def _on_connect(_client: Any) -> None:
-                with self._client_lock:
-                    self._client_count += 1
-                    self._connect_seq += 1
-
-            @self._server.on_client_disconnect
-            def _on_disconnect(_client: Any) -> None:
-                with self._client_lock:
-                    self._client_count = max(0, self._client_count - 1)
-
         self._pub_cond = threading.Condition()
         self._pub_stop = False
         self._pub_busy = False
@@ -217,21 +205,50 @@ class LiveViserViewer:
         self._pub_pending: tuple[str, int, np.ndarray, tuple[Any, ...] | None] | None = None
         self._scene_entries: list[dict[str, Any]] = []
 
-        self._setup_gui()
-        self._scene_entries = self._build_scene_entries(self._display_mode, self._selected_slot)
+        try:
+            if self._supports_client_hooks:
+
+                @self._server.on_client_connect
+                def _on_connect(_client: Any) -> None:
+                    with self._client_lock:
+                        get_clients = getattr(self._server, "get_clients", None)
+                        self._client_count = (
+                            len(get_clients()) if callable(get_clients) else self._client_count + 1
+                        )
+                        self._connect_seq += 1
+
+                @self._server.on_client_disconnect
+                def _on_disconnect(_client: Any) -> None:
+                    with self._client_lock:
+                        get_clients = getattr(self._server, "get_clients", None)
+                        self._client_count = (
+                            len(get_clients())
+                            if callable(get_clients)
+                            else max(0, self._client_count - 1)
+                        )
+
+            self._setup_gui()
+            self._scene_entries = self._build_scene_entries(self._display_mode, self._selected_slot)
+            bound_port = (
+                int(self._server.get_port()) if hasattr(self._server, "get_port") else int(cfg.port)
+            )
+            self._log(
+                f"[live_viser] Live viewer at http://localhost:{bound_port} "
+                f"({len(self._visible_env_indices)}/{num_envs} envs, max {cfg.fps:.0f} Hz; "
+                "idle until browser connects)"
+            )
+        except Exception:
+            self._close_resources()
+            raise
+
         self._pub_thread = threading.Thread(
             target=self._publish_loop, name="unilab-live-viser", daemon=True
         )
-        self._pub_thread.start()
-
-        bound_port = (
-            int(self._server.get_port()) if hasattr(self._server, "get_port") else int(cfg.port)
-        )
-        self._log(
-            f"[live_viser] Live viewer at http://localhost:{bound_port} "
-            f"({len(self._visible_env_indices)}/{num_envs} envs, max {cfg.fps:.0f} Hz; "
-            "idle until browser connects)"
-        )
+        try:
+            self._pub_thread.start()
+        except Exception:
+            self._close_resources()
+            raise
 
     def _setup_gui(self) -> None:
         """Register pause, display mode, env selector, and FPS controls."""
@@ -258,29 +275,33 @@ class LiveViserViewer:
 
         @pause_cb.on_update
         def _on_pause(_event: Any) -> None:
-            self._paused_rendering = bool(pause_cb.value)
+            with self._gui_lock:
+                self._paused_rendering = bool(pause_cb.value)
 
         @fps_slider.on_update
         def _on_fps(_event: Any) -> None:
-            self._min_interval = 1.0 / max(1.0, float(fps_slider.value))
+            with self._gui_lock:
+                self._min_interval = 1.0 / max(1.0, float(fps_slider.value))
 
         @display_dd.on_update
         def _on_display(_event: Any) -> None:
-            mode = str(display_dd.value)
-            env_dd.disabled = mode == "all"
-            with self._pub_cond:
-                self._display_mode = mode
-                self._scene_rebuild_requested = True
-                self._pub_cond.notify()
+            with self._gui_lock:
+                mode = str(display_dd.value)
+                env_dd.disabled = mode == "all"
+                with self._pub_cond:
+                    self._display_mode = mode
+                    self._scene_rebuild_requested = True
+                    self._pub_cond.notify()
 
         @env_dd.on_update
         def _on_env(_event: Any) -> None:
-            slot = int(str(env_dd.value).split("_")[1])
-            with self._pub_cond:
-                self._selected_slot = min(max(0, slot), len(self._visible_env_indices) - 1)
-                if self._display_mode == "single":
-                    self._scene_rebuild_requested = True
-                    self._pub_cond.notify()
+            with self._gui_lock:
+                slot = int(str(env_dd.value).split("_")[1])
+                with self._pub_cond:
+                    self._selected_slot = min(max(0, slot), len(self._visible_env_indices) - 1)
+                    if self._display_mode == "single":
+                        self._scene_rebuild_requested = True
+                        self._pub_cond.notify()
 
     def _build_scene_entries(self, mode: str, selected_slot: int) -> list[dict[str, Any]]:
         """Build Viser scene handles for single-env or batched multi-env display."""
@@ -335,6 +356,14 @@ class LiveViserViewer:
             entry["scene"].close()
         self._scene_entries = []
 
+    def _close_resources(self) -> None:
+        try:
+            self._close_scene_entries()
+        finally:
+            stop = getattr(self._server, "stop", None)
+            if callable(stop):
+                stop()
+
     def _has_clients(self) -> bool:
         if self._client_count > 0:
             return True
@@ -377,72 +406,79 @@ class LiveViserViewer:
     def _publish_loop(self) -> None:
         """Apply queued snapshots with ``mj_kinematics`` and push transforms to Viser."""
         active_mode, active_slot = self._display_mode, self._selected_slot
-        while True:
-            with self._pub_cond:
-                while (
-                    not self._pub_stop
-                    and self._pub_pending is None
-                    and not self._scene_rebuild_requested
-                ):
-                    self._pub_cond.wait()
-                if self._pub_stop:
-                    return
-                rebuild = self._scene_rebuild_requested
-                self._scene_rebuild_requested = False
-                target_mode, target_slot = self._display_mode, self._selected_slot
-                pending = self._pub_pending
-                self._pub_pending = None
-                self._pub_busy = True
-            try:
-                if (
-                    rebuild
-                    or target_mode != active_mode
-                    or (target_mode == "single" and target_slot != active_slot)
-                ):
-                    self._close_scene_entries()
-                    self._scene_entries = self._build_scene_entries(target_mode, target_slot)
-                    active_mode, active_slot = target_mode, target_slot
-                if pending is None:
-                    continue
-                snap_mode, snap_slot, rows, mocap_rows = pending
-                if snap_mode != active_mode or (snap_mode == "single" and snap_slot != active_slot):
-                    continue
-                if active_mode == "single":
-                    data = self._data[active_slot]
-                    _apply_state_row(
-                        self._layout,
-                        self._models[active_slot],
-                        data,
-                        rows[0],
-                        mocap_rows[0] if mocap_rows is not None else None,
-                    )
-                    self._scene_entries[0]["scene"].update(data)
-                else:
-                    for slot, (model, data) in enumerate(
-                        zip(self._models, self._data, strict=True)
+        try:
+            while True:
+                with self._pub_cond:
+                    while (
+                        not self._pub_stop
+                        and self._pub_pending is None
+                        and not self._scene_rebuild_requested
                     ):
+                        self._pub_cond.wait()
+                    if self._pub_stop:
+                        return
+                    rebuild = self._scene_rebuild_requested
+                    self._scene_rebuild_requested = False
+                    target_mode, target_slot = self._display_mode, self._selected_slot
+                    pending = self._pub_pending
+                    self._pub_pending = None
+                    self._pub_busy = True
+                try:
+                    if (
+                        rebuild
+                        or target_mode != active_mode
+                        or (target_mode == "single" and target_slot != active_slot)
+                    ):
+                        self._close_scene_entries()
+                        self._scene_entries = self._build_scene_entries(target_mode, target_slot)
+                        active_mode, active_slot = target_mode, target_slot
+                    if pending is None:
+                        continue
+                    snap_mode, snap_slot, rows, mocap_rows = pending
+                    if snap_mode != active_mode or (
+                        snap_mode == "single" and snap_slot != active_slot
+                    ):
+                        continue
+                    if active_mode == "single":
+                        data = self._data[active_slot]
                         _apply_state_row(
                             self._layout,
-                            model,
+                            self._models[active_slot],
                             data,
-                            rows[slot],
-                            mocap_rows[slot] if mocap_rows is not None else None,
+                            rows[0],
+                            mocap_rows[0] if mocap_rows is not None else None,
                         )
-                    if len(self._scene_entries) == 1 and self._scene_entries[0].get("batch", False):
-                        self._scene_entries[0]["scene"].update(self._data)
+                        self._scene_entries[0]["scene"].update(data)
                     else:
-                        for entry in self._scene_entries:
-                            entry["scene"].update(self._data[int(entry["slot"])])
-            except Exception as exc:  # pragma: no cover - defensive viewer isolation
-                self._log(
-                    f"[live_viser] Frame publish error (ignored): {type(exc).__name__}: {exc}"
-                )
-            finally:
-                with self._pub_cond:
-                    self._pub_busy = False
+                        for slot, (model, data) in enumerate(
+                            zip(self._models, self._data, strict=True)
+                        ):
+                            _apply_state_row(
+                                self._layout,
+                                model,
+                                data,
+                                rows[slot],
+                                mocap_rows[slot] if mocap_rows is not None else None,
+                            )
+                        if len(self._scene_entries) == 1 and self._scene_entries[0].get(
+                            "batch", False
+                        ):
+                            self._scene_entries[0]["scene"].update(self._data)
+                        else:
+                            for entry in self._scene_entries:
+                                entry["scene"].update(self._data[int(entry["slot"])])
+                except Exception as exc:  # pragma: no cover - defensive viewer isolation
+                    self._log(
+                        f"[live_viser] Frame publish error (ignored): {type(exc).__name__}: {exc}"
+                    )
+                finally:
+                    with self._pub_cond:
+                        self._pub_busy = False
+        finally:
+            self._close_resources()
 
     def close(self) -> None:
-        """Stop the publisher thread, remove scene handles, and stop Viser."""
+        """Signal the publisher to stop and release scene handles and Viser."""
         if self._closed:
             return
         self._closed = True
@@ -452,12 +488,6 @@ class LiveViserViewer:
             self._pub_cond.notify_all()
         if self._pub_thread.is_alive():
             self._pub_thread.join(timeout=2.0)
-        try:
-            self._close_scene_entries()
-        finally:
-            stop = getattr(self._server, "stop", None)
-            if callable(stop):
-                stop()
 
 
 class LiveViserEnvProxy:

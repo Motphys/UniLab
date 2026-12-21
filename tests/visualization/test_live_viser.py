@@ -275,10 +275,15 @@ class _FakeViserServer:
         self.scene = _FakeScene(on_mesh_update=on_mesh_update)
         self._connect_cbs: list[Any] = []
         self._disconnect_cbs: list[Any] = []
+        self._clients: dict[int, Any] = {}
+        self._next_client_id = 0
         self.stopped = False
 
     def get_port(self) -> int:
         return self.port
+
+    def get_clients(self) -> dict[int, Any]:
+        return self._clients.copy()
 
     def atomic(self) -> Any:
         return nullcontext()
@@ -292,12 +297,20 @@ class _FakeViserServer:
         return fn
 
     def simulate_connect(self) -> None:
+        client_id = self._next_client_id
+        self._next_client_id += 1
+        client = object()
+        self._clients[client_id] = client
         for cb in list(self._connect_cbs):
-            cb(object())
+            cb(client)
 
     def simulate_disconnect(self) -> None:
+        if not self._clients:
+            return
+        client_id, client = next(iter(self._clients.items()))
+        del self._clients[client_id]
         for cb in list(self._disconnect_cbs):
-            cb(object())
+            cb(client)
 
     def stop(self) -> None:
         self.stopped = True
@@ -436,6 +449,35 @@ def test_live_viser_skips_snapshots_with_no_clients_and_throttles_when_connected
         assert servers[0].stopped
 
 
+def test_live_viser_ignores_stale_connect_callback_after_disconnect() -> None:
+    env = _FakeEnv(num_envs=2)
+    servers: list[_FakeViserServer] = []
+
+    def _make_server(host: str, port: int) -> _FakeViserServer:
+        srv = _FakeViserServer(host=host, port=port)
+        servers.append(srv)
+        return srv
+
+    viewer = LiveViserViewer(
+        env,
+        LiveViserCfg(max_envs=2),
+        server_factory=_make_server,
+        log=lambda _msg: None,
+    )
+    try:
+        server = servers[0]
+        server.simulate_connect()
+        server.simulate_disconnect()
+        for callback in server._connect_cbs:
+            callback(object())
+
+        assert viewer._client_count == 0
+        viewer.on_step()
+        assert env.snapshot_calls == 0
+    finally:
+        viewer.close()
+
+
 def test_live_viser_drops_frames_without_blocking_when_publisher_is_busy() -> None:
     env = _FakeEnv(num_envs=4)
     entered_update = threading.Event()
@@ -512,6 +554,137 @@ def test_live_viser_mode_switch_and_mocap_snapshot_on_caller_thread() -> None:
         assert env.mocap_calls == 5
     finally:
         viewer.close()
+
+
+def test_live_viser_gui_callbacks_converge_to_latest_control_value() -> None:
+    env = _FakeEnv(num_envs=2)
+    servers: list[_FakeViserServer] = []
+
+    def _make_server(host: str, port: int) -> _FakeViserServer:
+        srv = _FakeViserServer(host=host, port=port)
+        servers.append(srv)
+        return srv
+
+    viewer = LiveViserViewer(
+        env,
+        LiveViserCfg(),
+        server_factory=_make_server,
+        log=lambda _msg: None,
+    )
+    original_lock = viewer._gui_lock
+    callback_entered = threading.Event()
+    release_callback = threading.Event()
+    callback_thread_local = threading.local()
+
+    class _GatedLock:
+        def __enter__(self) -> Any:
+            if getattr(callback_thread_local, "gate", False):
+                callback_entered.set()
+                release_callback.wait(timeout=2.0)
+            return original_lock.__enter__()
+
+        def __exit__(self, *args: Any) -> Any:
+            return original_lock.__exit__(*args)
+
+    control = servers[0].gui.controls["Display"]
+    callback = control._callbacks[0]
+
+    def _run_first_callback() -> None:
+        callback_thread_local.gate = True
+        callback(None)
+
+    viewer._gui_lock = _GatedLock()  # type: ignore[assignment]
+    first_callback = threading.Thread(target=_run_first_callback)
+    try:
+        control.value = "single"
+        first_callback.start()
+        assert callback_entered.wait(timeout=2.0)
+
+        control.value = "all"
+        callback(None)
+        release_callback.set()
+        first_callback.join(timeout=2.0)
+
+        assert not first_callback.is_alive()
+        assert control.value == "all"
+        assert viewer._display_mode == "all"
+    finally:
+        release_callback.set()
+        first_callback.join(timeout=2.0)
+        viewer.close()
+
+
+def test_live_viser_close_does_not_tear_down_busy_publisher_resources() -> None:
+    env = _FakeEnv(num_envs=2)
+    entered_update = threading.Event()
+    release_update = threading.Event()
+    servers: list[_FakeViserServer] = []
+
+    def _slow_update(_handle: _FakeHandle) -> None:
+        entered_update.set()
+        release_update.wait(timeout=5.0)
+
+    def _make_server(host: str, port: int) -> _FakeViserServer:
+        srv = _FakeViserServer(host=host, port=port, on_mesh_update=_slow_update)
+        servers.append(srv)
+        return srv
+
+    viewer = LiveViserViewer(
+        env,
+        LiveViserCfg(max_envs=1),
+        server_factory=_make_server,
+        log=lambda _msg: None,
+    )
+    close_done = threading.Event()
+
+    def _close_viewer() -> None:
+        viewer.close()
+        close_done.set()
+
+    closer = threading.Thread(target=_close_viewer)
+    try:
+        server = servers[0]
+        server.simulate_connect()
+        viewer.on_step()
+        assert entered_update.wait(timeout=2.0)
+
+        closer.start()
+        assert close_done.wait(timeout=3.0)
+        assert viewer._pub_thread.is_alive()
+        assert server.scene.handles
+        assert not server.stopped
+
+        release_update.set()
+        _wait_for(lambda: not viewer._pub_thread.is_alive() and server.stopped)
+        closer.join(timeout=2.0)
+        assert not closer.is_alive()
+    finally:
+        release_update.set()
+        closer.join(timeout=3.0)
+        viewer.close()
+
+
+def test_live_viser_initialization_failure_stops_server() -> None:
+    servers: list[_FakeViserServer] = []
+
+    def _make_server(host: str, port: int) -> _FakeViserServer:
+        srv = _FakeViserServer(host=host, port=port)
+        servers.append(srv)
+        return srv
+
+    class _FailingViewer(LiveViserViewer):
+        def _build_scene_entries(self, mode: str, selected_slot: int) -> list[dict[str, Any]]:
+            raise RuntimeError("injected scene failure")
+
+    with pytest.raises(RuntimeError, match="injected scene failure"):
+        _FailingViewer(
+            _FakeEnv(num_envs=2),
+            LiveViserCfg(),
+            server_factory=_make_server,
+            log=lambda _msg: None,
+        )
+
+    assert servers[0].stopped
 
 
 def test_live_viser_real_server_clean_shutdown() -> None:
