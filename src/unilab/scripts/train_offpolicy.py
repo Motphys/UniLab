@@ -59,6 +59,7 @@ from unilab.training.dp_config import apply_dp_rank_config
 from unilab.training.experiment import ExperimentTracker, build_device_resolution
 from unilab.training.onnx_export import export_policy_onnx, verify_policy_onnx
 from unilab.training.run import (
+    maybe_wrap_live_viser_env_factory,
     reject_removed_validation_keys,
     run_viser_playback_if_selected,
 )
@@ -366,6 +367,10 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
         # fails closed without materializing a backend; the algo builder keeps
         # its own copy of this guard for direct callers.
         raise ValueError("FlashSAC-B initially supports n_step=1 only")
+    if dp_rank == 0:
+        env_factory = maybe_wrap_live_viser_env_factory(
+            env_factory, cfg, entrypoint=f"train_{algo_name}"
+        )
     builder_kwargs: dict[str, Any] = {
         "env_factory": env_factory,
         "env_cfg_override": env_cfg_override,

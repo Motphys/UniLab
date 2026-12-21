@@ -250,6 +250,8 @@ class MujocoViserBatchScene:
         position_offsets: np.ndarray | Sequence[Sequence[float]] | None = None,
         render_plane: bool = True,
         visible_geom_groups: Sequence[int] = DEFAULT_VISIBLE_GEOM_GROUPS,
+        cast_shadow: bool = True,
+        receive_shadow: bool = True,
     ) -> None:
         if not models:
             raise ValueError("MujocoViserBatchScene requires at least one model")
@@ -279,6 +281,8 @@ class MujocoViserBatchScene:
             self._position_offsets[:] = offsets
         self._render_plane = bool(render_plane)
         self._visible_geom_groups = frozenset(int(g) for g in visible_geom_groups)
+        self._cast_shadow = bool(cast_shadow)
+        self._receive_shadow = bool(receive_shadow)
         self._handles: dict[int, Any] = {}
         self._grid_handles: list[Any] = []
         self._build()
@@ -320,6 +324,8 @@ class MujocoViserBatchScene:
                 batched_positions=positions,
                 batched_colors=_rgba_to_color(rgba),
                 opacity=_rgba_to_opacity(rgba),
+                cast_shadow=self._cast_shadow,
+                receive_shadow=self._receive_shadow,
             )
             self._handles[geom_index] = handle
 

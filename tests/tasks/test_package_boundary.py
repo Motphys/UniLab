@@ -42,6 +42,7 @@ _PRODUCTION_NUMPY_IMPORT_ALLOWLIST = {
     "src/unilab/scripts/play_interactive.py",
     "src/unilab/scripts/train_rsl_rl.py",
     "src/unilab/visualization/interactive_playback.py",
+    "src/unilab/visualization/live_viser.py",
     "src/unilab/visualization/playback.py",
     "src/unilab/visualization/playback_session.py",
     "src/unilab/visualization/playback_state.py",

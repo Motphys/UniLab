@@ -8,7 +8,12 @@ import pytest
 from omegaconf import OmegaConf
 
 import unilab.training.tensor_runtime as tensor_runtime_module
-from unilab.training.run import run_viser_playback_if_selected, should_run_playback
+from unilab.training.run import (
+    maybe_wrap_live_viser_env,
+    maybe_wrap_live_viser_env_factory,
+    run_viser_playback_if_selected,
+    should_run_playback,
+)
 from unilab.training.tensor_runtime import apply_env_device_overrides
 
 
@@ -93,6 +98,41 @@ def test_viser_playback_runs_only_for_the_viser_render_mode(monkeypatch, play_re
     assert ran is (play_render_mode.strip().lower() == "viser")
     assert [entrypoint for _, _, entrypoint in calls] == (["train test play"] if ran else [])
     assert all(cfg is seen_cfg for _, seen_cfg, _ in calls)
+
+
+@pytest.mark.parametrize("live_render_mode", ["none", " None ", None, "viser", " Viser "])
+def test_live_viewer_routing_only_wraps_for_viser(monkeypatch, live_render_mode) -> None:
+    wrapped_envs: list[tuple[Any, Any]] = []
+    wrapped_factories: list[tuple[Any, Any]] = []
+
+    def fake_proxy(env: Any, viewer_cfg: Any) -> Any:
+        wrapped_envs.append((env, viewer_cfg))
+        return ("proxy", env)
+
+    def fake_wrap_factory(factory: Any, viewer_cfg: Any) -> Any:
+        wrapped_factories.append((factory, viewer_cfg))
+        return ("wrapped_factory", factory)
+
+    monkeypatch.setattr("unilab.visualization.live_viser.LiveViserEnvProxy", fake_proxy)
+    monkeypatch.setattr(
+        "unilab.visualization.live_viser.wrap_env_factory_with_live_viser", fake_wrap_factory
+    )
+    cfg = OmegaConf.create(
+        {
+            "training": {"live_render_mode": live_render_mode, "render_spacing": 1.5},
+            "viser": {"port": 8081, "host": "127.0.0.1", "max_envs": 4, "fps": 15.0},
+        }
+    )
+    sentinel_env, sentinel_factory = object(), object()
+
+    out_env = maybe_wrap_live_viser_env(sentinel_env, cfg, entrypoint="train_rsl_rl")
+    out_factory = maybe_wrap_live_viser_env_factory(sentinel_factory, cfg, entrypoint="train_appo")
+
+    expected = live_render_mode is not None and live_render_mode.strip().lower() == "viser"
+    assert (out_env is not sentinel_env) is expected
+    assert (out_factory is not sentinel_factory) is expected
+    assert len(wrapped_envs) == (1 if expected else 0)
+    assert len(wrapped_factories) == (1 if expected else 0)
 
 
 @pytest.mark.parametrize(

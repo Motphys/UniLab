@@ -49,6 +49,24 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
 ### Added / 新增
 
+- Added opt-in, low-overhead live Viser visualization during training via
+  `--live-render-mode viser` (or `training.live_render_mode=viser` with
+  `viser.fps`, `viser.max_envs`, `viser.port`, `viser.host`, and
+  `viser.display_mode`) across `ppo`, `appo`, `sac`, and `flashsac`.
+  `unilab.visualization.live_viser.LiveViserViewer` skips all state snapshots
+  and forwarding when zero browser clients are connected or rendering is
+  paused in the UI, throttles updates by wall-clock FPS, slices only visible
+  environments, and executes `mj_kinematics` and Viser updates on a non-blocking
+  single-slot background thread with drop-frame backpressure
+  ([#2749](https://github.com/Motphys/UniLab/issues/2749)).
+- 新增训练期低开销实时 Viser 可视化支持：在 `ppo`、`appo`、`sac` 与
+  `flashsac` 训练中可通过 `--live-render-mode viser`（或
+  `training.live_render_mode=viser` 配合 `viser.fps`、`viser.max_envs`、
+  `viser.port`、`viser.host`、`viser.display_mode`）边训练边在浏览器中观看。
+  `unilab.visualization.live_viser.LiveViserViewer` 在无浏览器连接或 UI 暂停渲染
+  时直接零开销跳过，按墙钟帧率限频、仅切片可视环境，并将 `mj_kinematics` 与
+  Viser 场景更新放到单槽异步后台线程（忙时自动丢帧），避免阻塞训练循环
+  ([#2749](https://github.com/Motphys/UniLab/issues/2749))。
 - Added explicit off-center pinhole intrinsics `fx`, `fy`, `cx`, and `cy` to
   `RayCameraPatternCfg`. The existing `fovy` pattern is unchanged; specifying
   both parameterizations or only part of the intrinsics fails closed

@@ -58,6 +58,7 @@ from unilab.training.experiment import (
     patch_rsl_rl_wandb_writer,
 )
 from unilab.training.run import (
+    maybe_wrap_live_viser_env,
     reject_removed_ppo_resume_keys,
     reject_removed_validation_keys,
     run_viser_playback_if_selected,
@@ -527,6 +528,8 @@ def main(cfg: DictConfig) -> None:
                     num_envs=cfg.algo.num_envs,
                     env_cfg_override=env_cfg_override,
                 )
+                if rank == 0:
+                    env = maybe_wrap_live_viser_env(env, cfg, entrypoint="train_rsl_rl")
                 try:
                     train_cfg = algo_config_dict(cfg)
 
