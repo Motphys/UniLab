@@ -93,6 +93,8 @@ class TorchEnv(ABEnv):
     # Fixed-shape step defaults; ``_configure_fixed_shape_step`` overrides them
     # in the constructor. Declared on the class so constructor-free instances
     # (unit-test shells built with ``__new__``) take the ordinary step path.
+    # Protected subclass protocol switch: subclasses owning an end-to-end CUDA
+    # graph step may set this to True and override ``_step_direct``.
     _direct_step_lifecycle: bool = False
     _masked_autoreset: bool = False
     _persistent_step_buffers: bool = False
@@ -476,15 +478,16 @@ class TorchEnv(ABEnv):
             raise
 
     def _step_direct(self, actions: torch.Tensor) -> TorchEnvState:
-        """Optional zero-sync whole-step graph entry point for direct ``TorchEnv`` subclasses.
+        """Protected subclass protocol hook for zero-sync whole-step graph execution.
 
-        Intended for subclasses that capture an end-to-end CUDA graph (for
-        example through ``backend.torch_graph_capture_scope``). Dispatching
-        here bypasses :meth:`_step`'s per-step ``PhaseTimer`` syscalls,
-        ``done.any()``/``nonzero()`` host reads, and per-step
+        Intended for ``TorchEnv`` subclasses that capture an end-to-end CUDA
+        graph (for example through ``backend.torch_graph_capture_scope``) and
+        opt in via the protected class flag ``_direct_step_lifecycle = True``.
+        Dispatching here bypasses :meth:`_step`'s per-step ``PhaseTimer``
+        syscalls, ``done.any()``/``nonzero()`` host reads, and per-step
         ``poll_finite_validation().item()`` synchronization. Subclasses opting
-        in via ``_direct_step_lifecycle = True`` remain responsible for
-        caller-paced finite and solver-overflow checks.
+        in remain responsible for caller-paced finite and solver-overflow
+        checks.
         """
         raise NotImplementedError(
             f"{type(self).__name__} enabled _direct_step_lifecycle without overriding _step_direct()"
