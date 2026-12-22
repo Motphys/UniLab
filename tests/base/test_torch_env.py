@@ -1359,3 +1359,68 @@ def test_backend_runtime_diagnostics_record_unavailable_marker() -> None:
     assert failure_payload["available"] is False
     assert failure_payload["backend_type"] == "mujoco"
     assert "RuntimeError" in failure_payload["unavailable_reason"]
+
+
+def test_direct_step_lifecycle_defaults_false_and_preserves_standard_step() -> None:
+    env = _StubTorchEnv(num_envs=2, terminate=False)
+    assert env._direct_step_lifecycle is False
+
+    env.init_state()
+    state = env.step(_actions(env))
+    assert env.step_counter == 1
+    assert "timing" in state.info
+    assert torch.equal(state.info["steps"], torch.ones(2, dtype=torch.int64))
+
+
+def test_direct_step_lifecycle_dispatches_to_step_direct_without_default_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    direct_calls: list[torch.Tensor] = []
+
+    class _DirectTorchEnv(_StubTorchEnv):
+        _direct_step_lifecycle = True
+
+        def _step_direct(self, actions: torch.Tensor) -> TorchEnvState:
+            direct_calls.append(actions)
+            return TorchEnvState(
+                obs={"obs": actions[:, :3].clone(), "critic": actions[:, :2].clone()},
+                reward=torch.ones(self._num_envs, dtype=torch.float32, device=self._device),
+                terminated=torch.zeros(self._num_envs, dtype=torch.bool, device=self._device),
+                truncated=torch.zeros(self._num_envs, dtype=torch.bool, device=self._device),
+                info={},
+            )
+
+        def _step(self, actions: torch.Tensor) -> TorchEnvState:
+            raise AssertionError("_step must not run when _direct_step_lifecycle is enabled")
+
+        def apply_action(self, actions: torch.Tensor, state: TorchEnvState) -> torch.Tensor:
+            raise AssertionError("apply_action must not run on the direct step lifecycle")
+
+        def update_state(self, state: TorchEnvState) -> TorchEnvState:
+            raise AssertionError("update_state must not run on the direct step lifecycle")
+
+        def poll_finite_validation(self, *, force: bool = False) -> None:
+            raise AssertionError("poll_finite_validation must not run on the direct step lifecycle")
+
+    def _forbid_phase_timer(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("PhaseTimer must not be constructed on the direct step lifecycle")
+
+    monkeypatch.setattr(phase_timer_module, "PhaseTimer", _forbid_phase_timer)
+
+    env = _DirectTorchEnv(num_envs=2)
+    actions = _actions(env)
+    state = env.step(actions)
+
+    assert len(direct_calls) == 1
+    assert direct_calls[0] is actions
+    assert torch.equal(state.reward, torch.ones(2, dtype=torch.float32))
+    assert env.step_counter == 0
+
+
+def test_direct_step_lifecycle_without_override_raises_not_implemented() -> None:
+    class _MissingDirectStepEnv(_StubTorchEnv):
+        _direct_step_lifecycle = True
+
+    env = _MissingDirectStepEnv(num_envs=2)
+    with pytest.raises(NotImplementedError, match="_direct_step_lifecycle.*_step_direct"):
+        env.step(_actions(env))
