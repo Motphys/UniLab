@@ -7,7 +7,7 @@ import queue as queue_module
 import statistics
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
@@ -1356,7 +1356,33 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         log_dir: str = "logs",
         logger_type: str = "tensorboard",
         resume_checkpoint: str | None = None,
+        *,
+        checkpoint_iterations: Collection[int] = (),
+        on_checkpoint: Callable[[int, str], bool] | None = None,
     ) -> None:
+        """Train up to ``max_iterations`` and report periodic or scheduled saves.
+
+        Args:
+            max_iterations: Total absolute iteration budget, including resumed runs.
+            save_interval: Periodic checkpoint interval; values <= 0 disable periodic saves.
+            log_dir: Directory receiving ``model_<iteration>.pt`` checkpoints.
+            logger_type: Logger backend name passed to the off-policy logger.
+            resume_checkpoint: Optional learner checkpoint to restore before training.
+            checkpoint_iterations: Additional iteration numbers to save in addition to
+                ``save_interval``; overlaps with periodic saves are saved only once.
+            on_checkpoint: Synchronous callback ``(iteration, saved_path)`` invoked after
+                each periodic or scheduled extra checkpoint is written. Return ``True``
+                to stop normally (``status == "completed"``) at that iteration, or
+                ``False`` to continue. The final checkpoint uses the last actual iteration.
+
+        Raises:
+            ValueError: If checkpoint hooks are requested while ``dp_sync`` is active.
+        """
+        extra_checkpoint_iterations = frozenset(checkpoint_iterations)
+        if self.dp_sync is not None and (extra_checkpoint_iterations or on_checkpoint is not None):
+            raise ValueError(
+                "checkpoint_iterations and on_checkpoint are not supported with dp_sync"
+            )
         resume_start_iteration = 1
         if resume_checkpoint is not None:
             resume_start_iteration = self._restore_resume_checkpoint(resume_checkpoint)
@@ -1378,6 +1404,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 save_interval=save_interval,
                 log_dir=log_dir,
                 logger_type=logger_type,
+                checkpoint_iterations=extra_checkpoint_iterations,
+                on_checkpoint=on_checkpoint,
             )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
@@ -1416,7 +1444,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         save_interval: int = 50,
         log_dir: str = "logs",
         logger_type: str = "tensorboard",
+        *,
+        checkpoint_iterations: Collection[int] = (),
+        on_checkpoint: Callable[[int, str], bool] | None = None,
     ) -> None:
+        extra_checkpoint_iterations = frozenset(checkpoint_iterations)
         self._collector_ready = False
         if self._is_primary_rank():
             os.makedirs(log_dir, exist_ok=True)
@@ -2255,7 +2287,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     extra_info=log_payload["extra_info"],
                 )
 
-                if save_interval > 0 and iteration % save_interval == 0:
+                should_stop = False
+                if (save_interval > 0 and iteration % save_interval == 0) or (
+                    iteration in extra_checkpoint_iterations
+                ):
                     saved_path = self._save_checkpoint(
                         log_dir=log_dir,
                         iteration=iteration,
@@ -2263,6 +2298,10 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     )
                     if saved_path is not None:
                         ckpt_path = saved_path
+                        if on_checkpoint is not None:
+                            should_stop = bool(on_checkpoint(iteration, saved_path))
+                if should_stop:
+                    break
 
             if trace_recorder:
                 trace_recorder.add_slice(
@@ -2320,11 +2359,12 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 self._record_final_replay_ingress_diagnostics(logger, replay_buffer)
             except BaseException as diagnostics_exc:
                 self._shutdown_recorder.record_cleanup_error(diagnostics_exc)
-            final_ckpt_path = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            final_iteration = iteration if start_iteration <= max_iterations else max_iterations
+            final_ckpt_path = os.path.join(log_dir, f"model_{final_iteration}.pt")
             if ckpt_path != final_ckpt_path:
                 saved_path = self._save_checkpoint(
                     log_dir=log_dir,
-                    iteration=max_iterations,
+                    iteration=final_iteration,
                     logger=logger,
                 )
                 if saved_path is not None:

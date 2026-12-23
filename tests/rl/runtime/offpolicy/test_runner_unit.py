@@ -977,6 +977,8 @@ def test_offpolicy_resume_restores_state_and_iteration_boundary(
         "save_interval": 4,
         "log_dir": str(tmp_path),
         "logger_type": "tensorboard",
+        "checkpoint_iterations": frozenset(),
+        "on_checkpoint": None,
     }
 
 
@@ -1033,6 +1035,315 @@ def test_offpolicy_resume_rejects_iteration_past_max(monkeypatch: pytest.MonkeyP
         )
 
     assert runner.resume_start_iteration == 11
+
+
+class _CheckpointHookLearner(_Learner):
+    supports_deferred_update_metrics = True
+
+    def load_state_dict(self, state):
+        self.update_count = int(state["update_count"])
+
+    def update_critic(self, batch, *, read_metrics=True):
+        del batch, read_metrics
+        return {}
+
+    def update_actor(self, batch, *, read_metrics=True):
+        del batch, read_metrics
+        return {}
+
+    def soft_update_target(self):
+        return None
+
+
+def _prepare_checkpoint_hook_runner(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    learner=None,
+):
+    lifecycle: list[str] = []
+    saved_iterations: list[int] = []
+    state = {"collector_quiesced": False}
+
+    class _ReadyReplayBuffer(_FakeReplayBuffer):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.ptr[0] = 4
+            self.size[0] = 4
+            self.published_ptr = 4
+
+    class _TrackingPipeline(_ReadyPipeline):
+        def close(self):
+            assert state["collector_quiesced"]
+            if not self._closed:
+                lifecycle.append("replay_close")
+            super().close()
+
+    class _TrackingLogger(_FakeLogger):
+        def finish(self):
+            lifecycle.append("logger_finish")
+
+    class _FakeInferenceRing:
+        nbytes = 1
+
+        def __init__(self, *args, **kwargs):
+            del args
+            self.device = torch.device(kwargs["device"])
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(device_runner_module, "ReplayBuffer", _ReadyReplayBuffer)
+    monkeypatch.setattr(device_runner_module, "DeviceReplayPipeline", _TrackingPipeline)
+    monkeypatch.setattr(device_runner_module, "OffPolicyLogger", _TrackingLogger)
+    monkeypatch.setattr(device_runner_module, "SharedInferenceRing", _FakeInferenceRing)
+    monkeypatch.setattr(device_runner_module.time, "sleep", lambda seconds: None)
+
+    runner = _make_device_runner(
+        monkeypatch,
+        learner or _CheckpointHookLearner(),
+        device="cpu",
+    )
+    monkeypatch.setattr(runner, "_prepare_inference_timing_events", lambda: None)
+    monkeypatch.setattr(runner, "_dp_init_broadcast", lambda: None)
+    monkeypatch.setattr(runner, "_prepare_learner", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "_start_collector", lambda *, target_fn, kwargs: None)
+    monkeypatch.setattr(runner, "_check_collector_alive", lambda: True)
+    tick_ids = iter(range(1_000_000))
+    monkeypatch.setattr(
+        runner,
+        "_wait_for_inference_request",
+        lambda *args, **kwargs: next(tick_ids),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_serve_learner_inference",
+        lambda *args, **kwargs: {
+            "inference_h2d_time": 0.0,
+            "inference_forward_time": 0.0,
+            "inference_d2h_time": 0.0,
+            "inference_time": 0.0,
+        },
+    )
+    monkeypatch.setattr(runner, "_publish_inference_response", lambda *args, **kwargs: None)
+
+    def quiesce_collector():
+        if not state["collector_quiesced"]:
+            state["collector_quiesced"] = True
+            lifecycle.append("collector_quiesce")
+
+    monkeypatch.setattr(runner, "_shutdown_collector", quiesce_collector)
+    real_save = runner._save_checkpoint
+
+    def save_and_record(*, log_dir, iteration, logger):
+        saved_iterations.append(iteration)
+        return real_save(log_dir=log_dir, iteration=iteration, logger=logger)
+
+    monkeypatch.setattr(runner, "_save_checkpoint", save_and_record)
+    return runner, lifecycle, saved_iterations
+
+
+def test_checkpoint_hook_extra_saves_dedupe_and_callbacks_follow_writes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, lifecycle, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    callbacks: list[tuple[int, str]] = []
+
+    def on_checkpoint(iteration: int, saved_path: str) -> bool:
+        checkpoint_file = tmp_path / f"model_{iteration}.pt"
+        assert saved_path == str(checkpoint_file)
+        assert checkpoint_file.is_file()
+        assert torch.load(saved_path, weights_only=True)["update_count"] == iteration
+        callbacks.append((iteration, saved_path))
+        return False
+
+    runner.learn(
+        max_iterations=7,
+        save_interval=3,
+        log_dir=str(tmp_path),
+        checkpoint_iterations=[3, 5, 5],
+        on_checkpoint=on_checkpoint,
+    )
+    runner.close()
+
+    assert saved_iterations == [3, 5, 6, 7]
+    assert callbacks == [
+        (3, str(tmp_path / "model_3.pt")),
+        (5, str(tmp_path / "model_5.pt")),
+        (6, str(tmp_path / "model_6.pt")),
+    ]
+    summary = runner.last_run_summary
+    assert summary["status"] == "completed"
+    assert summary["completed_iterations"] == 7
+    assert summary["last_checkpoint"] == str(tmp_path / "model_7.pt")
+    assert summary["runtime_manifest"]["shutdown"]["classification"] == "normal_completion"
+    assert (
+        lifecycle.index("collector_quiesce")
+        < lifecycle.index("replay_close")
+        < lifecycle.index("logger_finish")
+    )
+
+
+@pytest.mark.parametrize(
+    ("save_interval", "checkpoint_iterations", "stop_iteration", "expected_saves"),
+    [
+        (4, (3,), 3, [3]),
+        (2, (), 4, [2, 4]),
+        (2, (4,), 4, [2, 4]),
+    ],
+)
+def test_checkpoint_hook_early_stop_completes_at_actual_iteration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    save_interval: int,
+    checkpoint_iterations: tuple[int, ...],
+    stop_iteration: int,
+    expected_saves: list[int],
+) -> None:
+    runner, lifecycle, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    callbacks: list[int] = []
+
+    def on_checkpoint(iteration: int, saved_path: str) -> bool:
+        assert (tmp_path / f"model_{iteration}.pt").is_file()
+        callbacks.append(iteration)
+        return iteration == stop_iteration
+
+    runner.learn(
+        max_iterations=10,
+        save_interval=save_interval,
+        log_dir=str(tmp_path),
+        checkpoint_iterations=checkpoint_iterations,
+        on_checkpoint=on_checkpoint,
+    )
+    assert runner._active_logger is None
+    runner.close()
+
+    assert callbacks == expected_saves
+    assert saved_iterations == expected_saves
+    assert not (tmp_path / "model_10.pt").exists()
+    assert (tmp_path / f"model_{stop_iteration}.pt").is_file()
+    summary = runner.last_run_summary
+    assert summary["status"] == "completed"
+    assert summary["completed_iterations"] == stop_iteration
+    assert summary["last_checkpoint"] == str(tmp_path / f"model_{stop_iteration}.pt")
+    assert summary["runtime_manifest"]["shutdown"]["classification"] == "normal_completion"
+    assert "logger_finish" in lifecycle
+    assert runner._close_complete
+    assert runner._shared_resources == []
+
+
+def test_checkpoint_hook_extra_iterations_without_callback(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+
+    runner.learn(
+        max_iterations=4,
+        save_interval=0,
+        log_dir=str(tmp_path),
+        checkpoint_iterations={3, 3},
+    )
+
+    assert saved_iterations == [3, 4]
+    assert runner.last_run_summary["completed_iterations"] == 4
+    assert runner.last_run_summary["last_checkpoint"] == str(tmp_path / "model_4.pt")
+
+
+@pytest.mark.parametrize("stop_at", [5, None])
+def test_checkpoint_hook_resume_preserves_absolute_iteration_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    stop_at: int | None,
+) -> None:
+    resume_path = tmp_path / "model_2.pt"
+    torch.save({"update_count": 2}, resume_path)
+    learner = _CheckpointHookLearner()
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(
+        monkeypatch, tmp_path, learner=learner
+    )
+    callbacks: list[int] = []
+
+    def on_checkpoint(iteration: int, saved_path: str) -> bool:
+        assert torch.load(saved_path, weights_only=True)["update_count"] == iteration
+        callbacks.append(iteration)
+        return stop_at is not None and iteration == stop_at
+
+    runner.learn(
+        max_iterations=8,
+        save_interval=4,
+        log_dir=str(tmp_path),
+        resume_checkpoint=str(resume_path),
+        checkpoint_iterations=(2, 5, 8),
+        on_checkpoint=on_checkpoint,
+    )
+
+    expected_iterations = [4, 5] if stop_at == 5 else [4, 5, 8]
+    assert runner.resume_start_iteration == 3
+    assert callbacks == expected_iterations
+    assert saved_iterations == expected_iterations
+    assert learner.update_count == (5 if stop_at == 5 else 8)
+    summary = runner.last_run_summary
+    assert summary["status"] == "completed"
+    assert summary["completed_iterations"] == (5 if stop_at == 5 else 8)
+    assert summary["last_checkpoint"] == str(tmp_path / f"model_{5 if stop_at == 5 else 8}.pt")
+    if stop_at == 5:
+        assert not (tmp_path / "model_8.pt").exists()
+
+
+def test_checkpoint_hook_resume_at_budget_keeps_max_iteration_final_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    resume_path = tmp_path / "model_5.pt"
+    torch.save({"update_count": 5}, resume_path)
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+
+    runner.learn(
+        max_iterations=5,
+        save_interval=2,
+        log_dir=str(tmp_path),
+        resume_checkpoint=str(resume_path),
+    )
+
+    assert saved_iterations == [5]
+    assert (tmp_path / "model_5.pt").is_file()
+    assert not (tmp_path / "model_0.pt").exists()
+    assert runner.last_run_summary["last_checkpoint"] == str(tmp_path / "model_5.pt")
+
+
+def test_checkpoint_hook_defaults_preserve_save_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+
+    runner.learn(max_iterations=5, save_interval=2, log_dir=str(tmp_path))
+
+    assert saved_iterations == [2, 4, 5]
+    assert runner.last_run_summary["status"] == "completed"
+    assert runner.last_run_summary["completed_iterations"] == 5
+    assert runner.last_run_summary["last_checkpoint"] == str(tmp_path / "model_5.pt")
+
+
+def test_checkpoint_hook_rejects_dp_sync_before_training(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner = _make_device_runner(monkeypatch, device="cpu")
+    runner.dp_sync = SimpleNamespace()  # type: ignore[assignment]
+    monkeypatch.setattr(
+        runner,
+        "_learn_impl",
+        lambda **kwargs: pytest.fail("DP checkpoint hook guard ran training"),
+    )
+
+    for kwargs in (
+        {"checkpoint_iterations": (3,)},
+        {"on_checkpoint": lambda iteration, path: True},
+    ):
+        with pytest.raises(ValueError, match="dp_sync"):
+            runner.learn(log_dir=str(tmp_path), **kwargs)
 
 
 def test_minimal_failed_summary_is_schema_valid(monkeypatch: pytest.MonkeyPatch) -> None:

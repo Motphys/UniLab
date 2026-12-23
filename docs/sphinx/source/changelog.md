@@ -15,6 +15,20 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased / 未发布
 
+### Added / 新增
+
+- Added `checkpoint_iterations` and `on_checkpoint` keyword arguments to
+  `DoubleBufferOffPolicyRunner.learn()` for extra non-periodic checkpoint saves
+  and synchronous post-save callbacks that can request normal early completion
+  with summary and final-checkpoint metadata reflecting the actual stop
+  iteration; unsupported `dp_sync` runs fail with `ValueError`
+  ([#2756](https://github.com/Motphys/UniLab/issues/2756)). 为
+  `DoubleBufferOffPolicyRunner.learn()` 新增 `checkpoint_iterations` 与
+  `on_checkpoint` 关键字参数，支持非周期额外保存 checkpoint 以及在保存后同步
+  调用可请求正常提前停训的回调，summary 与最终 checkpoint 元数据均反映实际停止
+  轮次；不支持的 `dp_sync` 场景会显式抛出 `ValueError`
+  （[#2756](https://github.com/Motphys/UniLab/issues/2756)）。
+
 ### Changed / 变更
 
 - Relicensed UniLab from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`); `LICENSE` names Copyright (c) 2026 UniLab Team, and third-party notices are unchanged (upstream file headers, the new `NOTICE`, and the Apache-2.0 copy in `licenses/Apache-2.0.txt`). UniLab 的许可证由 Apache-2.0 更换为 MITNC-1.0（MIT + NO CLAUDE；SPDX `LicenseRef-MITNC-1.0`）；`LICENSE` 署名 Copyright (c) 2026 UniLab Team，第三方声明保持不变（上游文件头、新增的 `NOTICE` 以及 `licenses/Apache-2.0.txt` 中的 Apache-2.0 副本）。
