@@ -13,7 +13,7 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
-## 1.7.1 (2026-12-23)
+## 1.7.2 (2026-12-23)
 
 ### Added / 新增
 
@@ -94,6 +94,17 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   without a host round trip. NumPy behavior is unchanged.
 - 公共 mocap 位姿写入接口同时接受 Torch 张量和 NumPy 数组，使设备端位姿无需
   经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
+- Fixed source-distribution installation failing under uv 0.14 with
+  `build-system.requires` capping `uv_build<0.13`: dropping the upper bound
+  (`uv_build>=0.12.1`) lets the running uv provide its build backend without a
+  package index, fixing the release workflow's `--no-index --no-cache` check.
+  The `v1.7.1` tag failed this check before publishing to PyPI and is
+  superseded by `1.7.2`.
+- 修复源码分发包在 uv 0.14 下安装失败的问题：`build-system.requires` 原先将
+  `uv_build` 上限钉在 `<0.13`，现去掉上限改为 `uv_build>=0.12.1`，使当前运行的
+  uv 无需访问包索引即可提供构建后端，修复发布工作流的 `--no-index --no-cache`
+  安装检查。`v1.7.1` tag 在发布到 PyPI 前未通过该检查，由 `1.7.2` 取代。
+
 ### Added / 新增
 
 - Added an opt-in protected subclass protocol on `TorchEnv`
