@@ -1,6 +1,6 @@
 """Hydra-side data-parallel configuration assembly.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.ipc.dp_launcher`` (and duplicated in ``unilab.rl.distributed``). This
 module owns the per-rank Hydra config rewrite; rank/device topology lives in
 :mod:`unilab.rl.runtime.distributed.context`.

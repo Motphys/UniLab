@@ -1,6 +1,6 @@
 """Pure collector-tensor placement resolution for the off-policy runtime.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.utils.tensor_runtime``. These functions never read a Hydra config;
 config-level resolution lives in :mod:`unilab.training.tensor_runtime`.
 

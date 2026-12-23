@@ -1,5 +1,5 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), observation/buffer/noise tests.
-# Modified by UniLab for Torch-only buffers/noise; Apache-2.0.
+# Modified by UniLab for Torch-only buffers/noise; MITNC-1.0.
 
 from __future__ import annotations
 

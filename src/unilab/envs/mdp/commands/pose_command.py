@@ -2,7 +2,7 @@
 # src/mjlab_microduck/tasks/mdp.py command terms.
 # Copyright 2025, The mjlab Developers.
 # Modified by UniLab for the public ManagerBasedRlEnv contract;
-# licensed under Apache-2.0.
+# licensed under MITNC-1.0.
 """Generic pose and posture command terms for the Torch-first Manager runtime."""
 
 from __future__ import annotations

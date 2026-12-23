@@ -37,7 +37,10 @@ support beyond the evidence grade shown below.
   and `mjwarp` declare; other backends fail closed. The `uniraster` renderer
   (default) needs the optional `uniraster` package (`render` extra) and a CUDA
   env device (`mjwarp`, or the MuJoCo host bridge with CUDA Torch buffers); the
-  `fake` reference renderer needs a CPU env device and is meant for tests.
+  `fake` reference renderer needs a CPU env device and is meant for tests. On a
+  ROCm PyTorch build the ROCm profile declares the `render` extra as well; pair it
+  with the MuJoCo host bridge, since `mjwarp` is CUDA-only, and uniraster compiles
+  its HIP kernels with the host's `hipcc` (see the ROCm notes under Installation).
 
 ## Playback Differences
 

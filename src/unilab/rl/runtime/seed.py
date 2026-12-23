@@ -1,6 +1,6 @@
 """Worker seed helpers for RL runtime processes.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.utils.seed``. The owner-config seed resolution contract
 (``resolve_training_seed`` / ``TrainingSeedInfo`` / parent-process
 ``apply_training_seed``) is owned by :mod:`unilab.training.seed`; this module

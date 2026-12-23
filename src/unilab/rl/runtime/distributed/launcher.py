@@ -1,6 +1,6 @@
 """Single-node multi-GPU data-parallel launch and rank supervision.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.ipc.dp_launcher``. Rank/device topology context lives in
 :mod:`unilab.rl.runtime.distributed.context`; collector CPU partitioning lives
 in :mod:`unilab.rl.runtime.distributed.affinity`.

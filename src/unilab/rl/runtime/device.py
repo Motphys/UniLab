@@ -1,6 +1,6 @@
 """Torch device aliases and shared device-runtime primitives for RL.
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.utils.device``. ``get_default_device`` is owned by
 :mod:`unilab.utils.device` and re-exported here (module path, per repo rules).
 Backend process-device resolution/binding is not owned by this layer: runners

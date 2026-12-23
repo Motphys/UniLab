@@ -1,5 +1,5 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), manager test fixtures.
-# Modified by UniLab for NumPy and the standalone manager contract; Apache-2.0.
+# Modified by UniLab for NumPy and the standalone manager contract; MITNC-1.0.
 
 from __future__ import annotations
 

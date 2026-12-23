@@ -1,5 +1,5 @@
 # Derived from mujocolab/mjlab 0fb8a681,
-# src/mjlab/tasks/cartpole/cartpole_env_cfg.py; Apache-2.0.
+# src/mjlab/tasks/cartpole/cartpole_env_cfg.py; MITNC-1.0.
 # Hydra is the fixture's only task-configuration owner.
 training:
   task_name: MjlabCartpoleBalanceFixture

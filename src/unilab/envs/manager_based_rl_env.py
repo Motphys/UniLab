@@ -1,7 +1,7 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/envs/manager_based_rl_env.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for the Manager-Based/Torch runtime contracts; Apache-2.0.
+# Modified by UniLab for the Manager-Based/Torch runtime contracts; MITNC-1.0.
 """Community-compatible Manager-Based lifecycle with a Torch public contract."""
 
 from __future__ import annotations

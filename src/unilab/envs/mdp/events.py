@@ -1,7 +1,7 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/envs/mdp/events.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for Torch reset transactions; Apache-2.0.
+# Modified by UniLab for Torch reset transactions; MITNC-1.0.
 # The mass/CoM/gravity public names and signatures follow Isaac Lab v2.2.0;
 # their implementation here is UniLab's original payload adapter, not vendored PhysX code.
 """Community-style reset event terms for UniLab's torch-first manager runtime."""

@@ -1,6 +1,6 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), src/mjlab/envs/mdp/curriculums.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for the tensor-only Manager runtime; licensed under Apache-2.0.
+# Modified by UniLab for the tensor-only Manager runtime; licensed under MITNC-1.0.
 """Generic stage-based curriculum terms for the Manager runtime.
 
 These terms let owner YAMLs ramp any reward/termination term's ``weight``

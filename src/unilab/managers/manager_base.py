@@ -1,6 +1,6 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), src/mjlab/managers/manager_base.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for NumPy and UniLab contracts; licensed under Apache-2.0.
+# Modified by UniLab for NumPy and UniLab contracts; licensed under MITNC-1.0.
 """Base classes for manager terms and managers in the Manager-Based runtime."""
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/tasks/cartpole/cartpole_env_cfg.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for NumPy and fixture-only Hydra/entity adapters; Apache-2.0.
+# Modified by UniLab for NumPy and fixture-only Hydra/entity adapters; MITNC-1.0.
 """Pinned mjlab Cartpole terms with Torch observations and a NumPy reward adapter."""
 
 from __future__ import annotations

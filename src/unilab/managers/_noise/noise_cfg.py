@@ -1,6 +1,6 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681), src/mjlab/utils/noise/noise_cfg.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for Torch-only Manager noise; licensed under Apache-2.0.
+# Modified by UniLab for Torch-only Manager noise; licensed under MITNC-1.0.
 from __future__ import annotations
 
 import abc

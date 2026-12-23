@@ -1,6 +1,6 @@
 """Data-parallel rank topology context (stdlib-only, Torch lazily loaded).
 
-Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15), Apache-2.0; previously
+Merged from unilab_rl @ 3654e4b (unilab-rl 1.4.15; Apache-2.0 at merge time); previously
 ``uni_rl.ipc.dp_launcher``. ``CUDA_VISIBLE_DEVICES`` token parsing is delegated
 to :mod:`unilab.process_context`, the single owner of that contract.
 """

@@ -1,7 +1,7 @@
 # Derived from mujocolab/mjlab v1.6.0 (0fb8a681),
 # src/mjlab/envs/mdp/actions/actions.py.
 # Copyright 2025, The mjlab Developers.
-# Modified by UniLab for the Manager-Based and entity contracts; Apache-2.0.
+# Modified by UniLab for the Manager-Based and entity contracts; MITNC-1.0.
 """Joint transmission actions for the Manager-Based runtime."""
 
 from __future__ import annotations
