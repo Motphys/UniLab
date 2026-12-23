@@ -979,6 +979,8 @@ def test_offpolicy_resume_restores_state_and_iteration_boundary(
         "logger_type": "tensorboard",
         "checkpoint_iterations": frozenset(),
         "on_checkpoint": None,
+        "should_stop": None,
+        "start_collector_before_prepare": False,
     }
 
 
@@ -1341,9 +1343,147 @@ def test_checkpoint_hook_rejects_dp_sync_before_training(
     for kwargs in (
         {"checkpoint_iterations": (3,)},
         {"on_checkpoint": lambda iteration, path: True},
+        {"should_stop": lambda iteration: True},
+        {"start_collector_before_prepare": True},
     ):
         with pytest.raises(ValueError, match="dp_sync"):
             runner.learn(log_dir=str(tmp_path), **kwargs)
+
+
+def test_should_stop_polls_after_saves_and_stops_normally_at_actual_iteration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, lifecycle, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    events: list[str] = []
+    polls: list[int] = []
+
+    def on_checkpoint(iteration: int, saved_path: str) -> bool:
+        events.append(f"checkpoint:{iteration}")
+        return False
+
+    def should_stop(iteration: int) -> bool:
+        events.append(f"poll:{iteration}")
+        polls.append(iteration)
+        return iteration == 5
+
+    runner.learn(
+        max_iterations=10,
+        save_interval=4,
+        log_dir=str(tmp_path),
+        on_checkpoint=on_checkpoint,
+        should_stop=should_stop,
+    )
+    runner.close()
+
+    assert polls == [1, 2, 3, 4, 5]
+    assert events.index("checkpoint:4") < events.index("poll:4")
+    assert saved_iterations == [4, 5]
+    assert (tmp_path / "model_5.pt").is_file()
+    assert not (tmp_path / "model_10.pt").exists()
+    summary = runner.last_run_summary
+    assert summary["status"] == "completed"
+    assert summary["completed_iterations"] == 5
+    assert summary["last_checkpoint"] == str(tmp_path / "model_5.pt")
+    assert summary["runtime_manifest"]["shutdown"]["classification"] == "normal_completion"
+    assert "logger_finish" in lifecycle
+    assert runner._close_complete
+    assert runner._shared_resources == []
+
+
+def test_should_stop_skipped_in_iteration_where_on_checkpoint_stops(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    polls: list[int] = []
+
+    def should_stop(iteration: int) -> bool:
+        polls.append(iteration)
+        return False
+
+    runner.learn(
+        max_iterations=8,
+        save_interval=2,
+        log_dir=str(tmp_path),
+        on_checkpoint=lambda iteration, path: iteration == 2,
+        should_stop=should_stop,
+    )
+
+    assert polls == [1]
+    assert saved_iterations == [2]
+    assert runner.last_run_summary["status"] == "completed"
+    assert runner.last_run_summary["completed_iterations"] == 2
+
+
+@pytest.mark.parametrize(
+    ("start_early", "expected_order"),
+    [(True, ["collector", "prepare"]), (False, ["prepare", "collector"])],
+)
+def test_start_collector_before_prepare_orders_startup_and_reports_busy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    start_early: bool,
+    expected_order: list[str],
+) -> None:
+    runner, _, _ = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    events: list[tuple[str, LearnerPhase]] = []
+
+    def fake_prepare(**kwargs):
+        events.append(("prepare", runner._learner_coordination.snapshot()[0]))
+
+    def fake_start_collector(*, target_fn, kwargs):
+        assert kwargs["learner_coordination"] is runner._learner_coordination
+        events.append(("collector", runner._learner_coordination.snapshot()[0]))
+
+    monkeypatch.setattr(runner, "_prepare_learner", fake_prepare)
+    monkeypatch.setattr(runner, "_start_collector", fake_start_collector)
+
+    runner.learn(
+        max_iterations=2,
+        save_interval=0,
+        log_dir=str(tmp_path),
+        start_collector_before_prepare=start_early,
+    )
+
+    assert [name for name, _ in events] == expected_order
+    if start_early:
+        assert all(phase is LearnerPhase.BUSY for _, phase in events)
+    assert runner._learner_coordination.snapshot()[0] is LearnerPhase.WAITING_FOR_COLLECTOR
+    assert runner.last_run_summary["status"] == "completed"
+
+
+def test_start_collector_before_prepare_failure_releases_collector(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    runner, _, saved_iterations = _prepare_checkpoint_hook_runner(monkeypatch, tmp_path)
+    shutdown_calls: list[str] = []
+
+    def failing_prepare(**kwargs):
+        assert runner._learner_coordination.snapshot()[0] is LearnerPhase.BUSY
+        raise RuntimeError("learner compile failed")
+
+    def shutdown_collector() -> None:
+        shutdown_calls.append("shutdown")
+        runner._stop_event.set()
+        runner._learner_coordination.mark_stopped()
+
+    monkeypatch.setattr(runner, "_prepare_learner", failing_prepare)
+    monkeypatch.setattr(runner, "_shutdown_collector", shutdown_collector)
+
+    with pytest.raises(RuntimeError, match="learner compile failed"):
+        runner.learn(
+            max_iterations=5,
+            save_interval=1,
+            log_dir=str(tmp_path),
+            start_collector_before_prepare=True,
+        )
+
+    assert shutdown_calls == ["shutdown"]
+    assert saved_iterations == []
+    assert runner.last_run_summary["status"] == "failed"
+    assert runner._learner_coordination.snapshot()[0] is LearnerPhase.STOPPED
 
 
 def test_minimal_failed_summary_is_schema_valid(monkeypatch: pytest.MonkeyPatch) -> None:

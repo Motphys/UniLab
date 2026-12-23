@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import warnings
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from functools import lru_cache
@@ -34,7 +35,7 @@ extern "C" __global__ void accumulate_clock(
 
 
 @lru_cache(maxsize=None)
-def _clock_kernels(device_index: int) -> tuple[Any, Any]:
+def _clock_kernels(device_index: int) -> tuple[Any, Any] | None:
     compile_kernel = getattr(torch.cuda, "_compile_kernel", None)
     if not callable(compile_kernel):
         raise RuntimeError(
@@ -42,10 +43,20 @@ def _clock_kernels(device_index: int) -> tuple[Any, Any]:
             "CUDA events cannot accumulate elapsed time on the device"
         )
     with torch.cuda.device(device_index):
-        return (
-            compile_kernel(_CLOCK_SOURCE, "record_clock"),
-            compile_kernel(_CLOCK_SOURCE, "accumulate_clock"),
-        )
+        try:
+            return (
+                compile_kernel(_CLOCK_SOURCE, "record_clock"),
+                compile_kernel(_CLOCK_SOURCE, "accumulate_clock"),
+            )
+        except RuntimeError as error:
+            # A driver older than PyTorch's NVRTC rejects the PTX it emits. The reset itself
+            # does not need the clock; its timing keys then stay at zero.
+            warnings.warn(
+                f"fixed-shape CUDA reset timing is unavailable on cuda:{device_index}: {error}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
 
 
 class ResetDoneDiagnostics:
@@ -67,14 +78,23 @@ class ResetDoneDiagnostics:
 
     @contextmanager
     def measure(self, *keys: str) -> Iterator[None]:
-        """Accumulate one wall/device span into each named timing key."""
+        """Accumulate one wall/device span into each named timing key.
+
+        On CUDA, if the device clock kernels cannot be compiled (for example a driver
+        rejecting PyTorch's NVRTC PTX), warns once per device and leaves those timing
+        keys at zero while still running the measured block.
+        """
         if not keys:
             raise ValueError("reset timing measurement requires at least one key")
         primary = keys[0]
         start_index = self._indices[primary]
         self._instrumented.update(keys)
         if self._device.type == "cuda":
-            record, accumulate = _clock_kernels(self._device.index or 0)
+            kernels = _clock_kernels(self._device.index or 0)
+            if kernels is None:
+                yield
+                return
+            record, accumulate = kernels
             start = self._starts[start_index]
             record(grid=(1, 1, 1), block=(1, 1, 1), args=[start])
             try:
