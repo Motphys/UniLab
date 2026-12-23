@@ -1359,16 +1359,25 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         *,
         checkpoint_iterations: Collection[int] = (),
         on_checkpoint: Callable[[int, str], bool] | None = None,
+        should_stop: Callable[[int], bool] | None = None,
+        start_collector_before_prepare: bool = False,
     ) -> None:
         """Train, optionally saving extra checkpoints and stopping after a save.
 
         On a single learner, on_checkpoint(iteration, path) runs synchronously
         after each scheduled or periodic save. True requests normal shutdown.
         Include the last iteration in checkpoint_iterations to receive it even
-        when it is outside the periodic schedule.
+        when it is outside the periodic schedule. should_stop(iteration) is
+        polled after every iteration; True requests the same shutdown, so a
+        caller can decide on a checkpoint without blocking the learner on it.
+
+        start_collector_before_prepare spawns the collector before the learner
+        compiles and captures its graphs, so the collector builds its
+        environment meanwhile. The learner reports BUSY until it is prepared;
+        the collector's first inference request waits for the training loop.
         """
-        if on_checkpoint is not None and self.dp_sync is not None:
-            raise ValueError("on_checkpoint requires a single learner")
+        if (on_checkpoint is not None or should_stop is not None) and self.dp_sync is not None:
+            raise ValueError("on_checkpoint and should_stop require a single learner")
         resume_start_iteration = 1
         if resume_checkpoint is not None:
             resume_start_iteration = self._restore_resume_checkpoint(resume_checkpoint)
@@ -1392,6 +1401,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 logger_type=logger_type,
                 checkpoint_iterations=checkpoint_iterations,
                 on_checkpoint=on_checkpoint,
+                should_stop=should_stop,
+                start_collector_before_prepare=start_collector_before_prepare,
             )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
@@ -1432,6 +1443,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         logger_type: str = "tensorboard",
         checkpoint_iterations: Collection[int] = (),
         on_checkpoint: Callable[[int, str], bool] | None = None,
+        should_stop: Callable[[int], bool] | None = None,
+        start_collector_before_prepare: bool = False,
     ) -> None:
         self._collector_ready = False
         if self._is_primary_rank():
@@ -1716,18 +1729,22 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._dp_init_broadcast()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
 
-            # Algorithm-owned compilation, graph capture, actor warmup, and
-            # custom preparation hooks complete before a collector can request
-            # tick 0. DP initialization remains first so warmup sees broadcast
-            # parameters and can capture rank-aligned graphs.
-            self._prepare_learner(
-                inference_observations=inference_obs_actor,
-                inference_dones=inference_dones_actor,
-                replay_pipeline=replay_pipeline,
-            )
-            graph_manifest = self._cuda_graph_runtime_manifest()
-            self.runtime_manifest["cuda_graph"] = graph_manifest
-            logger.update_runtime_manifest(dict(self.runtime_manifest))
+            def prepare_learner() -> None:
+                # Algorithm-owned compilation, graph capture, actor warmup, and
+                # custom preparation hooks complete before the learner serves
+                # tick 0. DP initialization remains first so warmup sees broadcast
+                # parameters and can capture rank-aligned graphs.
+                self._prepare_learner(
+                    inference_observations=inference_obs_actor,
+                    inference_dones=inference_dones_actor,
+                    replay_pipeline=replay_pipeline,
+                )
+                graph_manifest = self._cuda_graph_runtime_manifest()
+                self.runtime_manifest["cuda_graph"] = graph_manifest
+                logger.update_runtime_manifest(dict(self.runtime_manifest))
+
+            if not start_collector_before_prepare:
+                prepare_learner()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/collector_start")
 
             # --- start collector ---
@@ -1758,14 +1775,21 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 "learner_pid": os.getpid(),
             }
             # The collector may finish env construction quickly while the
-            # learner is still in its startup sleep. It must observe a healthy
-            # waiting learner, never the pre-start STOPPED phase.
-            self._learner_coordination.mark_waiting()
+            # learner is still preparing or in its startup sleep. It must observe
+            # a busy or healthy waiting learner, never the pre-start STOPPED phase.
+            if start_collector_before_prepare:
+                self._learner_coordination.mark_busy()
+            else:
+                self._learner_coordination.mark_waiting()
             with torch_thread_env(self.torch_thread_runtime, role="collector"):
                 self._start_collector(
                     target_fn=offpolicy_collector_fn,
                     kwargs={"stop_event": self._stop_event, **collector_kwargs},
                 )
+            if start_collector_before_prepare:
+                self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
+                prepare_learner()
+                self._learner_coordination.mark_waiting()
             self._shutdown_recorder.set_phase(owner="learner", phase="training/startup_complete")
 
             time.sleep(0.5)
@@ -2283,6 +2307,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                         ckpt_path = saved_path
                         if on_checkpoint is not None and on_checkpoint(iteration, saved_path):
                             break
+                if should_stop is not None and should_stop(iteration):
+                    break
 
             if trace_recorder:
                 trace_recorder.add_slice(
