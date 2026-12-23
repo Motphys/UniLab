@@ -119,6 +119,12 @@ drained into `info["timing"]` and the accumulators restart from zero:
   Backend-returned host-only nested `set_state_*` sub-timings cannot be
   replayed by a CUDA graph and stay N/A there; use the device-timed
   `dr_reset_set_state_ms` and higher-level reset phases for graph attribution.
+- Device clock kernels come from `torch.cuda._compile_kernel` (NVRTC). If a driver
+  rejects the PTX emitted by that NVRTC (for example an older driver paired with a
+  newer PyTorch CUDA toolkit), compilation failure is cached per device and emits a
+  single `RuntimeWarning` instead of failing the reset. Measured device phases run
+  without timing and keep `0` in their timing keys, so reset phase `*_ms` values are
+  N/A on that device; `reset_done_count` and other `*_count` keys are unaffected.
 
 Episode logs (`Episode_Termination/*`, `Episode_Metrics/*` and command reset
 metrics) drain at the same poll into `info["log"]`. Each value covers every

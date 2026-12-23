@@ -71,6 +71,31 @@ runner.learn(
 
 这些参数属于 runner API；Hydra CLI 不提供 `checkpoint_iterations` 或回调配置项。
 
+## 外部停止轮询与 Collector 提前启动
+
+另外两个仅限关键字的 `learn()` 参数用于支持外部异步验证与冷启动重叠（分层
+契约见 {doc}`ADR-0001 </adr/ADR-0001-runtime-model-and-layer-boundaries>`，RL
+runtime 归属见 {doc}`ADR-0016 </adr/ADR-0016-rl-reintegration-into-unilab-rl>`）：
+
+- `should_stop`：可选的 `(iteration) -> bool` 回调，在每次迭代的 checkpoint 保存和
+  `on_checkpoint` 之后轮询一次。返回 `True` 时走与 `on_checkpoint` 相同的正常停训
+  流程（`status == "completed"`，`completed_iterations` 与 `last_checkpoint` 反映
+  实际停止轮次）。若本轮 `on_checkpoint` 已请求停止，则该轮不再调用 `should_stop`。
+  调用方因此可以在独立进程里给已保存的 checkpoint 评分、训练照常继续，并在结论到达
+  时停训，而不必让 `on_checkpoint` 阻塞等待评分。
+- `start_collector_before_prepare`：默认 `False`（先执行 learner `_prepare_learner`
+  与 graph capture，再启动 collector）。设为 `True` 时，runner 先把 learner 协调状态
+  标为 `BUSY` 并启动 collector，再执行 `_prepare_learner`，完成后标为
+  `WAITING_FOR_COLLECTOR` 再进入训练循环。collector 建环境可与 learner 编译并行；
+  在 learner 报告 `BUSY` 期间，collector 发布首个推理请求和等待响应都不受墙钟超时
+  限制。而在 `BUSY` 或 `WAITING_FOR_COLLECTOR` 下，learner 进程死亡或非主动 `STOPPED`
+  仍会在 collector 侧立即报错。若 collector 启动后 `_prepare_learner` 抛异常，既有
+  失败清理路径会停止 collector，run summary 的 `status` 为 `"failed"`。
+
+两个参数默认关闭且仅用于单 learner：`should_stop` 非 `None` 或
+`start_collector_before_prepare=True` 时若配置了 `dp_sync`，会在训练开始前抛出
+`ValueError`。Hydra CLI 不暴露这两个参数。
+
 ## 检查点格式支持边界
 
 PPO 续训加载的是 UniLab patch 过的 RSL-RL checkpoint。受支持的 PPO checkpoint 必须

@@ -83,6 +83,37 @@ runner.learn(
 These arguments belong to the runner API; the Hydra CLI does not expose
 `checkpoint_iterations` or a callback configuration key.
 
+## External Stop Polling and Early Collector Startup
+
+Two additional keyword-only `learn()` arguments support external asynchronous
+validation and overlapping cold-path startup (see the
+{doc}`runtime layering contract </adr/ADR-0001-runtime-model-and-layer-boundaries>`
+and {doc}`RL runtime ownership </adr/ADR-0016-rl-reintegration-into-unilab-rl>`):
+
+- `should_stop`: an optional `(iteration) -> bool` callback polled once per
+  iteration after checkpoint saves and `on_checkpoint`. Returning `True` stops
+  through the same normal completion path as `on_checkpoint` (`status` is
+  `"completed"`, and `completed_iterations` and `last_checkpoint` reflect the
+  actual stop iteration). If `on_checkpoint` already requests a stop in an
+  iteration, `should_stop` is not called for that iteration. This lets a caller
+  score saved checkpoints in a separate process while training continues, then
+  stop when the verdict arrives, rather than blocking `on_checkpoint`.
+- `start_collector_before_prepare`: defaults to `False` (learner `_prepare_learner`
+  and graph capture finish before the collector starts). When `True`, the runner
+  marks learner coordination `BUSY`, starts the collector, and then runs
+  `_prepare_learner` before marking coordination `WAITING_FOR_COLLECTOR` and
+  entering the training loop. The collector builds its environment while the
+  learner compiles; its first inference request publish and response wait do not
+  time out on a wall-clock deadline while the learner reports `BUSY`. While the
+  learner is `BUSY` or `WAITING_FOR_COLLECTOR`, a dead learner process or
+  unexpected `STOPPED` phase still raises an error on the collector. If
+  `_prepare_learner` raises after the collector has started, the normal failure
+  cleanup stops the collector and the run summary has `status == "failed"`.
+
+Both default to off and are single-learner options: `should_stop` not `None` or
+`start_collector_before_prepare=True` with `dp_sync` configured raises
+`ValueError` before training starts. The Hydra CLI does not expose these options.
+
 ## Checkpoint Format Support Boundary
 
 PPO resume loads UniLab-patched RSL-RL checkpoints. A supported PPO checkpoint

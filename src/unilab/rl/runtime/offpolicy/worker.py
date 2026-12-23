@@ -130,16 +130,46 @@ def _publish_coordination_tick(
     *,
     timeout: float = 30.0,
     action: str,
+    learner_coordination: LearnerCoordinationState | None = None,
+    learner_pid: int | None = None,
 ) -> bool:
+    """Put a coordination tick, exempting learner ``BUSY`` phases when state is provided.
+
+    Without ``learner_coordination`` the call keeps the fixed wall-clock ``timeout``.
+    With it, a full queue does not time out while the learner is ``BUSY`` (for example
+    during learner compilation when ``start_collector_before_prepare`` is enabled);
+    instead liveness is checked and only a non-progressing ``WAITING_FOR_COLLECTOR``
+    learner triggers the timeout.
+    """
     deadline = time.monotonic() + timeout
+    last_phase = LearnerPhase.STOPPED
+    last_progress = -1
+    last_progress_change = time.monotonic()
     while stop_event is None or not stop_event.is_set():
-        if time.monotonic() >= deadline:
-            raise TimeoutError(f"Timed out publishing off-policy {action}")
         try:
             coordination_queue.put(int(tick_id), timeout=0.1)
             return True
         except queue.Full:
+            pass
+        if learner_coordination is None:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out publishing off-policy {action}")
             continue
+        phase, progress = learner_coordination.snapshot()
+        if not learner_pid_is_alive(learner_pid):
+            raise RuntimeError(f"Learner process died while publishing off-policy {action}")
+        if phase is LearnerPhase.STOPPED:
+            if stop_event is not None and stop_event.is_set():
+                return False
+            raise RuntimeError(f"Learner stopped while publishing off-policy {action}")
+        if phase is not last_phase or progress != last_progress:
+            last_phase = phase
+            last_progress = progress
+            last_progress_change = time.monotonic()
+        elif phase is LearnerPhase.WAITING_FOR_COLLECTOR and (
+            time.monotonic() - last_progress_change >= timeout
+        ):
+            raise TimeoutError(f"Timed out publishing off-policy {action} (learner is waiting)")
     return False
 
 
@@ -149,13 +179,18 @@ def _publish_inference_tick(
     stop_event,
     *,
     timeout: float = 30.0,
+    learner_coordination: LearnerCoordinationState | None = None,
+    learner_pid: int | None = None,
 ) -> bool:
+    """Publish one inference tick request to the learner's request queue."""
     return _publish_coordination_tick(
         coordination_queue,
         tick_id,
         stop_event,
         timeout=timeout,
         action=f"inference tick {tick_id}",
+        learner_coordination=learner_coordination,
+        learner_pid=learner_pid,
     )
 
 
@@ -727,6 +762,8 @@ def _run_collector(
                 inference_request_queue,
                 inference_tick,
                 stop_event,
+                learner_coordination=learner_coordination,
+                learner_pid=learner_pid,
             ):
                 break
             if trace_recorder:

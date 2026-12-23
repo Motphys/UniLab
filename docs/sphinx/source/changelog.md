@@ -13,6 +13,35 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Added / 新增
+
+- Added `should_stop` and `start_collector_before_prepare` keyword arguments to
+  `DoubleBufferOffPolicyRunner.learn()` for single-learner external stop polling
+  after each iteration and overlapping collector environment startup with
+  learner compilation; coordination queue publishing now treats learner `BUSY`
+  as deadline-free and fails fast when the learner stops or dies, and `dp_sync`
+  rejects the new options with `ValueError`
+  ([#2764](https://github.com/Motphys/UniLab/issues/2764)). 为
+  `DoubleBufferOffPolicyRunner.learn()` 新增 `should_stop` 与
+  `start_collector_before_prepare` 关键字参数，支持单 learner 每次迭代后的外部
+  停止轮询，以及 collector 环境构建与 learner 编译重叠；协调队列发布在 learner
+  `BUSY` 期间不设墙钟超时，并在 learner 停止或退出时快速报错，`dp_sync` 下传入新
+  参数会显式抛出 `ValueError`（[#2764](https://github.com/Motphys/UniLab/issues/2764)）。
+
+### Fixed / 修复
+
+- Fixed fixed-shape CUDA reset timing failing masked autoreset when
+  `torch.cuda._compile_kernel` fails (for example an older driver rejecting
+  PyTorch's NVRTC PTX): the fallback warns once per device and leaves measured
+  device timing keys at `0` while reset counters continue to work
+  ([#2764](https://github.com/Motphys/UniLab/issues/2764)). 修复固定形状 CUDA
+  reset 计时在 `torch.cuda._compile_kernel` 失败时导致 masked autoreset 报错的问题
+  （例如老驱动拒绝 PyTorch NVRTC 生成的 PTX）：回退路径每个设备告警一次，被测设备
+  计时键保持为 `0`，reset 计数键不受影响
+  （[#2764](https://github.com/Motphys/UniLab/issues/2764)）。
+
 ## 1.7.2 (2026-12-23)
 
 ### Added / 新增

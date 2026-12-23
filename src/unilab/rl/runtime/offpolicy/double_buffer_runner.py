@@ -1359,6 +1359,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         *,
         checkpoint_iterations: Collection[int] = (),
         on_checkpoint: Callable[[int, str], bool] | None = None,
+        should_stop: Callable[[int], bool] | None = None,
+        start_collector_before_prepare: bool = False,
     ) -> None:
         """Train up to ``max_iterations`` and report periodic or scheduled saves.
 
@@ -1374,14 +1376,32 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 each periodic or scheduled extra checkpoint is written. Return ``True``
                 to stop normally (``status == "completed"``) at that iteration, or
                 ``False`` to continue. The final checkpoint uses the last actual iteration.
+            should_stop: Optional single-learner callback ``(iteration) -> bool`` polled after
+                every iteration, after checkpoint saves and ``on_checkpoint``. Return ``True``
+                to request the same normal completion at that iteration; if ``on_checkpoint``
+                already requests a stop in an iteration, ``should_stop`` is not called for it.
+                Useful when an external process scores checkpoints asynchronously.
+            start_collector_before_prepare: When ``True``, start the collector before running
+                ``_prepare_learner`` so collector environment construction overlaps learner
+                compilation and graph capture. The learner reports ``BUSY`` coordination while
+                preparing and ``WAITING_FOR_COLLECTOR`` once prepared; the collector's first
+                inference request waits without a wall-clock deadline while the learner is
+                ``BUSY``. Defaults to ``False`` (prepare before collector start).
 
         Raises:
-            ValueError: If checkpoint hooks are requested while ``dp_sync`` is active.
+            ValueError: If checkpoint/stop hooks or early collector start are requested while
+                ``dp_sync`` is active.
         """
         extra_checkpoint_iterations = frozenset(checkpoint_iterations)
-        if self.dp_sync is not None and (extra_checkpoint_iterations or on_checkpoint is not None):
+        if self.dp_sync is not None and (
+            extra_checkpoint_iterations
+            or on_checkpoint is not None
+            or should_stop is not None
+            or start_collector_before_prepare
+        ):
             raise ValueError(
-                "checkpoint_iterations and on_checkpoint are not supported with dp_sync"
+                "checkpoint_iterations, on_checkpoint, should_stop and "
+                "start_collector_before_prepare are not supported with dp_sync"
             )
         resume_start_iteration = 1
         if resume_checkpoint is not None:
@@ -1406,6 +1426,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 logger_type=logger_type,
                 checkpoint_iterations=extra_checkpoint_iterations,
                 on_checkpoint=on_checkpoint,
+                should_stop=should_stop,
+                start_collector_before_prepare=start_collector_before_prepare,
             )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
@@ -1447,6 +1469,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         *,
         checkpoint_iterations: Collection[int] = (),
         on_checkpoint: Callable[[int, str], bool] | None = None,
+        should_stop: Callable[[int], bool] | None = None,
+        start_collector_before_prepare: bool = False,
     ) -> None:
         extra_checkpoint_iterations = frozenset(checkpoint_iterations)
         self._collector_ready = False
@@ -1732,18 +1756,22 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
             self._dp_init_broadcast()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
 
-            # Algorithm-owned compilation, graph capture, actor warmup, and
-            # custom preparation hooks complete before a collector can request
-            # tick 0. DP initialization remains first so warmup sees broadcast
-            # parameters and can capture rank-aligned graphs.
-            self._prepare_learner(
-                inference_observations=inference_obs_actor,
-                inference_dones=inference_dones_actor,
-                replay_pipeline=replay_pipeline,
-            )
-            graph_manifest = self._cuda_graph_runtime_manifest()
-            self.runtime_manifest["cuda_graph"] = graph_manifest
-            logger.update_runtime_manifest(dict(self.runtime_manifest))
+            def prepare_learner() -> None:
+                # Algorithm-owned compilation, graph capture, actor warmup, and
+                # custom preparation hooks complete before the learner serves
+                # tick 0. DP initialization remains first so warmup sees broadcast
+                # parameters and can capture rank-aligned graphs.
+                self._prepare_learner(
+                    inference_observations=inference_obs_actor,
+                    inference_dones=inference_dones_actor,
+                    replay_pipeline=replay_pipeline,
+                )
+                graph_manifest = self._cuda_graph_runtime_manifest()
+                self.runtime_manifest["cuda_graph"] = graph_manifest
+                logger.update_runtime_manifest(dict(self.runtime_manifest))
+
+            if not start_collector_before_prepare:
+                prepare_learner()
             self._shutdown_recorder.set_phase(owner="learner", phase="startup/collector_start")
 
             # --- start collector ---
@@ -1774,14 +1802,21 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 "learner_pid": os.getpid(),
             }
             # The collector may finish env construction quickly while the
-            # learner is still in its startup sleep. It must observe a healthy
-            # waiting learner, never the pre-start STOPPED phase.
-            self._learner_coordination.mark_waiting()
+            # learner is still preparing or in its startup sleep. It must observe
+            # a busy or healthy waiting learner, never the pre-start STOPPED phase.
+            if start_collector_before_prepare:
+                self._learner_coordination.mark_busy()
+            else:
+                self._learner_coordination.mark_waiting()
             with torch_thread_env(self.torch_thread_runtime, role="collector"):
                 self._start_collector(
                     target_fn=offpolicy_collector_fn,
                     kwargs={"stop_event": self._stop_event, **collector_kwargs},
                 )
+            if start_collector_before_prepare:
+                self._shutdown_recorder.set_phase(owner="learner", phase="startup/learner_prepare")
+                prepare_learner()
+                self._learner_coordination.mark_waiting()
             self._shutdown_recorder.set_phase(owner="learner", phase="training/startup_complete")
 
             time.sleep(0.5)
@@ -2287,7 +2322,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     extra_info=log_payload["extra_info"],
                 )
 
-                should_stop = False
+                stop_requested = False
                 if (save_interval > 0 and iteration % save_interval == 0) or (
                     iteration in extra_checkpoint_iterations
                 ):
@@ -2299,8 +2334,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     if saved_path is not None:
                         ckpt_path = saved_path
                         if on_checkpoint is not None:
-                            should_stop = bool(on_checkpoint(iteration, saved_path))
-                if should_stop:
+                            stop_requested = bool(on_checkpoint(iteration, saved_path))
+                if stop_requested or (should_stop is not None and should_stop(iteration)):
                     break
 
             if trace_recorder:
