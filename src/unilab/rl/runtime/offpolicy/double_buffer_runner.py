@@ -7,7 +7,7 @@ import queue as queue_module
 import statistics
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
@@ -1356,7 +1356,19 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         log_dir: str = "logs",
         logger_type: str = "tensorboard",
         resume_checkpoint: str | None = None,
+        *,
+        checkpoint_iterations: Collection[int] = (),
+        on_checkpoint: Callable[[int, str], bool] | None = None,
     ) -> None:
+        """Train, optionally saving extra checkpoints and stopping after a save.
+
+        On a single learner, on_checkpoint(iteration, path) runs synchronously
+        after each scheduled or periodic save. True requests normal shutdown.
+        Include the last iteration in checkpoint_iterations to receive it even
+        when it is outside the periodic schedule.
+        """
+        if on_checkpoint is not None and self.dp_sync is not None:
+            raise ValueError("on_checkpoint requires a single learner")
         resume_start_iteration = 1
         if resume_checkpoint is not None:
             resume_start_iteration = self._restore_resume_checkpoint(resume_checkpoint)
@@ -1378,6 +1390,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 save_interval=save_interval,
                 log_dir=log_dir,
                 logger_type=logger_type,
+                checkpoint_iterations=checkpoint_iterations,
+                on_checkpoint=on_checkpoint,
             )
         except BaseException as exc:
             if "shutdown" not in self.runtime_manifest:
@@ -1416,6 +1430,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         save_interval: int = 50,
         log_dir: str = "logs",
         logger_type: str = "tensorboard",
+        checkpoint_iterations: Collection[int] = (),
+        on_checkpoint: Callable[[int, str], bool] | None = None,
     ) -> None:
         self._collector_ready = False
         if self._is_primary_rank():
@@ -1430,8 +1446,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         best_mean_reward = float("-inf")
         last_mean_reward = 0.0
         ckpt_path: str | None = None
-        iteration = 0
         start_iteration = self.resume_start_iteration
+        iteration = start_iteration - 1
 
         self._shutdown_recorder.set_phase(owner="learner", phase="startup/memory_budget")
         # --- memory budget check ---
@@ -2255,7 +2271,9 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     extra_info=log_payload["extra_info"],
                 )
 
-                if save_interval > 0 and iteration % save_interval == 0:
+                if (save_interval > 0 and iteration % save_interval == 0) or (
+                    iteration in checkpoint_iterations
+                ):
                     saved_path = self._save_checkpoint(
                         log_dir=log_dir,
                         iteration=iteration,
@@ -2263,6 +2281,8 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                     )
                     if saved_path is not None:
                         ckpt_path = saved_path
+                        if on_checkpoint is not None and on_checkpoint(iteration, saved_path):
+                            break
 
             if trace_recorder:
                 trace_recorder.add_slice(
@@ -2320,11 +2340,11 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 self._record_final_replay_ingress_diagnostics(logger, replay_buffer)
             except BaseException as diagnostics_exc:
                 self._shutdown_recorder.record_cleanup_error(diagnostics_exc)
-            final_ckpt_path = os.path.join(log_dir, f"model_{max_iterations}.pt")
+            final_ckpt_path = os.path.join(log_dir, f"model_{iteration}.pt")
             if ckpt_path != final_ckpt_path:
                 saved_path = self._save_checkpoint(
                     log_dir=log_dir,
-                    iteration=max_iterations,
+                    iteration=iteration,
                     logger=logger,
                 )
                 if saved_path is not None:
