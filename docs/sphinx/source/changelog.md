@@ -31,6 +31,17 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
+- Updated the tested `unisim-core` lock pin to 2.12.1 in both the default and
+  ROCm tracks (keeping the `~=2.12.0` compatible-release floor), and aligned
+  the `mujoco` and `mjwarp` extras with its MuJoCo 4.2 line: `mujoco~=4.2.0`,
+  `mjbatch-uni==0.4.0`, `mujoco-warp~=4.2.0`, and `warp-lang>=1.20`. Because
+  `motrixsim-gpu 1.0.0` pins `warp-lang==1.17.0`, `mjwarp` and `mtxwarp` are
+  now declared mutually exclusive and must be installed in separate
+  environments. 默认与 ROCm 双轨的 `unisim-core` 锁文件测试版本升级至 2.12.1
+  （保留 `~=2.12.0` 兼容版本下限），并将 `mujoco` 与 `mjwarp` extras 对齐到其
+  MuJoCo 4.2 版本线：`mujoco~=4.2.0`、`mjbatch-uni==0.4.0`、
+  `mujoco-warp~=4.2.0` 与 `warp-lang>=1.20`。由于 `motrixsim-gpu 1.0.0` 钉定
+  `warp-lang==1.17.0`，`mjwarp` 与 `mtxwarp` 现声明为互斥，需分开环境安装。
 - Relicensed UniLab from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`); `LICENSE` names Copyright (c) 2026 UniLab Team, and third-party notices are unchanged (upstream file headers, the new `NOTICE`, and the Apache-2.0 copy in `licenses/Apache-2.0.txt`). UniLab 的许可证由 Apache-2.0 更换为 MITNC-1.0（MIT + NO CLAUDE；SPDX `LicenseRef-MITNC-1.0`）；`LICENSE` 署名 Copyright (c) 2026 UniLab Team，第三方声明保持不变（上游文件头、新增的 `NOTICE` 以及 `licenses/Apache-2.0.txt` 中的 Apache-2.0 副本）。
 - Moved the `render` and `optix` extras to `uniraster~=0.3.4`; `uv.lock` moves
   uniraster from 0.3.3 to 0.3.4. 0.3.3 adds native AMD GPU support to `splitspace`

@@ -60,10 +60,10 @@ uni-cumps = "unilab.training.cuda_mps_cli:main"
 drake = [
     "drake-uni==0.2.0",
 ]
-# MuJoCo 4.1 and mjbatch 0.3.5 target the MuJoCo 4.1 line.
+# MuJoCo 4.2 and mjbatch 0.4.0 target the MuJoCo 4.2 line.
 mujoco = [
-    "mujoco~=4.1.0",
-    "mjbatch-uni==0.3.5",
+    "mujoco~=4.2.0",
+    "mjbatch-uni==0.4.0",
 ]
 motrix = ["unisim-core[motrix]~=2.12.0"]
 # Batch camera rendering on ROCm: uniraster 0.3.3 and later render through HIP on a
