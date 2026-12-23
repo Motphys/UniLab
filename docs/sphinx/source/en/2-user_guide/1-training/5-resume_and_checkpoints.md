@@ -43,6 +43,46 @@ increment). The replay buffer is not checkpointed: a resumed run re-warms
 from an empty buffer through the usual train-start threshold, and RNG state
 is not restored.
 
+## Programmatic Checkpoint Hooks
+
+Python callers that construct `DoubleBufferOffPolicyRunner` directly can pass two
+keyword-only arguments to `learn()` for per-checkpoint validation without patching
+the runner (see the
+{doc}`runtime layering contract </adr/ADR-0001-runtime-model-and-layer-boundaries>`
+and {doc}`RL runtime ownership </adr/ADR-0016-rl-reintegration-into-unilab-rl>`):
+
+```python
+runner.learn(
+    max_iterations=10000,
+    save_interval=500,
+    log_dir=log_dir,
+    checkpoint_iterations={750, 1750, 10000},
+    on_checkpoint=validate_checkpoint,  # caller-defined: (int, str) -> bool
+)
+```
+
+- `checkpoint_iterations` adds extra save iterations to `save_interval`; it does
+  not replace periodic saves, and an iteration matching both is saved only once.
+- After each periodic or scheduled extra checkpoint is written to disk, the
+  runner synchronously calls `on_checkpoint(iteration, saved_path)`. The file
+  already exists and stores that iteration's learner state. The callback is not
+  called for an extra final checkpoint that was not itself a periodic or
+  scheduled save.
+- Returning `False` continues training; returning `True` stops through the normal
+  shutdown, cleanup, and summary path. The summary has `status == "completed"`,
+  reports the actual stop iteration in `completed_iterations`, and points
+  `last_checkpoint` at `model_<iteration>.pt` for that iteration. No
+  `model_<max_iterations>.pt` is written when stopping early (unless the stop
+  iteration itself is `max_iterations`). Resumed runs use the same absolute
+  iteration numbers, starting checks at the restored next iteration.
+- By default both arguments are empty/`None` and existing behavior is unchanged.
+  They are single-learner lifecycle hooks: passing non-empty
+  `checkpoint_iterations` or a non-`None` `on_checkpoint` while `dp_sync` is
+  configured raises `ValueError` before training starts.
+
+These arguments belong to the runner API; the Hydra CLI does not expose
+`checkpoint_iterations` or a callback configuration key.
+
 ## Checkpoint Format Support Boundary
 
 PPO resume loads UniLab-patched RSL-RL checkpoints. A supported PPO checkpoint
