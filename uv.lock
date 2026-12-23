@@ -4377,8 +4377,8 @@ requires-dist = [
     { name = "tqdm" },
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "typing-extensions" },
-    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.2" },
-    { name = "uniraster", extras = ["optix"], marker = "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'optix'", specifier = "~=0.3.2" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.4" },
+    { name = "uniraster", extras = ["optix"], marker = "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'optix'", specifier = "~=0.3.4" },
     { name = "uniray", extras = ["warp"], marker = "extra == 'ray'", specifier = "~=0.3.0" },
     { name = "unisim-core", specifier = "~=2.12.0" },
     { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.12.0" },
@@ -4404,7 +4404,7 @@ rl = [{ name = "unilab", extras = ["unirl"] }]
 
 [[package]]
 name = "uniraster"
-version = "0.3.3"
+version = "0.3.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -4412,11 +4412,11 @@ dependencies = [
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download-r2.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32' or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-mtxwarp') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mjwarp' and extra == 'extra-6-unilab-superdex') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-newton') or (extra == 'extra-6-unilab-mujoco' and extra == 'extra-6-unilab-superdex')" },
     { name = "unisim-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/d3/8b14e9ebaf592c64a72e01511a369b96d73aa7e782a9a1ef05a318d29290/uniraster-0.3.3.tar.gz", hash = "sha256:974d84b5ac4700e936444d1d4b73f1cc950770deb5c7b6efef9eb88d028adcb8", size = 162789, upload-time = "2026-12-18T16:44:07.949Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/8c/9ef1aa2e4f4e642b4e331e777effac0d6e3989526c8633b648db566edffc/uniraster-0.3.4.tar.gz", hash = "sha256:df66fb18f23d727c327a3f42904f891e586e9899079ab2b5ddd3dc6d8aa1d38c", size = 163675, upload-time = "2026-12-21T09:37:05.667Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/91/a9b392269636a01575b84ced671c88f32d17e8f580a19869773fc41fc88e/uniraster-0.3.3-py3-none-any.whl", hash = "sha256:70e1e7092754a04ac1bf4d0d18fd4533f4740b22fd5e8538ad7ce03fa450b325", size = 158756, upload-time = "2026-12-18T16:44:03.169Z" },
-    { url = "https://files.pythonhosted.org/packages/42/19/e81b09d5f3a41ea359ddc2640061417f6c61ae9d29a7ce9b60f747e911cf/uniraster-0.3.3-py3-none-macosx_11_0_universal2.whl", hash = "sha256:3433d2e234a67165edf5474af9b09bf85ed5a497c1e6f8abd727e0e6f4690b9f", size = 202653, upload-time = "2026-12-18T16:44:04.524Z" },
-    { url = "https://files.pythonhosted.org/packages/79/82/3400ba7d60bb042705124a74c244d56e0ec0967504543f874d56edfb9ef3/uniraster-0.3.3-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5b682c77b34bf6b087864bad9f7f602b62c23e449b489dedef76201575d8ae6e", size = 2914342, upload-time = "2026-12-18T16:44:06.194Z" },
+    { url = "https://files.pythonhosted.org/packages/81/8a/aef404a030fe607885be040a577fbb4b941a4f1fea52fe80cbe918bbf264/uniraster-0.3.4-py3-none-any.whl", hash = "sha256:50eb6366c5d7db38907a95a8c51e7705af4a8f4fae017b5633e4881710920dce", size = 159666, upload-time = "2026-12-21T09:37:01.489Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/75/4a61c4b3f5a31f67826dffb4bf69422a1fec038fb54af5255fa9ffdb5857/uniraster-0.3.4-py3-none-macosx_11_0_universal2.whl", hash = "sha256:4cb05bb03b18b07559a5336a036e4316d75f965fe96c0fb682d3daa95525860a", size = 203559, upload-time = "2026-12-21T09:37:02.798Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/5c/c18ff82d43fd190ff1e6bc4c26e0aba85166afb8e8e07c42f58505bf2616/uniraster-0.3.4-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4851fc3c296a4c41c7cb173327a98e4b1f692d12bc3b6dce6aab3315369eaade", size = 4239702, upload-time = "2026-12-21T09:37:04.25Z" },
 ]
 
 [package.optional-dependencies]

@@ -254,6 +254,11 @@ A declared plugin whose package is not installed raises `OptionalDependencyError
 naming the package. `renderer_options` are forwarded to the renderer factory
 and may not override `num_envs`, `num_cameras`, `width` or `height`.
 
+A ROCm PyTorch build takes the CUDA row: its devices are `cuda` as well, and the
+ROCm profile declares the `render` extra. uniraster then compiles `splitspace` for
+the GPU with the host's `hipcc` at the first render (see the ROCm notes under
+Installation); `optix` needs NVIDIA.
+
 **Backend of `uniraster`.** uniraster 0.3.0 and later ship two backends, selected with
 `renderer_options.backend`: `"splitspace"`, the CUDA rasterizer and uniraster's
 default, and `"optix"`, which traces the camera rays with NVIDIA OptiX. Since 0.3.1

@@ -3843,6 +3843,9 @@ mujoco = [
     { name = "mjbatch-uni" },
     { name = "mujoco" },
 ]
+render = [
+    { name = "uniraster" },
+]
 unirl = [
     { name = "rsl-rl-lib" },
     { name = "tensorboard" },
@@ -3894,12 +3897,13 @@ requires-dist = [
     { name = "trimesh", specifier = ">=3.21.7" },
     { name = "triton-rocm", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = "==3.8.0", index = "https://download.pytorch.org/whl/rocm7.2" },
     { name = "typing-extensions" },
+    { name = "uniraster", marker = "extra == 'render'", specifier = "~=0.3.4" },
     { name = "unisim-core", specifier = "~=2.12.0" },
     { name = "unisim-core", extras = ["motrix"], marker = "extra == 'motrix'", specifier = "~=2.12.0" },
     { name = "viser", specifier = ">=1.0.26" },
     { name = "wandb", marker = "extra == 'unirl'", specifier = ">=0.22.3" },
 ]
-provides-extras = ["drake", "mujoco", "motrix", "genesis", "unirl"]
+provides-extras = ["drake", "mujoco", "motrix", "render", "genesis", "unirl"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3911,6 +3915,23 @@ dev = [
     { name = "ruff" },
 ]
 rl = [{ name = "unilab", extras = ["unirl"] }]
+
+[[package]]
+name = "uniraster"
+version = "0.3.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'linux'" },
+    { name = "torch", version = "2.14.0+rocm7.2", source = { registry = "https://download.pytorch.org/whl/rocm7.2" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "unisim-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/71/8c/9ef1aa2e4f4e642b4e331e777effac0d6e3989526c8633b648db566edffc/uniraster-0.3.4.tar.gz", hash = "sha256:df66fb18f23d727c327a3f42904f891e586e9899079ab2b5ddd3dc6d8aa1d38c", size = 163675, upload-time = "2026-12-21T09:37:05.667Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/8a/aef404a030fe607885be040a577fbb4b941a4f1fea52fe80cbe918bbf264/uniraster-0.3.4-py3-none-any.whl", hash = "sha256:50eb6366c5d7db38907a95a8c51e7705af4a8f4fae017b5633e4881710920dce", size = 159666, upload-time = "2026-12-21T09:37:01.489Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/75/4a61c4b3f5a31f67826dffb4bf69422a1fec038fb54af5255fa9ffdb5857/uniraster-0.3.4-py3-none-macosx_11_0_universal2.whl", hash = "sha256:4cb05bb03b18b07559a5336a036e4316d75f965fe96c0fb682d3daa95525860a", size = 203559, upload-time = "2026-12-21T09:37:02.798Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/5c/c18ff82d43fd190ff1e6bc4c26e0aba85166afb8e8e07c42f58505bf2616/uniraster-0.3.4-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4851fc3c296a4c41c7cb173327a98e4b1f692d12bc3b6dce6aab3315369eaade", size = 4239702, upload-time = "2026-12-21T09:37:04.25Z" },
+]
 
 [[package]]
 name = "unisim-core"

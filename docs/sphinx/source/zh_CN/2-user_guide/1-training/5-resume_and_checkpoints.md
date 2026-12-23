@@ -37,6 +37,40 @@ off-policy checkpoint 恢复完整的 learner 状态（网络、优化器、调�
 因此 `algo.max_iterations` 仍是总预算而不是增量）。replay buffer 不落盘：续训的 run
 会从空 buffer 重新经过 train-start 阈值热身，且 RNG 状态不恢复。
 
+## 程序化 Checkpoint 钩子
+
+直接在 Python 中构造 `DoubleBufferOffPolicyRunner` 的调用方，可以向 `learn()`
+传入两个仅限关键字参数来做逐 checkpoint 验证，而不必维护本地 runner patch（分层
+契约见 {doc}`ADR-0001 </adr/ADR-0001-runtime-model-and-layer-boundaries>`，RL
+runtime 归属见 {doc}`ADR-0016 </adr/ADR-0016-rl-reintegration-into-unilab-rl>`）：
+
+```python
+runner.learn(
+    max_iterations=10000,
+    save_interval=500,
+    log_dir=log_dir,
+    checkpoint_iterations={750, 1750, 10000},
+    on_checkpoint=validate_checkpoint,  # 调用方定义：(int, str) -> bool
+)
+```
+
+- `checkpoint_iterations` 在 `save_interval` 之外增加额外保存轮次，不替代周期
+  保存；同一轮次与周期保存重合时只保存一次。
+- 每次周期或计划额外保存写入磁盘后，runner 同步调用
+  `on_checkpoint(iteration, saved_path)`。此时文件已存在且对应传入的 iteration。
+  若训练结束时额外补写的 final checkpoint 本身不属于周期或计划额外保存点，则不会
+  为它调用回调。
+- 返回 `False` 继续训练；返回 `True` 走正常 shutdown、cleanup 和 summary 流程
+  提前停训。summary 的 `status == "completed"`，`completed_iterations` 为实际
+  停止轮次，`last_checkpoint` 指向该轮次的 `model_<iteration>.pt`。非预算末轮
+  提前停训时不会生成 `model_<max_iterations>.pt`。续训同样使用绝对迭代编号，
+  从恢复后的下一轮开始检查额外保存和回调。
+- 两个参数默认分别为空集合与 `None`，默认行为不变。它们是单 learner 生命周期
+  钩子：配置了 `dp_sync` 时传入非空 `checkpoint_iterations` 或非 `None` 的
+  `on_checkpoint` 会在训练开始前显式抛出 `ValueError`。
+
+这些参数属于 runner API；Hydra CLI 不提供 `checkpoint_iterations` 或回调配置项。
+
 ## 检查点格式支持边界
 
 PPO 续训加载的是 UniLab patch 过的 RSL-RL checkpoint。受支持的 PPO checkpoint 必须

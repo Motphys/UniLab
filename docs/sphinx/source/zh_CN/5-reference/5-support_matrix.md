@@ -35,7 +35,9 @@
   声明，其它 backend fail closed。`uniraster` 渲染器（默认）需要可选包
   `uniraster`（`render` extra）与 CUDA env 设备（`mjwarp`，或使用 CUDA Torch
   buffer 的 MuJoCo host bridge）；`fake` 参考渲染器需要 CPU env 设备，用于
-  测试。
+  测试。ROCm PyTorch 构建上，ROCm 配置档同样声明 `render` extra；请与 MuJoCo host
+  bridge 搭配（`mjwarp` 仅支持 CUDA），uniraster 会用主机上的 `hipcc` 编译其 HIP
+  内核（见“安装”页的 ROCm 说明）。
 
 ## Playback Differences
 

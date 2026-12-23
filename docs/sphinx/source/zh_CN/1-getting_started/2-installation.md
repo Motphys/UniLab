@@ -239,6 +239,14 @@ ROCm 说明：
   exact `gs.amdgpu` 的既有 device-resident direct 生命周期；其他 CUDA-only
   物理后端仍不支持 ROCm。见
   {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`。
+- `render` extra 在本配置档同样可用：执行 `make sync-rocm` 之后，`uv sync --extra mujoco
+  --extra render` 安装 `uniraster~=0.3.4`，其 `splitspace` 光栅化器在 ROCm PyTorch 构建上
+  通过 HIP 渲染。uniraster 不带预编译的 HIP 二进制：第一张相机图像会用主机上的 `hipcc`
+  （在 `PATH` 上，或位于 `ROCM_PATH/bin`，默认 `/opt/rocm`）编译内核，并缓存到
+  `~/.cache/uniraster`，因此要在 PyTorch wheel 之外另装 ROCm 工具链。ROCm 上请把
+  `mdp.CameraImage` 与 `mujoco` host bridge 搭配；`mjwarp` 仅支持 CUDA。`optix` 与
+  `ray` 未在本配置档声明。本仓库的测试没有覆盖 HIP 路径：真实渲染器只在 `mjwarp` +
+  CUDA 上运行。
 - 从 PyPI 安装（不克隆仓库）时，`make sync-rocm` 不适用；先从 PyTorch ROCm 索引
   安装仓库验证过的 torch build，再安装 `unilab`。发布的依赖范围是
   `torch>=2.9,<2.15`，pip 会保留已安装的 ROCm build，不会替换为 CUDA wheel：
