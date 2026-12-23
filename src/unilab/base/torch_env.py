@@ -93,6 +93,9 @@ class TorchEnv(ABEnv):
     # Fixed-shape step defaults; ``_configure_fixed_shape_step`` overrides them
     # in the constructor. Declared on the class so constructor-free instances
     # (unit-test shells built with ``__new__``) take the ordinary step path.
+    # Protected subclass protocol switch: subclasses owning an end-to-end CUDA
+    # graph step may set this to True and override ``_step_direct``.
+    _direct_step_lifecycle: bool = False
     _masked_autoreset: bool = False
     _persistent_step_buffers: bool = False
     _autoreset_reset_active: bool = False
@@ -451,6 +454,11 @@ class TorchEnv(ABEnv):
         backend, updates the tensor state, and runs the selected-row
         autoreset. Per-phase timings are published under ``info["timing"]``.
 
+        Subclasses owning an end-to-end CUDA graph step (for example, captured
+        via ``backend.torch_graph_capture_scope``) may opt in by setting
+        ``_direct_step_lifecycle = True`` and overriding :meth:`_step_direct`
+        to bypass the default :meth:`_step` lifecycle.
+
         Args:
             actions: Float32 action tensor of shape
                 ``(num_envs, *action_space.shape)`` on the env device.
@@ -460,12 +468,30 @@ class TorchEnv(ABEnv):
             ``terminated`` and ``truncated`` tensors are fresh and caller-owned;
             later steps do not mutate them.
         """
+        if self._direct_step_lifecycle:
+            return self._step_direct(actions)
         previous_state = self._state
         try:
             return self._step(actions)
         except BaseException:
             self._state = previous_state
             raise
+
+    def _step_direct(self, actions: torch.Tensor) -> TorchEnvState:
+        """Protected subclass protocol hook for zero-sync whole-step graph execution.
+
+        Intended for ``TorchEnv`` subclasses that capture an end-to-end CUDA
+        graph (for example through ``backend.torch_graph_capture_scope``) and
+        opt in via the protected class flag ``_direct_step_lifecycle = True``.
+        Dispatching here bypasses :meth:`_step`'s per-step ``PhaseTimer``
+        syscalls, ``done.any()``/``nonzero()`` host reads, and per-step
+        ``poll_finite_validation().item()`` synchronization. Subclasses opting
+        in remain responsible for caller-paced finite and solver-overflow
+        checks.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} enabled _direct_step_lifecycle without overriding _step_direct()"
+        )
 
     def _step(self, actions: torch.Tensor) -> TorchEnvState:
         timer = PhaseTimer()

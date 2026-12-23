@@ -71,6 +71,18 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
 ### Added / 新增
 
+- Added an opt-in protected subclass protocol on `TorchEnv`
+  (`_direct_step_lifecycle: bool = False` and `_step_direct(actions)`) so
+  direct `TorchEnv` implementations owning an end-to-end CUDA graph step can
+  bypass `_step()`'s per-step `PhaseTimer`, `done.any()`/`nonzero()`, and
+  `poll_finite_validation()` synchronization while leaving the default
+  `step()` path unchanged
+  ([#2755](https://github.com/Motphys/UniLab/pull/2755)).
+- 为 `TorchEnv` 新增默认关闭的受保护子类协议钩子（`_direct_step_lifecycle: bool = False`
+  与 `_step_direct(actions)`），使自行捕获整步 CUDA graph 的直接 `TorchEnv`
+  子类可跳过 `_step()` 的逐帧 `PhaseTimer`、`done.any()`/`nonzero()` 及
+  `poll_finite_validation()` 同步，同时保持默认 `step()` 路径零变化
+  ([#2755](https://github.com/Motphys/UniLab/pull/2755))。
 - The ROCm profile declares the `render` extra (`uniraster~=0.3.4`, the same
   compatible release as the default profile), and `uv.rocm.lock` locks it against
   the ROCm torch build. uniraster 0.3.3 and later render through HIP on a ROCm
