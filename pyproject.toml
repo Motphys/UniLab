@@ -84,21 +84,20 @@ drake = [
     "drake-uni==0.2.0",
     "mujoco>=3.5",
 ]
-# MuJoCo 4.1 and mjbatch 0.3.5 target the MuJoCo 4.1 line.
+# MuJoCo 4.2 and mjbatch 0.4.0 target the MuJoCo 4.2 line.
 mujoco = [
-    "mujoco~=4.1.0",
-    "mjbatch-uni==0.3.5",
+    "mujoco~=4.2.0",
+    "mjbatch-uni==0.4.0",
 ]
-# Shares the MuJoCo 4.1 / warp-lang >=1.15 line with the mujoco extra; the
-# floor (mujoco-warp 4.1.0's own upstream requirement) also keeps this extra
-# jointly installable with mtxwarp, whose CUDA runtime resolves warp-lang
-# 1.17.0. mujoco-warp 4.1 depends on mujoco-core only, so pin mujoco~=4.1.0
+# Shares the MuJoCo 4.2 / warp-lang >=1.20 line with the mujoco extra.
+# mujoco-warp 4.2 depends on mujoco-core only, so pin mujoco~=4.2.0
 # explicitly: otherwise a previous newton sync leaves monolithic mujoco 3.11
-# installed, which lacks enums (e.g. mjDYN_PID) that mujoco-warp 4.1 imports.
+# installed, which lacks enums that mujoco-warp 4.2 imports. mtxwarp stays on
+# warp-lang 1.17.0 via motrixsim-gpu 1.0.0, so the two extras conflict.
 mjwarp = [
-    "mujoco~=4.1.0",
-    "mujoco-warp~=4.1.0",
-    "warp-lang>=1.15",
+    "mujoco~=4.2.0",
+    "mujoco-warp~=4.2.0",
+    "warp-lang>=1.20",
 ]
 newton = [
     "newton==1.5.1",
@@ -179,13 +178,14 @@ exclude-dependencies = ["torchvision"]
 # Include the dev tools and the RL training deps on every `uv sync`/`uv run`
 # so switching backend extras never uninstalls the training stack.
 default-groups = ["dev", "rl"]
-# Newton and SuperDex remain on MuJoCo 3.11 and cannot coexist with the 4.0 line.
-# mtxwarp keeps warp-lang loose (>=1.16.0) so it stays jointly installable.
+# Newton and SuperDex remain on MuJoCo 3.11 and cannot coexist with the 4.2 line.
+# mtxwarp pins warp-lang==1.17.0 via motrixsim-gpu 1.0.0 and conflicts with mjwarp.
 conflicts = [
     [{ extra = "mjwarp" }, { extra = "newton" }],
     [{ extra = "mujoco" }, { extra = "newton" }],
     [{ extra = "mjwarp" }, { extra = "superdex" }],
     [{ extra = "mujoco" }, { extra = "superdex" }],
+    [{ extra = "mjwarp" }, { extra = "mtxwarp" }],
 ]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
