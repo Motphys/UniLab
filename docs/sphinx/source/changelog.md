@@ -46,18 +46,21 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 - Pruned retired non-priority backends (`genesis`, `newton`, `drake`,
   `superdex`, `isaacsim`, `isaacgym`) and legacy `native_h2d` staging, focusing
-  the runtime on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`; de-bloated
-  entity/manager hot paths with direct kinematics views, active XML sensor
-  pruning, opt-in diagnostics (`enable_diagnostics=false`), and device-safe
-  `G1PenaltyCurriculum` (`ResetSelection`). Requires the companion public
-  `SimBackend` / `unisim.utils.math` extensions in
-  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643). 移除已
-  退役的非优先后端（`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、
-  `isaacgym`）与旧版 `native_h2d` 中转路径，聚焦 `mujoco`、`mjwarp`、`motrix`
-  与 `mtxwarp`；通过直读运动学视图、XML 活跃传感器裁剪、默认关闭诊断开销
+  the runtime on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`; raised the
+  `unisim-core` floor to `~=2.13.0` across both the CUDA and ROCm tracks
+  (pinning `unisim-core 2.13.0` in `uv.lock` and `uv.rocm.lock` for
+  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643));
+  de-bloated entity/manager hot paths with direct kinematics views, active XML
+  sensor pruning, opt-in diagnostics (`enable_diagnostics=false`), and
+  device-safe `G1PenaltyCurriculum` (`ResetSelection`). 移除已退役的非优先后端
+  （`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、`isaacgym`）与旧版
+  `native_h2d` 中转路径，聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`；将
+  CUDA 与 ROCm 双轨的 `unisim-core` 依赖下限提升至 `~=2.13.0`（在 `uv.lock`
+  与 `uv.rocm.lock` 中锁定 `unisim-core 2.13.0`，对应
+  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643)）；通过
+  直读运动学视图、XML 活跃传感器裁剪、默认关闭诊断开销
   （`enable_diagnostics=false`）及设备端 `G1PenaltyCurriculum`
-  （`ResetSelection`）精简实体与 Manager 热路径。依赖配套的 `unisim` 公开接口
-  扩展（[unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643)）。
+  （`ResetSelection`）精简实体与 Manager 热路径。
 
 ## 1.7.3 (2026-12-23)
 

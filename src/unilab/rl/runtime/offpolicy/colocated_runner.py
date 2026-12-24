@@ -795,7 +795,7 @@ class ColocatedOffPolicyRunner:
             # 1) rollout_stream: wait for previous learner weights -> ~5 us sync bridge -> rollout_graph
             with torch.cuda.device(self.device), torch.cuda.stream(rollout_stream):
                 if it > start_iteration:
-                    rollout_stream.wait_event(learner_done[prev_slot])
+                    learner_done[prev_slot].wait(rollout_stream)
                 rollout_actor.sync_rollout_actor_from(self.learner.actor)
                 if rollout_rn is not None and learner_rn is not None:
                     rollout_rn.sync_to_learner(learner_rn)
@@ -809,7 +809,7 @@ class ColocatedOffPolicyRunner:
 
             # 2) learner_stream: runs 100% concurrently with rollout_graph!
             with torch.cuda.device(self.device), torch.cuda.stream(learner_stream):
-                learner_stream.wait_event(sync_bridge_done[slot])
+                sync_bridge_done[slot].wait(learner_stream)
                 self.learner.replay_direct_update_cycle()
                 learner_done[slot].record(learner_stream)
 
