@@ -13,7 +13,7 @@ from __future__ import annotations
 import gc
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from unisim.backend.base import TensorExecution
@@ -135,9 +135,7 @@ class CompiledTaskRuntime:
         elif cfg.mode == "warp":
             self._backend = WarpStageBackend(self._ir, bindings, cfg)
         elif cfg.mode == "agent_cuda":
-            from unilab.compiler.backends.agent_cuda_backend import (  # type: ignore[import-not-found]
-                AgentCudaStageBackend,
-            )
+            from unilab.compiler.backends.agent_cuda_backend import AgentCudaStageBackend
 
             self._backend = AgentCudaStageBackend(self._ir, bindings, cfg)
         else:
@@ -160,7 +158,31 @@ class CompiledTaskRuntime:
         self._has_reset_events = "reset" in env.event_manager.available_modes
         self._has_curriculum = bool(env.curriculum_manager.active_terms)
         self._has_gait_obs_reset = self._ir.gait_phase is not None
-        self._has_separate_obs_reset = bool(env.observation_manager._group_obs_class_term_cfgs)
+        self._has_separate_obs_reset = bool(
+            env.observation_manager._group_obs_class_term_cfgs
+        ) or bool(getattr(env.observation_manager, "_group_obs_class_instances", None))
+        self._reset_owner = env.reset_owner_manager.owner
+        self._has_recorder = bool(getattr(env.recorder_manager, "active_terms", ()))
+        self._has_metrics = bool(getattr(env.metrics_manager, "active_terms", ()))
+        self._has_stateful_events = any(
+            mode != "reset" and any(callable(getattr(tcfg.func, "reset", None)) for tcfg in cfgs)
+            for mode, cfgs in env.event_manager._mode_class_term_cfgs.items()
+        ) or any(
+            not tcfg.is_global_time
+            for tcfg in env.event_manager._mode_term_cfgs.get("interval", ())
+        )
+        opaque_term_names = {t.name for t in self._ir.terminations if t.kind == "opaque"}
+        self._stateful_termination_cfgs = tuple(
+            env.termination_manager.get_term_cfg(tname)
+            for tname in opaque_term_names
+            if callable(getattr(env.termination_manager.get_term_cfg(tname).func, "reset", None))
+        )
+        self._has_stateful_terminations = bool(self._stateful_termination_cfgs)
+        self._initial_control: torch.Tensor = (
+            env._initial_backend_control().clone()
+            if env._reset_state.scene_layout is not None
+            else torch.zeros_like(env._control)
+        )
 
         # Standalone whole-step CUDA graph state
         self._step_graph: torch.cuda.CUDAGraph | None = None
@@ -206,6 +228,12 @@ class CompiledTaskRuntime:
     def supports_device_graph_capture(self) -> bool:
         """Whether ``step_in_place()`` can be captured into a CUDA graph."""
         if self._env.device.type != "cuda":
+            return False
+        if self._has_recorder:
+            return False
+        if self._reset_owner is not None and not getattr(
+            self._reset_owner, "supports_reset_selection", False
+        ):
             return False
         caps = self._env._backend.get_tensor_capabilities()
         return (
@@ -447,9 +475,12 @@ class CompiledTaskRuntime:
         # Publish post-physics views in place
         self._publish_reads()
 
-        # Advance counters (host ints advance outside replay; device steps advance inside kernel)
-        env.common_step_counter += 1
-        env._sim_step_counter += ir.sim_substeps
+        # Advance host counters only outside CUDA graph capture (during capture
+        # no step has executed yet; on_graph_replay() advances them per replay).
+        capturing = env.device.type == "cuda" and torch.cuda.is_current_stream_capturing()
+        if not capturing:
+            env.common_step_counter += 1
+            env._sim_step_counter += ir.sim_substeps
 
         # Stage 2a: POST_STEP_TERM_REW (fused)
         self._backend.run_post_step_term_rew(buf)
@@ -465,7 +496,8 @@ class CompiledTaskRuntime:
         if env._autoreset:
             self._run_masked_autoreset()
 
-        env.step_counter += 1
+        if not capturing:
+            env.step_counter += 1
 
     def _run_masked_autoreset(self) -> None:
         """Run fixed-shape masked autoreset + early-exit post-reset obs refresh.
@@ -482,17 +514,32 @@ class CompiledTaskRuntime:
         selection = self._reset_selection
         reset_mask = buf.done
         mc = self._bindings.motion_cmd
+        reset_owner = self._reset_owner
+
+        recorder_ids: torch.Tensor | None = None
+        if self._has_recorder:
+            recorder_ids = reset_mask.nonzero(as_tuple=False).flatten()
+            if recorder_ids.numel() > 0:
+                env.recorder_manager.record_pre_reset(recorder_ids)
 
         if self._has_curriculum:
             env.curriculum_manager.compute(selection)
 
         fused_handled = False
-        if getattr(self._backend, "supports_fused_autoreset", False):
+        if (
+            reset_owner is None
+            and not self._has_stateful_events
+            and not self._has_stateful_terminations
+            and getattr(self._backend, "supports_fused_autoreset", False)
+        ):
             fused_fn = getattr(self._backend, "run_fused_autoreset_prep", None)
             if callable(fused_fn):
                 fused_handled = bool(fused_fn(buf, reset_mask))
 
         if not fused_handled:
+            owns_command_reset = bool(
+                reset_owner is not None and reset_owner.cfg.owns_command_reset
+            )
             with env._reset_state.scoped_device_event_tensor(reset_mask):
                 if self._has_reset_events:
                     env.event_manager.apply(
@@ -500,7 +547,10 @@ class CompiledTaskRuntime:
                         env_ids=selection,
                         global_env_step_count=env.step_counter,
                     )
-                if mc is not None:
+                if owns_command_reset:
+                    assert reset_owner is not None
+                    cast(Any, reset_owner).reset_transaction(selection)
+                elif mc is not None:
                     frames = mc.tensor_sampler.sample_frames(reset_mask, env.rng.generator)
                     handled = self._backend.run_masked_reset_prep(buf, reset_mask, frames=frames)
                     if handled:
@@ -515,23 +565,33 @@ class CompiledTaskRuntime:
                 else:
                     env.command_manager.reset(selection)
 
-            # Clear reset-row episode counters, controls, and action history in place
+            # Clear reset-row episode counters, controls, and manager state in place
             env.episode_length_buf.masked_fill_(reset_mask, 0)
             assert env._state is not None
             env._state.info["steps"].masked_fill_(reset_mask, 0)
-            env._control.masked_fill_(reset_mask[:, None], 0.0)
-            env.action_manager.clear_action_state(selection)
+            torch.where(reset_mask[:, None], self._initial_control, env._control, out=env._control)
+            if reset_owner is None or not reset_owner.cfg.owns_action_reset:
+                env.action_manager.clear_action_state(selection)
+            if self._has_metrics and (reset_owner is None or not reset_owner.cfg.owns_metric_reset):
+                cast(Any, env.metrics_manager).clear_episode_state(selection)
+            if self._has_stateful_events:
+                env.event_manager.reset(selection)
+            if self._has_stateful_terminations:
+                for tcfg in self._stateful_termination_cfgs:
+                    tcfg.func.reset(selection)
             for rcfg in env.reward_manager._term_cfgs:
                 if getattr(rcfg.func, "_air_time", None) is not None and callable(
                     getattr(rcfg.func, "reset", None)
                 ):
                     rcfg.func.reset(selection)
-            if (
+            if (reset_owner is None or not reset_owner.cfg.owns_observation_reset) and (
                 self._has_gait_obs_reset
                 or self._has_separate_obs_reset
                 or not self._ir.single_pass_masked_reset
             ):
                 env.observation_manager.reset(selection)
+            if reset_owner is not None:
+                cast(Any, reset_owner).reset_committed(selection)
 
         # Publish post-reset state views and run early-exit masked obs refresh (~95.5% skip!)
         self._publish_reads()
@@ -543,6 +603,8 @@ class CompiledTaskRuntime:
 
             refresh_velocity_command_frame(vc, self._bindings, self._ir)
         self._backend.run_post_reset_refresh(buf, reset_mask)
+        if self._has_recorder and recorder_ids is not None and recorder_ids.numel() > 0:
+            env.recorder_manager.record_post_reset(recorder_ids)
 
     def step_with_standalone_graph(self) -> None:
         """Run ``step_in_place()`` via a standalone whole-step CUDA graph when enabled."""

@@ -258,8 +258,7 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
         return None
 
     playback_cfg = policy_playback_config(cfg)
-    # A non-zero Genesis request pins CUDA_VISIBLE_DEVICES here; adopt the bound
-    # in-process device for both the policy and the env override.  CUDA-only
+    # Bind backend process device before playback construction; CUDA-only
     # backends reject CPU/MPS learners before playback construction.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
@@ -428,13 +427,8 @@ def main(cfg: DictConfig) -> None:
         default_device=get_default_device(),
     )
     # PPO workers inherit one launcher-selected CUDA_VISIBLE_DEVICES entry, so
-    # the rank-local ordinal 0 is the simulator payload id.  Route this before env
-    # construction and before Genesis/torch global initialization.
-    # Payload routing is handled by the env override; there is no separate
-    # non-Genesis payload binding at this layer.
-    # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request (Quadrants only
-    # honors the first visible device); the bound value is the device this
-    # process must actually use afterwards.  CUDA-only backends reject CPU/MPS
+    # the rank-local ordinal 0 is the simulator payload id.  Bind backend
+    # process device before env construction; CUDA-only backends reject CPU/MPS
     # learners before training construction.
     bound_device = configure_backend_process_device(
         str(cfg.training.sim_backend),

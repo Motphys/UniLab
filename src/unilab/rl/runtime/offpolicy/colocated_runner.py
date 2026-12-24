@@ -471,6 +471,32 @@ class ColocatedOffPolicyRunner:
         logger.update_runtime_manifest(dict(self.runtime_manifest))
         return logger
 
+    def _active_obs_normalizer(self) -> Any | None:
+        """Return the learner's active observation normalizer, or ``None`` if disabled."""
+        norm = getattr(self.learner, "obs_normalizer", None)
+        if norm is None or isinstance(norm, torch.nn.Identity):
+            return None
+        return norm
+
+    def _check_rollout_finite(self, buf: RolloutTensorBuffers, *, context: str) -> None:
+        """Verify rollout finiteness across all ranks before raising or logging."""
+        local_ok = bool(buf.finite_ok.item())
+        if self.dp_sync is None:
+            if not local_ok:
+                raise RuntimeError(f"Non-finite rollout state detected {context}")
+            return
+        all_true = getattr(self.dp_sync, "allreduce_all_true", None)
+        if callable(all_true):
+            all_ok = bool(all_true(local_ok))
+        else:
+            reduced = self.dp_sync.allreduce_statistics(
+                total={"_finite_ok": 1.0 if local_ok else 0.0}
+            )
+            all_ok = reduced.get("_finite_ok", 0.0) >= float(self.dp_sync.world_size)
+        if not all_ok:
+            who = "this rank" if not local_ok else "a peer DP rank"
+            raise RuntimeError(f"Non-finite rollout state detected {context} ({who})")
+
     def learn(
         self,
         max_iterations: int,
@@ -481,12 +507,25 @@ class ColocatedOffPolicyRunner:
         *,
         checkpoint_iterations: Collection[int] = (),
         on_checkpoint: Callable[[int, str], bool] | None = None,
+        should_stop: Callable[[int], bool] | None = None,
+        start_collector_before_prepare: bool = False,
     ) -> None:
-        """Run off-policy training to ``max_iterations`` in-process."""
+        """Run off-policy training to ``max_iterations`` in-process.
+
+        Matches :meth:`DoubleBufferOffPolicyRunner.learn` signature, including
+        ``should_stop`` and ``start_collector_before_prepare`` (accepted as a
+        compatibility no-op since the env is already constructed in-process).
+        """
         extra_checkpoint_iterations = frozenset(checkpoint_iterations)
-        if self.dp_sync is not None and (extra_checkpoint_iterations or on_checkpoint is not None):
+        if self.dp_sync is not None and (
+            extra_checkpoint_iterations
+            or on_checkpoint is not None
+            or should_stop is not None
+            or start_collector_before_prepare
+        ):
             raise ValueError(
-                "checkpoint_iterations and on_checkpoint are not supported with dp_sync"
+                "checkpoint_iterations, on_checkpoint, should_stop and "
+                "start_collector_before_prepare are not supported with dp_sync"
             )
         apply_worker_seed(self.seed, torch_runtime=True, cuda=self.device.type == "cuda")
         self._dp_init_broadcast()
@@ -570,6 +609,7 @@ class ColocatedOffPolicyRunner:
                         reward_window=reward_window,
                         ep_len_window=ep_len_window,
                         on_checkpoint=on_checkpoint,
+                        should_stop=should_stop,
                         extra_checkpoint_iterations=extra_checkpoint_iterations,
                     )
                 )
@@ -588,6 +628,7 @@ class ColocatedOffPolicyRunner:
                         reward_window=reward_window,
                         ep_len_window=ep_len_window,
                         on_checkpoint=on_checkpoint,
+                        should_stop=should_stop,
                         extra_checkpoint_iterations=extra_checkpoint_iterations,
                     )
                 )
@@ -641,6 +682,7 @@ class ColocatedOffPolicyRunner:
         reward_window: deque[float],
         ep_len_window: deque[float],
         on_checkpoint: Callable[[int, str], bool] | None,
+        should_stop: Callable[[int], bool] | None,
         extra_checkpoint_iterations: Collection[int],
     ) -> tuple[int, str | None, float | None, float | None, float]:
         """Run single-process concurrent dual-stream CUDA graph rollout and learning."""
@@ -648,6 +690,41 @@ class ColocatedOffPolicyRunner:
         env = self._compiled_env
         buf = env.rollout_buffers
         learner_rn = getattr(self.learner, "reward_normalizer", None)
+        obs_norm = self._active_obs_normalizer()
+
+        rollout_obs_mean: torch.Tensor | None = None
+        rollout_obs_denom: torch.Tensor | None = None
+        rollout_norm_obs: torch.Tensor | None = None
+        obs_norm_eps = 0.0
+        if obs_norm is not None:
+            norm_mean = getattr(obs_norm, "_mean", None)
+            norm_std = getattr(obs_norm, "_std", None)
+            if (
+                not isinstance(norm_mean, torch.Tensor)
+                or not isinstance(norm_std, torch.Tensor)
+                or not hasattr(obs_norm, "eps")
+            ):
+                raise RuntimeError(
+                    "Dual-stream CUDA graph rollout requires an EmpiricalNormalization-compatible "
+                    f"obs_normalizer exposing (_mean, _std, eps), got {type(obs_norm).__name__}"
+                )
+            obs_norm_eps = float(obs_norm.eps)
+            rollout_obs_mean = (
+                norm_mean.detach().to(device=self.device, dtype=torch.float32).clone()
+            )
+            rollout_obs_denom = (
+                norm_std.detach().to(device=self.device, dtype=torch.float32) + obs_norm_eps
+            ).clone()
+            rollout_norm_obs = torch.empty_like(buf.obs_actor)
+
+        def sync_rollout_obs_norm() -> None:
+            if (
+                obs_norm is not None
+                and rollout_obs_mean is not None
+                and rollout_obs_denom is not None
+            ):
+                rollout_obs_mean.copy_(obs_norm._mean)
+                torch.add(obs_norm._std, obs_norm_eps, out=rollout_obs_denom)
 
         rollout_stream = torch.cuda.Stream(
             device=self.device, priority=self.rollout_stream_priority
@@ -659,11 +736,19 @@ class ColocatedOffPolicyRunner:
         # Warmup rollout ops on rollout_stream before CUDA graph capture.
         env.reset_in_place()
         rollout_actor.sync_rollout_actor_from(self.learner.actor)
+        sync_rollout_obs_norm()
         rollout_stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.device(self.device), torch.cuda.stream(rollout_stream):
             for _ in range(2):
+                if rollout_norm_obs is not None:
+                    assert rollout_obs_mean is not None and rollout_obs_denom is not None
+                    torch.sub(buf.obs_actor, rollout_obs_mean, out=rollout_norm_obs)
+                    rollout_norm_obs.div_(rollout_obs_denom)
+                    actor_obs_in = rollout_norm_obs
+                else:
+                    actor_obs_in = buf.obs_actor
                 rollout_actor.explore_in_place(
-                    buf.obs_actor,
+                    actor_obs_in,
                     buf.action,
                     dones=buf.done,
                     use_amp=self.rollout_use_amp,
@@ -719,8 +804,15 @@ class ColocatedOffPolicyRunner:
             ),
             env.bind_step_capture(rollout_stream),
         ):
+            if rollout_norm_obs is not None:
+                assert rollout_obs_mean is not None and rollout_obs_denom is not None
+                torch.sub(buf.obs_actor, rollout_obs_mean, out=rollout_norm_obs)
+                rollout_norm_obs.div_(rollout_obs_denom)
+                actor_obs_in = rollout_norm_obs
+            else:
+                actor_obs_in = buf.obs_actor
             rollout_actor.explore_in_place(
-                buf.obs_actor,
+                actor_obs_in,
                 buf.action,
                 dones=buf.done,
                 use_amp=self.rollout_use_amp,
@@ -754,8 +846,7 @@ class ColocatedOffPolicyRunner:
             direct_replay.snapshot_cursors_for_learner()
         rollout_stream.synchronize()
 
-        if not bool(buf.finite_ok.item()):
-            raise RuntimeError("Non-finite rollout state detected during warmup fill")
+        self._check_rollout_finite(buf, context="during warmup fill")
         logger.log_buffer_fill(
             min(required_chunks * self.num_envs, direct_replay.capacity),
             self.train_start_threshold,
@@ -797,6 +888,7 @@ class ColocatedOffPolicyRunner:
                 if it > start_iteration:
                     learner_done[prev_slot].wait(rollout_stream)
                 rollout_actor.sync_rollout_actor_from(self.learner.actor)
+                sync_rollout_obs_norm()
                 if rollout_rn is not None and learner_rn is not None:
                     rollout_rn.sync_to_learner(learner_rn)
                 direct_replay.snapshot_cursors_for_learner()
@@ -821,12 +913,12 @@ class ColocatedOffPolicyRunner:
             is_ckpt = (save_interval > 0 and it % save_interval == 0) or (
                 it in extra_checkpoint_iterations
             )
+            stop_requested = False
 
             if is_log or is_ckpt:
                 rollout_done[slot].synchronize()
                 learner_done[slot].synchronize()
-                if not bool(buf.finite_ok.item()):
-                    raise RuntimeError(f"Non-finite rollout state detected at iteration {it}")
+                self._check_rollout_finite(buf, context=f"at iteration {it}")
 
                 now = time.perf_counter()
                 avg_iter_time = (now - window_start_wall) / max(window_iters, 1)
@@ -860,7 +952,6 @@ class ColocatedOffPolicyRunner:
                     iter_time=avg_iter_time,
                 )
 
-                should_stop = False
                 if is_ckpt:
                     saved = self._save_checkpoint(
                         log_dir=log_dir,
@@ -871,14 +962,15 @@ class ColocatedOffPolicyRunner:
                     if saved is not None:
                         ckpt_path = saved
                         if on_checkpoint is not None:
-                            should_stop = bool(on_checkpoint(it, saved))
+                            stop_requested = bool(on_checkpoint(it, saved))
                 window_start_wall = time.perf_counter()
                 window_iters = 0
-                if should_stop:
-                    break
             elif it - start_iteration >= self.queue_depth:
                 # Bound host dispatch depth without draining the GPU pipeline.
                 rollout_done[(it - self.queue_depth) % ring_size].synchronize()
+
+            if stop_requested or (should_stop is not None and bool(should_stop(it))):
+                break
 
         rollout_stream.synchronize()
         learner_stream.synchronize()
@@ -899,10 +991,12 @@ class ColocatedOffPolicyRunner:
         reward_window: deque[float],
         ep_len_window: deque[float],
         on_checkpoint: Callable[[int, str], bool] | None,
+        should_stop: Callable[[int], bool] | None,
         extra_checkpoint_iterations: Collection[int],
     ) -> tuple[int, str | None, float | None, float | None, float]:
         """Clean single-process fallback for HOST_BRIDGE (mujoco/motrix) and non-graph envs."""
         learner_rn = getattr(self.learner, "reward_normalizer", None)
+        obs_norm = self._active_obs_normalizer()
         if self._compiled_env is not None:
             stepper: Any = self._compiled_env
             buf = self._compiled_env.rollout_buffers
@@ -927,6 +1021,7 @@ class ColocatedOffPolicyRunner:
                 if buf.obs_critic.device != self.device
                 else buf.obs_critic
             )
+            actor_obs = obs_norm(obs_actor, update=False) if obs_norm is not None else obs_actor
             dones_dev = buf.done.to(self.device) if buf.done.device != self.device else buf.done
             if callable(getattr(rollout_actor, "explore_in_place", None)):
                 act_dev = (
@@ -937,7 +1032,7 @@ class ColocatedOffPolicyRunner:
                     )
                 )
                 rollout_actor.explore_in_place(
-                    obs_actor,
+                    actor_obs,
                     act_dev,
                     dones=dones_dev,
                     use_amp=self.rollout_use_amp and self.device.type == "cuda",
@@ -945,7 +1040,7 @@ class ColocatedOffPolicyRunner:
                 if act_dev is not buf.action:
                     buf.action.copy_(act_dev.to(buf.action.device))
             else:
-                act_dev = rollout_actor.explore(obs_actor, dones=dones_dev, deterministic=False)
+                act_dev = rollout_actor.explore(actor_obs, dones=dones_dev, deterministic=False)
                 buf.action.copy_(act_dev.to(buf.action.device))
 
             direct_replay.write_pre_step(obs_actor, obs_critic, act_dev)
@@ -993,6 +1088,7 @@ class ColocatedOffPolicyRunner:
         if rollout_rn is not None and learner_rn is not None:
             rollout_rn.sync_to_learner(learner_rn)
         direct_replay.snapshot_cursors_for_learner()
+        self._check_rollout_finite(buf, context="during warmup fill")
 
         use_direct_graph = bool(
             self.device.type == "cuda"
@@ -1052,13 +1148,13 @@ class ColocatedOffPolicyRunner:
             is_ckpt = (save_interval > 0 and it % save_interval == 0) or (
                 it in extra_checkpoint_iterations
             )
+            stop_requested = False
             if is_log or is_ckpt:
                 if self.device.type == "cuda":
                     sync_device(self.device)
                 if use_direct_graph:
                     learner_metrics = self._read_learner_metrics()
-                if not bool(buf.finite_ok.item()):
-                    raise RuntimeError(f"Non-finite rollout state detected at iteration {it}")
+                self._check_rollout_finite(buf, context=f"at iteration {it}")
                 now = time.perf_counter()
                 avg_iter_time = (now - window_start_wall) / max(window_iters, 1)
                 snap = device_metrics.drain_to_host()
@@ -1088,7 +1184,6 @@ class ColocatedOffPolicyRunner:
                     timeout_rate=snap.timeout_rate,
                     iter_time=avg_iter_time,
                 )
-                should_stop = False
                 if is_ckpt:
                     saved = self._save_checkpoint(
                         log_dir=log_dir,
@@ -1099,11 +1194,11 @@ class ColocatedOffPolicyRunner:
                     if saved is not None:
                         ckpt_path = saved
                         if on_checkpoint is not None:
-                            should_stop = bool(on_checkpoint(it, saved))
+                            stop_requested = bool(on_checkpoint(it, saved))
                 window_start_wall = time.perf_counter()
                 window_iters = 0
-                if should_stop:
-                    break
+            if stop_requested or (should_stop is not None and bool(should_stop(it))):
+                break
 
         return iteration, ckpt_path, last_mean_reward, best_mean_reward, train_start_wall
 

@@ -1,4 +1,6 @@
-"""Route C — AI-Agent Hardware-Specialized CUDA C++ (``sm_89``) Megakernel Backend.
+"""Route C — AI-Agent Hardware-Specialized CUDA C++ (``sm_XX``) Megakernel Backend.
+
+Target GPU architecture is detected dynamically via ``detect_sm_arch()``.
 
 :class:`AgentCudaStageBackend` lowers eligible ``TaskIR`` + reset-event graphs
 into four warp-cooperative (1 warp/env) CUDA C++ megakernels compiled cleanly
@@ -62,7 +64,18 @@ class AgentCudaStageBackend:
         use_fast_math: bool = True,
         warps_per_block: int = 4,
     ) -> None:
-        """Analyze eligibility, synthesize CUDA C++ megakernels, and load cached extension."""
+        """Analyze eligibility, synthesize CUDA C++ megakernels, and load cached extension.
+
+        Args:
+            ir: Optimized ``TaskIR`` for the environment.
+            bindings: Fixed-address compiled tensor bindings.
+            cfg: Compiler configuration (cache dir, RNG seed, etc.).
+            use_fast_math: Enable ``--use_fast_math`` on ``nvcc`` (defaults to ``True``,
+                consistent with ``jit_cache``). Enables fast FP32 transcendentals and
+                ``rsqrtf`` while keeping NaN/Inf latching exact via the IEEE-754 bitwise
+                exponent check ``_is_finite_f32``.
+            warps_per_block: Number of 32-lane warps launched per CUDA threadblock.
+        """
         self._ir = ir
         self._bindings = bindings
         self._cfg = cfg
@@ -229,6 +242,11 @@ class AgentCudaStageBackend:
                     "warps_per_block": self._warps_per_block,
                     "lazy_metrics": bool(ir.lazy_metrics),
                     "reset_plan": self._reset_plan.signature_payload(),
+                    "jdb_range": (
+                        list(ir.motion_ref.joint_default_position_range)
+                        if ir.motion_ref is not None
+                        else [0.0, 0.0]
+                    ),
                     "root_ids": root_ids_tuple,
                 },
                 sort_keys=True,
@@ -634,7 +652,7 @@ class AgentCudaStageBackend:
             and b.encoder_bias is not None
         )
         self._mod.launch_fused_autoreset(
-            reset_mask.view(torch.uint8),
+            reset_mask.contiguous().view(torch.uint8),
             mc._motion_features,
             int(mc._motion_features.stride(0)),
             ts._frame_clip_ends,
@@ -697,9 +715,14 @@ class AgentCudaStageBackend:
             return False
         b = self._bindings
         assert b.env_origins is not None and b.prng_step_counter is not None
+        jdb = (
+            mc.joint_default_bias
+            if getattr(mc, "joint_default_bias", None) is not None
+            else self._dummy_f32
+        )
         self._mod.launch_masked_reset_prep(
-            reset_mask.view(torch.uint8),
-            frames,
+            reset_mask.contiguous().view(torch.uint8),
+            frames.contiguous(),
             mc._motion_features,
             int(mc._motion_features.stride(0)),
             b.env_origins,
@@ -716,6 +739,7 @@ class AgentCudaStageBackend:
             mc._motion_data.body_ang_vel_w,
             mc._body_pos_w,
             mc._command,
+            jdb,
             self._ir.num_envs,
         )
         return True
@@ -754,7 +778,7 @@ class AgentCudaStageBackend:
         gc = b.gait_context
         assert b.encoder_bias is not None and b.prng_step_counter is not None
         self._mod.launch_post_reset_obs(
-            reset_mask.view(torch.uint8),
+            reset_mask.contiguous().view(torch.uint8),
             qpos,
             qvel,
             int(qpos.stride(0)),

@@ -23,7 +23,7 @@ from typing import Any
 import torch
 from torch.utils.cpp_extension import load_inline
 
-CODE_VERSION = "agent_cuda_v2"
+CODE_VERSION = "agent_cuda_v3"
 
 # Process-local module cache to avoid re-invoking load_inline on repeated envs.
 _LOADED_MODULES: dict[str, Any] = {}
@@ -82,7 +82,7 @@ def compile_and_load_cuda_module(
     sm_arch: str,
     cpp_source: str,
     cuda_source: str,
-    use_fast_math: bool = False,
+    use_fast_math: bool = True,
     verbose: bool = False,
 ) -> tuple[Any, Path]:
     """Compile (or reuse cached) CUDA C++ extension module with atomic multi-rank locking.
@@ -93,7 +93,10 @@ def compile_and_load_cuda_module(
         sm_arch: Target architecture such as ``"sm_89"``.
         cpp_source: PyBind11 / C++ launch declaration stub.
         cuda_source: Generated CUDA C++ kernel & launcher definitions.
-        use_fast_math: Whether to enable ``--use_fast_math`` on ``nvcc``.
+        use_fast_math: Whether to enable ``--use_fast_math`` on ``nvcc`` (defaults
+            to ``True`` to match ``AgentCudaStageBackend``). Enables fast FP32
+            transcendentals/``rsqrtf`` while keeping NaN/Inf latching exact via the
+            IEEE-754 bitwise exponent check ``_is_finite_f32``.
         verbose: Pass ``verbose=True`` to ``load_inline``.
 
     Returns:
@@ -210,13 +213,14 @@ def inspect_ptxas_stats(
     cuda_source: str,
     *,
     sm_arch: str | None = None,
-    use_fast_math: bool = False,
+    use_fast_math: bool = True,
 ) -> list[KernelPtxasStats]:
     """Compile device kernels to cubin in a temporary directory and return ``ptxas -v`` stats.
 
     Strips PyTorch C++ host binding wrappers (everything after ``// HOST_BINDINGS_BEGIN``)
     so ``nvcc`` compiles pure device kernels cleanly in < 1 second for closed-loop
-    register/spill tuning.
+    register/spill tuning. Defaults to ``use_fast_math=True`` (consistent with
+    ``AgentCudaStageBackend`` and ``compile_and_load_cuda_module``).
     """
     arch = sm_arch or detect_sm_arch()
     marker = "// HOST_BINDINGS_BEGIN"

@@ -233,6 +233,7 @@ jobs:
               tests/assets
           - name: environments
             paths: >-
+              tests/compiler
               tests/envs
               tests/managers
               tests/tasks

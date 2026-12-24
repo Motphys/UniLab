@@ -63,14 +63,15 @@ def _extract_noise_spec(
     enable_noise: bool,
     width: int,
     next_channel: int,
-) -> tuple[CounterRngSpec, int]:
+) -> tuple[CounterRngSpec, int, bool]:
+    """Extract a scalar counter-PRNG spec, or flag ``unsupported=True`` for opaque fallback."""
     if not enable_corruption or not enable_noise or term_cfg.noise is None:
-        return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel
+        return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel, False
     noise = term_cfg.noise
     op = str(getattr(noise, "operation", "add"))
     if op not in ("add", "scale", "abs"):
-        return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel
-    if isinstance(noise, UniformNoiseCfg):
+        return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel, True
+    if type(noise) is UniformNoiseCfg:
         if isinstance(noise.n_min, (int, float)) and isinstance(noise.n_max, (int, float)):
             return (
                 CounterRngSpec(
@@ -81,8 +82,9 @@ def _extract_noise_spec(
                     operation=cast(Any, op),
                 ),
                 next_channel + width,
+                False,
             )
-    if isinstance(noise, GaussianNoiseCfg):
+    if type(noise) is GaussianNoiseCfg:
         if isinstance(noise.mean, (int, float)) and isinstance(noise.std, (int, float)):
             return (
                 CounterRngSpec(
@@ -93,8 +95,34 @@ def _extract_noise_spec(
                     operation=cast(Any, op),
                 ),
                 next_channel + width,
+                False,
             )
-    return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel
+    # Non-scalar (list/tuple/tensor) or custom NoiseCfg/NoiseModelCfg must NOT
+    # be silently dropped — signal caller to mark the observation term opaque.
+    return CounterRngSpec(channel_offset=next_channel, dist="none"), next_channel, True
+
+
+def _obs_uses_default_robot_entity(otcfg: Any) -> bool:
+    """Return True iff ``asset_cfg`` is absent or targets the default ``'robot'`` entity."""
+    asset_cfg = otcfg.params.get("asset_cfg")
+    if asset_cfg is None:
+        return True
+    return getattr(asset_cfg, "name", "robot") == "robot"
+
+
+def _obs_uses_all_robot_joints(otcfg: Any, num_joints: int) -> bool:
+    """Return True iff ``asset_cfg`` selects every robot joint in canonical order."""
+    if not _obs_uses_default_robot_entity(otcfg):
+        return False
+    asset_cfg = otcfg.params.get("asset_cfg")
+    if asset_cfg is None:
+        return True
+    joint_ids = getattr(asset_cfg, "joint_ids", slice(None))
+    if isinstance(joint_ids, slice):
+        if joint_ids == slice(None):
+            return getattr(asset_cfg, "joint_names", None) is None
+        return _subset_tuple(joint_ids, num_joints) == tuple(range(num_joints))
+    return _subset_tuple(joint_ids, num_joints) == tuple(range(num_joints))
 
 
 @dataclass
@@ -179,6 +207,12 @@ def trace_task_ir(
 
     device = env.device
     num_envs = env.num_envs
+    entity_names = tuple(env.scene.entities.keys())
+    if "robot" not in env.scene.entities or len(entity_names) != 1:
+        raise NotImplementedError(
+            "MDP compiler requires a single-entity 'robot' scene; "
+            f"refusing to compile multi-entity scene entities={entity_names}"
+        )
     robot = env.scene["robot"]
     read_plan = env.scene.read_plan
     if read_plan is None:
@@ -496,15 +530,39 @@ def trace_task_ir(
                 )
             )
         elif isinstance(fn, g1_terms.g1_base_height_below_minimum):
-            term_irs.append(
-                TerminationTermIR(
-                    name=tname,
-                    kind="g1_base_height_below_min",
-                    is_timeout=is_to,
-                    params={"minimum_height": float(fn._minimum_height)},
-                    body_subset=(0,),
-                )
+            root_name = robot.root_body_name
+            root_idx = (
+                tracked_body_names.index(root_name)
+                if root_name and root_name in tracked_body_names
+                else None
             )
+            if root_idx is not None:
+                term_irs.append(
+                    TerminationTermIR(
+                        name=tname,
+                        kind="g1_base_height_below_min",
+                        is_timeout=is_to,
+                        params={"minimum_height": float(fn._minimum_height)},
+                        body_subset=(root_idx,),
+                    )
+                )
+            else:
+                term_irs.append(
+                    TerminationTermIR(
+                        name=tname,
+                        kind="opaque",
+                        is_timeout=is_to,
+                        opaque_term_name=tname,
+                    )
+                )
+                opaque_nodes.append(
+                    OpaqueFallbackNode(
+                        stage=StageKind.POST_STEP_EVAL,
+                        manager="termination_manager",
+                        term_name=tname,
+                        reason=f"root body {root_name!r} missing from tracked bodies {tracked_body_names!r}",
+                    )
+                )
         else:
             term_irs.append(
                 TerminationTermIR(
@@ -868,7 +926,7 @@ def trace_task_ir(
                         env.observation_manager._scale_tensors[id(otcfg)][0]
                     )
 
-            noise_spec, next_prng_channel = _extract_noise_spec(
+            noise_spec, next_prng_channel, noise_unsupported = _extract_noise_spec(
                 otcfg,
                 enable_corruption=bool(gcfg.enable_corruption),
                 enable_noise=enable_noise,
@@ -883,8 +941,17 @@ def trace_task_ir(
             cse_key = f"opaque:{group_name}/{tname}"
             sidx = -1
             cname_param: str | None = None
+            opaque_reason = f"unsupported or temporal observation term {fn!r}"
 
-            if not has_temporal:
+            root_is_body0 = bool(
+                robot.root_body_name
+                and tracked_body_names
+                and tracked_body_names[0] == robot.root_body_name
+            )
+
+            if noise_unsupported:
+                opaque_reason = f"unsupported vector or custom noise config {otcfg.noise!r}"
+            elif not has_temporal:
                 if fn is mdp.generated_commands:
                     cname_param = str(otcfg.params["command_name"])
                     kind = "generated_commands"
@@ -924,14 +991,29 @@ def trace_task_ir(
                     kind = "motion_joint_pos_rel_biased"
                     cse_key = f"motion_joint_pos_rel_biased:{cname_param}"
                 elif fn is mdp.joint_pos_rel:
-                    kind = "joint_pos_rel"
-                    cse_key = "joint_pos_rel"
+                    if _obs_uses_all_robot_joints(otcfg, num_joints):
+                        kind = "joint_pos_rel"
+                        cse_key = "joint_pos_rel"
+                    else:
+                        opaque_reason = f"joint_pos_rel uses non-default asset_cfg {otcfg.params!r}"
                 elif fn is mdp.joint_vel_rel:
-                    kind = "joint_vel_rel"
-                    cse_key = "joint_vel_rel"
+                    if _obs_uses_all_robot_joints(otcfg, num_joints):
+                        kind = "joint_vel_rel"
+                        cse_key = "joint_vel_rel"
+                    else:
+                        opaque_reason = f"joint_vel_rel uses non-default asset_cfg {otcfg.params!r}"
                 elif fn is mdp.last_action:
-                    kind = "last_action"
-                    cse_key = "last_action"
+                    act_name = otcfg.params.get("action_name")
+                    if act_name is None or (
+                        len(env.action_manager.active_terms) == 1
+                        and env.action_manager.active_terms[0] == act_name
+                    ):
+                        kind = "last_action"
+                        cse_key = "last_action"
+                    else:
+                        opaque_reason = (
+                            f"last_action specifies non-full-width action_name={act_name!r}"
+                        )
                 elif isinstance(fn, g1_terms.G1GaitPhase):
                     ctx = fn._context
                     bindings.gait_context = ctx
@@ -943,14 +1025,23 @@ def trace_task_ir(
                     kind = "g1_gait_phase"
                     cse_key = "g1_gait_phase"
                 elif fn is mdp.base_lin_vel:
-                    kind = "base_lin_vel"
-                    cse_key = "base_lin_vel"
+                    if _obs_uses_default_robot_entity(otcfg) and root_is_body0:
+                        kind = "base_lin_vel"
+                        cse_key = "base_lin_vel"
+                    else:
+                        opaque_reason = "base_lin_vel requires default robot root at body 0"
                 elif fn is mdp.base_ang_vel:
-                    kind = "base_ang_vel"
-                    cse_key = "base_ang_vel"
+                    if _obs_uses_default_robot_entity(otcfg) and root_is_body0:
+                        kind = "base_ang_vel"
+                        cse_key = "base_ang_vel"
+                    else:
+                        opaque_reason = "base_ang_vel requires default robot root at body 0"
                 elif fn is mdp.projected_gravity:
-                    kind = "projected_gravity"
-                    cse_key = "projected_gravity"
+                    if _obs_uses_default_robot_entity(otcfg) and root_is_body0:
+                        kind = "projected_gravity"
+                        cse_key = "projected_gravity"
+                    else:
+                        opaque_reason = "projected_gravity requires default robot root at body 0"
 
             if kind == "opaque":
                 opaque_nodes.append(
@@ -958,7 +1049,7 @@ def trace_task_ir(
                         stage=StageKind.POST_STEP_EVAL,
                         manager=f"observation_manager.{group_name}",
                         term_name=tname,
-                        reason=f"unsupported or temporal observation term {fn!r}",
+                        reason=opaque_reason,
                     )
                 )
 

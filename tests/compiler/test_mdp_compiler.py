@@ -728,3 +728,285 @@ def test_p0_3_and_bug2_stock_g1_walk_flat_with_penalty_curriculum_mjwarp() -> No
     finally:
         cmp_env.close()
         ref_env.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. PR #2767 Review Hardening Regression Tests (B3, M3, Minor)
+# ---------------------------------------------------------------------------
+
+
+def test_b3_vector_and_custom_noise_and_param_subsets_fall_back_to_opaque() -> None:
+    """Non-scalar/custom noise, joint subsets, and action_name must become opaque (never dropped)."""
+    from dataclasses import dataclass, replace
+    from types import SimpleNamespace
+
+    from unilab.compiler.tracer import _extract_noise_spec
+    from unilab.managers._noise.noise_cfg import GaussianNoiseCfg, NoiseCfg, UniformNoiseCfg
+
+    @dataclass
+    class _CustomNoiseCfg(NoiseCfg):
+        offset: float = 0.25
+
+        def apply(self, data: torch.Tensor, **kwargs: Any) -> torch.Tensor:
+            del kwargs
+            return data + self.offset
+
+    # 1. Scalar uniform/gaussian accepted
+    spec_u, ch_u, unsup_u = _extract_noise_spec(
+        SimpleNamespace(noise=UniformNoiseCfg(n_min=-0.1, n_max=0.1)),
+        enable_corruption=True,
+        enable_noise=True,
+        width=3,
+        next_channel=1024,
+    )
+    assert not unsup_u and spec_u.dist == "uniform" and ch_u == 1027
+
+    spec_g, ch_g, unsup_g = _extract_noise_spec(
+        SimpleNamespace(noise=GaussianNoiseCfg(mean=0.0, std=0.05)),
+        enable_corruption=True,
+        enable_noise=True,
+        width=4,
+        next_channel=1027,
+    )
+    assert not unsup_g and spec_g.dist == "gaussian" and ch_g == 1031
+
+    # 2. Vector bounds & custom NoiseCfg flagged unsupported -> opaque
+    _, _, unsup_vec = _extract_noise_spec(
+        SimpleNamespace(
+            noise=UniformNoiseCfg(n_min=[-0.1, -0.2, -0.3], n_max=[0.1, 0.2, 0.3])  # type: ignore[arg-type]
+        ),
+        enable_corruption=True,
+        enable_noise=True,
+        width=3,
+        next_channel=1031,
+    )
+    assert unsup_vec is True
+
+    _, _, unsup_custom = _extract_noise_spec(
+        SimpleNamespace(noise=_CustomNoiseCfg()),
+        enable_corruption=True,
+        enable_noise=True,
+        width=3,
+        next_channel=1031,
+    )
+    assert unsup_custom is True
+
+    # 3. Live MuJoCo env: custom noise on obs + joint_pos_rel subset + last_action(action_name)
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    base["compile"] = {"mode": "inductor", "whole_step_cuda_graph": False, "enable_noise": True}
+    base["observations"]["actor"]["enable_corruption"] = True
+    env = make_registry_env("G1MotionTracking", "mujoco", 4, env_cfg_override=base)
+    try:
+        # Inject custom noise on base_lin_vel, joint subset on joint_vel, and action_name on actions
+        om = env.observation_manager
+        om.get_term_cfg("actor", "base_lin_vel").noise = _CustomNoiseCfg(offset=10.0)
+        om.get_term_cfg("actor", "joint_vel").params["asset_cfg"] = SimpleNamespace(
+            name="robot", joint_ids=[0, 1, 2], joint_names=None
+        )
+        om.get_term_cfg("actor", "actions").params["action_name"] = "nonexistent_subset_action"
+
+        raw_ir, _ = trace_task_ir(env, enable_noise=True)
+        actor_group = next(g for g in raw_ir.obs_groups if g.group_name == "actor")
+        by_name = {t.term_name: t for t in actor_group.terms}
+        assert by_name["base_lin_vel"].kind == "opaque"
+        assert by_name["joint_vel"].kind == "opaque"
+        assert by_name["actions"].kind == "opaque"
+
+        # Verify InductorStageBackend._apply_opaque_obs_terms applies custom noise AND latches finite_ok
+        from unilab.compiler.backends.inductor_backend import InductorStageBackend
+
+        # Restore joint_vel/actions params so term callables succeed, keep custom noise on base_lin_vel
+        om.get_term_cfg("actor", "joint_vel").params.pop("asset_cfg", None)
+        om.get_term_cfg("actor", "actions").params.pop("action_name", None)
+        ir2, bindings2 = trace_task_ir(env, enable_noise=True)
+        opt2 = optimize_task_ir(ir2)
+        backend2 = InductorStageBackend(opt2, bindings2, CompileCfg(mode="inductor"))
+        buf = env.rollout_buffers
+        buf.finite_ok.fill_(True)
+        buf.next_obs_actor.zero_()
+        backend2._apply_opaque_obs_terms(
+            buf.next_obs_actor, buf.next_obs_critic, reset_mask=None, finite_ok=buf.finite_ok
+        )
+        blv = next(
+            t
+            for g in opt2.obs_groups
+            if g.group_name == "actor"
+            for t in g.terms
+            if t.term_name == "base_lin_vel"
+        )
+        assert float(buf.next_obs_actor[:, blv.offset : blv.offset + blv.width].mean().item()) > 5.0
+        assert bool(buf.finite_ok.item()) is True
+
+        # Non-finite opaque output must latch finite_ok=False
+        om.get_term_cfg("actor", "base_lin_vel").noise = _CustomNoiseCfg(offset=float("nan"))
+        backend2._apply_opaque_obs_terms(
+            buf.next_obs_actor, buf.next_obs_critic, reset_mask=None, finite_ok=buf.finite_ok
+        )
+        assert bool(buf.finite_ok.item()) is False
+
+        # M3: content_hash() invariant to num_envs, sensitive to semantic fields
+        ir_n4 = replace(opt2, num_envs=4)
+        ir_n2048 = replace(opt2, num_envs=2048)
+        assert ir_n4.content_hash() == ir_n2048.content_hash()
+        ir_diff_vel = replace(
+            opt2,
+            sim_state=replace(
+                opt2.sim_state,
+                direct_kinematics_has_direct_vel=not opt2.sim_state.direct_kinematics_has_direct_vel,
+            ),
+        )
+        assert ir_n4.content_hash() != ir_diff_vel.content_hash()
+        assert opt2.motion_ref is not None
+        ir_diff_jdb = replace(
+            opt2,
+            motion_ref=replace(opt2.motion_ref, joint_default_position_range=(-0.05, 0.05)),
+        )
+        assert ir_n4.content_hash() != ir_diff_jdb.content_hash()
+    finally:
+        env.close()
+
+
+def test_b3_multi_entity_scene_refuses_compilation_fail_closed() -> None:
+    """Multi-entity scenes must fail closed rather than silently ignoring non-'robot' entities."""
+    from types import MappingProxyType
+
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    base["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    env = make_registry_env("G1MotionTracking", "mujoco", 2, env_cfg_override=base)
+    orig_entities = env.scene._entities
+    try:
+        env.scene._entities = MappingProxyType({**orig_entities, "payload": env.scene["robot"]})
+        with pytest.raises(NotImplementedError, match="single-entity 'robot'"):
+            trace_task_ir(env, enable_noise=False)
+    finally:
+        env.scene._entities = orig_entities
+        env.close()
+
+
+def test_b3_prng_domain_separation_and_manual_reset_contract_mujoco() -> None:
+    """Verify Route A/B1/B2 PRNG domain tag isolation & auto_reset=False manual reset enforcement."""
+    from unilab.compiler.backends.triton_emitter import _emit_triton_module_source
+    from unilab.compiler.backends.warp_emitter import _emit_warp_module_source
+    from unilab.compiler.rng import POST_RESET_PRNG_DOMAIN_TAG
+
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    # Re-enable scalar uniform noise on actor group to verify PRNG separation
+    base["observations"]["actor"]["enable_corruption"] = True
+    base["compile"] = {"mode": "inductor", "whole_step_cuda_graph": False, "enable_noise": True}
+    env = make_registry_env("G1MotionTracking", "mujoco", 4, env_cfg_override=base)
+    try:
+        assert env.compiled_runtime is not None
+        ir = env.compiled_runtime.ir
+        rt = env.compiled_runtime
+        buf = env.rollout_buffers
+
+        # Codegen verification: both Triton and Warp post-reset kernels XOR POST_RESET_PRNG_DOMAIN_TAG
+        triton_src = _emit_triton_module_source(ir, 0)
+        warp_src = _emit_warp_module_source(ir, 0)
+        assert f"tl.cast({POST_RESET_PRNG_DOMAIN_TAG}, tl.uint32)" in triton_src
+        assert f"wp.uint32({POST_RESET_PRNG_DOMAIN_TAG})" in warp_src
+
+        # Runtime Route A verification: at the SAME prng_step_counter and identical state,
+        # post_reset_refresh noise MUST differ from post_step_cmd_obs noise!
+        env.reset_in_place()
+        assert rt.bindings.prng_step_counter is not None
+        rt.bindings.prng_step_counter.fill_(7)
+        rt.stage_backend.run_post_reset_refresh(buf, env._all_env_reset_mask)
+        post_reset_obs = buf.obs_actor.clone()
+
+        rt.bindings.prng_step_counter.fill_(7)
+        buf.done.fill_(False)
+        rt.stage_backend.run_post_step_cmd_obs(buf)
+        post_step_obs = buf.next_obs_actor.clone()
+        assert float((post_reset_obs - post_step_obs).abs().max().item()) > 1.0e-4
+
+        # auto_reset=False manual reset enforcement + reset() rollout buffer sync
+        env.set_autoreset(False)
+        env.reset()
+        env._manual_reset_pending.zero_()
+        env._manual_reset_pending[0] = True
+        with pytest.raises(RuntimeError, match="must be reset before step"):
+            env.step(torch.zeros((4, 29), dtype=torch.float32))
+
+        buf.obs_actor[0].fill_(12345.0)
+        env.reset(torch.tensor([0], dtype=torch.int64))
+        assert not bool(env._manual_reset_pending[0].item())
+        assert float(buf.obs_actor[0].abs().max().item()) < 1000.0
+    finally:
+        env.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for standalone graph test")
+def test_b3_standalone_capture_step_counter_and_prng_cuda() -> None:
+    """Standalone first CUDA graph capture must advance step_counter by +1 (not +2), and Triton/Warp post-reset noise must not collide."""
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mjwarp", include_reward_block=True)
+    )
+    base["observations"]["actor"]["enable_corruption"] = True
+    base["compile"] = {
+        "mode": "triton",
+        "whole_step_cuda_graph": True,
+        "cuda_graph_warmup": 1,
+        "enable_noise": True,
+    }
+    env = make_registry_env("G1MotionTracking", "mjwarp", 16, env_cfg_override=base)
+    try:
+        env.reset_in_place()
+        assert env.compiled_runtime is not None
+        rt = env.compiled_runtime
+        buf = env.rollout_buffers
+
+        # Step 1 (warmup): +1
+        s0, c0, sim0 = env.step_counter, env.common_step_counter, env._sim_step_counter
+        env.step(torch.zeros((16, 29), dtype=torch.float32, device=env.device))
+        assert env.step_counter == s0 + 1
+        assert env.common_step_counter == c0 + 1
+        assert env._sim_step_counter == sim0 + env.cfg.sim_substeps
+        assert not rt.step_graph_captured
+
+        # Step 2 (capture + first replay): MUST be +1 (NOT +2!)
+        s1, c1, sim1 = env.step_counter, env.common_step_counter, env._sim_step_counter
+        env.step(torch.zeros((16, 29), dtype=torch.float32, device=env.device))
+        assert rt.step_graph_captured
+        assert env.step_counter == s1 + 1
+        assert env.common_step_counter == c1 + 1
+        assert env._sim_step_counter == sim1 + env.cfg.sim_substeps
+
+        # Step 3 (replay): +1
+        s2, c2, sim2 = env.step_counter, env.common_step_counter, env._sim_step_counter
+        env.step(torch.zeros((16, 29), dtype=torch.float32, device=env.device))
+        assert env.step_counter == s2 + 1
+        assert env.common_step_counter == c2 + 1
+        assert env._sim_step_counter == sim2 + env.cfg.sim_substeps
+
+        # Triton runtime PRNG non-collision between post_reset_refresh and post_step_cmd_obs at same counter
+        assert rt.bindings.prng_step_counter is not None
+        rt.bindings.prng_step_counter.fill_(42)
+        rt.stage_backend.run_post_reset_refresh(buf, env._all_env_reset_mask)
+        pr_obs = buf.obs_actor.clone()
+        rt.bindings.prng_step_counter.fill_(42)
+        buf.done.fill_(False)
+        rt.stage_backend.run_post_step_cmd_obs(buf)
+        ps_obs = buf.next_obs_actor.clone()
+        assert float((pr_obs - ps_obs).abs().max().item()) > 1.0e-4
+    finally:
+        env.close()
+
+
+def test_minor_eager_env_does_not_import_compiler_runtime_at_module_load() -> None:
+    """Importing manager_based_rl_env in a fresh interpreter must not eagerly import compiler.runtime."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, unilab.envs.manager_based_rl_env; "
+        "assert 'unilab.compiler.runtime' not in sys.modules, 'compiler.runtime eagerly imported'"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

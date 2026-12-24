@@ -7,6 +7,7 @@ scripts instead: ``unilab/scripts/train_sac.py``,
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 from contextlib import nullcontext
@@ -209,8 +210,28 @@ def build_offpolicy_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[st
     return apply_env_device_overrides(cfg, base, learner_device=rank_device)
 
 
+def _disable_play_compile(override: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Disable MDP compilation and step CUDA graphs during playback/eval."""
+    if override is None or "compile" not in override:
+        return override
+    out = dict(override)
+    compile_val = out.get("compile")
+    if isinstance(compile_val, dict):
+        updated = dict(compile_val)
+        updated["mode"] = "eager"
+        updated["whole_step_cuda_graph"] = False
+        out["compile"] = updated
+    elif dataclasses.is_dataclass(compile_val) and not isinstance(compile_val, type):
+        out["compile"] = dataclasses.replace(compile_val, mode="eager", whole_step_cuda_graph=False)
+    else:
+        out["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    return out
+
+
 def build_offpolicy_play_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[str, Any] | None:
-    base = _build_offpolicy_play_env_cfg_override(algo_name, cfg, root_dir=Path.cwd())
+    base = _disable_play_compile(
+        _build_offpolicy_play_env_cfg_override(algo_name, cfg, root_dir=Path.cwd())
+    )
     rank = current_dp_rank()
     from unilab.utils.device import get_default_device
 
@@ -373,6 +394,14 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
         algo_name=algo_label,
         num_envs=int(cfg.algo.num_envs),
     )
+    # Validate collector tensor placement before constructing any runner or env
+    # so ADR-0018/ADR-0019 invalid placements (e.g. CUDA learner + cpu carrier)
+    # fail closed on both colocated and double-buffer paths.
+    placement = resolve_collector_tensor_placement(
+        cfg,
+        device=replay_device,
+        algo_name=algo_label,
+    )
     use_colocated_flashsac = algo_name == "flashsac" and bool(
         OmegaConf.select(cfg, "training.colocated_runner", default=True)
     )
@@ -395,11 +424,6 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
 
     import torch
 
-    placement = resolve_collector_tensor_placement(
-        cfg,
-        device=replay_device,
-        algo_name=algo_label,
-    )
     probe_env = env_factory(1, env_cfg_override)
     try:
         probe_state = probe_env.init_state()
@@ -568,9 +592,8 @@ def play_offpolicy(
 
     dp_rank = current_dp_rank()
     device = default_device(torch, rank_local_cuda_device(rank=dp_rank))
-    # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request; adopt the bound
-    # in-process device for the policy and the env override.  CUDA-only
-    # backends also reject a CPU/MPS learner here, before playback constructs.
+    # Bind backend process device before playback construction; CUDA-only
+    # backends reject a CPU/MPS learner here before playback constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
@@ -690,9 +713,7 @@ def main(cfg: DictConfig) -> None:
 
     # Bind before seed initialization and before any rank-local env/probe is
     # materialized.  ``build_runner`` repeats the binding defensively because
-    # it is also a public assembly seam used by tests and custom callers.  A
-    # non-zero Genesis request pins CUDA_VISIBLE_DEVICES here; the bound
-    # in-process device replaces rank_device for the tracker and runner.
+    # it is also a public assembly seam used by tests and custom callers.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), rank_device)
     if bound_device is not None:
         rank_device = bound_device

@@ -57,7 +57,7 @@ def _compose_env_cfg(algo: str, task: str, *, include_reward_block: bool = True)
     assert isinstance(env_cfg, dict)
     if include_reward_block and "reward" in cfg and cfg.reward is not None:
         env_cfg["rewards"] = OmegaConf.to_container(cfg.reward, resolve=True)
-    return env_cfg
+    return cast(dict[str, Any], env_cfg)
 
 
 def _disable_noise_and_dr(env_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -488,7 +488,7 @@ def test_g1_walk_flat_mjwarp_fail_closed_fallback(
         sb = cmp_env.compiled_runtime.stage_backend
         assert isinstance(sb, AgentCudaStageBackend)
         assert sb.is_native_active is False
-        assert "velocity_cmd" in sb.eligibility.reason
+        assert "velocity_cmd" in sb.eligibility.reason or "opaque" in sb.eligibility.reason
         assert any("falling back" in rec.message for rec in caplog.records)
         rep = verify_compiled_vs_reference(
             cmp_env, ref_env, num_steps=4, atol=2.0e-4, check_nan_latch=True
@@ -569,6 +569,21 @@ def test_eligibility_p0_a_clip_wrap_and_direct_vel_fail_closed() -> None:
         res_dvel = check_eligibility(ir_dvel, bindings)
         assert res_dvel.eligible is False
         assert "direct_kinematics_has_direct_vel" in res_dvel.reason
+
+        # (c) Velocity-command tasks fail closed cleanly
+        from unilab.compiler.ir import VelocityCommandRead
+
+        ir_vcmd = replace(
+            ir,
+            velocity_cmd=VelocityCommandRead(
+                command_name="base_velocity",
+                entity_name="robot",
+                planar_dead_zone=0.1,
+            ),
+        )
+        res_vcmd = check_eligibility(ir_vcmd, bindings)
+        assert res_vcmd.eligible is False
+        assert "velocity_cmd" in res_vcmd.reason
     finally:
         env.close()
 
@@ -607,5 +622,150 @@ def test_prng_p0_b_distinct_domain_tags_across_stages() -> None:
         assert not torch.allclose(u_post, u_reset)
         assert not torch.allclose(u_post, u_post_reset)
         assert not torch.allclose(u_reset, u_post_reset)
+    finally:
+        env.close()
+
+
+def test_eligibility_rejects_rocm_hip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Minor 1: ROCm/HIP builds fail closed before codegen/nvcc with a clear reason."""
+    from dataclasses import replace
+
+    base_cfg = _disable_noise_and_dr(_compose_env_cfg("flashsac", "g1_motion_tracking/mujoco"))
+    base_cfg["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    env = _make_env("G1MotionTracking", "mujoco", 4, base_cfg)
+    try:
+        raw_ir, bindings = trace_task_ir(env, enable_noise=False)
+        ir = optimize_task_ir(raw_ir)
+        cuda_like_bindings = replace(bindings, device=torch.device("cuda"))
+
+        monkeypatch.setattr(torch.version, "hip", "6.2.41133", raising=False)
+        res = check_eligibility(ir, cuda_like_bindings)
+        assert res.eligible is False
+        assert "ROCm/HIP" in res.reason
+    finally:
+        env.close()
+
+
+def test_eligibility_rejects_non_contiguous_bound_tensor() -> None:
+    """Minor 2: non-contiguous bound tensors fail closed before kernel compilation."""
+    from dataclasses import replace
+
+    base_cfg = _disable_noise_and_dr(_compose_env_cfg("flashsac", "g1_motion_tracking/mujoco"))
+    base_cfg["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    env = _make_env("G1MotionTracking", "mujoco", 4, base_cfg)
+    try:
+        raw_ir, bindings = trace_task_ir(env, enable_noise=False)
+        ir = optimize_task_ir(raw_ir)
+        cuda_like_bindings = replace(
+            bindings,
+            device=torch.device("cuda"),
+            qpos_view=bindings.qpos_view.contiguous(),
+            qvel_view=bindings.qvel_view.contiguous(),
+        )
+        assert check_eligibility(ir, cuda_like_bindings).eligible is True
+
+        # Non-contiguous qpos_view (strided slice) must fail closed
+        non_contig_qpos = torch.zeros((4, bindings.qpos_view.shape[1] * 2), dtype=torch.float32)[
+            :, ::2
+        ]
+        assert not non_contig_qpos.is_contiguous()
+        res_q = check_eligibility(ir, replace(cuda_like_bindings, qpos_view=non_contig_qpos))
+        assert res_q.eligible is False
+        assert "non-contiguous" in res_q.reason
+        assert "qpos_view" in res_q.reason
+
+        # Non-contiguous encoder_bias must also fail closed
+        assert bindings.encoder_bias is not None
+        non_contig_eb = torch.zeros((4, bindings.encoder_bias.shape[1] * 2), dtype=torch.float32)[
+            :, ::2
+        ]
+        assert not non_contig_eb.is_contiguous()
+        res_eb = check_eligibility(ir, replace(cuda_like_bindings, encoder_bias=non_contig_eb))
+        assert res_eb.eligible is False
+        assert "non-contiguous" in res_eb.reason
+        assert "encoder_bias" in res_eb.reason
+    finally:
+        env.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for agent_cuda tests")
+def test_masked_reset_prep_resamples_joint_default_bias_b3_3(
+    monkeypatch: pytest.MonkeyPatch, agent_cuda_cache_dir: str
+) -> None:
+    """B3-3: cuda_masked_reset_prep_kernel resamples joint_default_bias when reset_plan is ineligible.
+
+    Also verifies the 16-byte alignment fallback on cuda_copy_f32_vec4_kernel.
+    """
+    from unilab.compiler.backends.agent_cuda import eligibility as elig_mod
+    from unilab.compiler.backends.agent_cuda.eligibility import ResetPlan
+
+    full_cfg = _compose_env_cfg("flashsac", "g1_motion_tracking/mjwarp", include_reward_block=True)
+    full_cfg["commands"]["motion"]["params"]["joint_default_position_range"] = [-0.05, 0.05]
+    full_cfg["compile"] = {
+        "mode": "agent_cuda",
+        "whole_step_cuda_graph": False,
+        "cache_dir": agent_cuda_cache_dir,
+    }
+
+    # Force reset_plan.eligible=False so runtime uses cuda_masked_reset_prep_kernel path
+    monkeypatch.setattr(
+        elig_mod,
+        "_analyze_reset_plan",
+        lambda _ir, _b: ResetPlan(eligible=False, reason="forced masked_reset_prep test"),
+    )
+
+    num_envs = 32
+    env = _make_env("G1MotionTracking", "mjwarp", num_envs, full_cfg)
+    try:
+        rt = env.compiled_runtime
+        assert rt is not None
+        sb = rt.stage_backend
+        assert isinstance(sb, AgentCudaStageBackend)
+        assert sb.is_native_active is True
+        assert sb.supports_fused_autoreset is False
+        assert rt.ir.motion_ref is not None
+        assert rt.ir.motion_ref.has_joint_default_bias is True
+        assert rt.ir.motion_ref.joint_default_position_range == (-0.05, 0.05)
+
+        env.reset_in_place()
+        mc = rt.bindings.motion_cmd
+        assert mc is not None and rt.bindings.prng_step_counter is not None
+
+        sentinel = 9.0
+        mc.joint_default_bias.fill_(sentinel)
+        reset_mask = torch.arange(num_envs, device=env.device) % 2 == 0
+        keep_mask = ~reset_mask
+        frames = torch.zeros((num_envs,), dtype=torch.int32, device=env.device)
+
+        handled = sb.run_masked_reset_prep(env.rollout_buffers, reset_mask, frames=frames)
+        assert handled is True
+        torch.cuda.synchronize()
+
+        jdb_reset = mc.joint_default_bias[reset_mask].clone()
+        jdb_keep = mc.joint_default_bias[keep_mask]
+        assert bool((jdb_keep == sentinel).all())
+        assert float(jdb_reset.min().item()) >= -0.05 - 1e-6
+        assert float(jdb_reset.max().item()) <= 0.05 + 1e-6
+        assert float(jdb_reset.std().item()) > 0.01
+
+        # Advance PRNG step counter and confirm fresh independent draw on reset rows
+        rt.bindings.prng_step_counter.add_(1)
+        handled2 = sb.run_masked_reset_prep(env.rollout_buffers, reset_mask, frames=frames)
+        assert handled2 is True
+        torch.cuda.synchronize()
+        jdb_reset2 = mc.joint_default_bias[reset_mask]
+        assert not torch.allclose(jdb_reset, jdb_reset2)
+        assert bool((mc.joint_default_bias[keep_mask] == sentinel).all())
+
+        # Minor 2: verify unaligned (4-byte offset) contiguous float copy uses scalar fallback safely
+        assert sb._mod is not None
+        base_src = torch.arange(1, 130, dtype=torch.float32, device=env.device)
+        base_dst = torch.zeros_like(base_src)
+        unaligned_src = base_src[1:128]  # data_ptr() % 16 == 4, contiguous
+        unaligned_dst = base_dst[1:128]
+        assert unaligned_src.is_contiguous() and (unaligned_src.data_ptr() % 16) != 0
+        sb._mod.launch_copy_f32_vec4(unaligned_src, unaligned_dst)
+        torch.cuda.synchronize()
+        torch.testing.assert_close(unaligned_dst, unaligned_src)
     finally:
         env.close()

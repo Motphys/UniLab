@@ -26,7 +26,11 @@ from unilab.compiler.backends.triton_emitter import (
 )
 from unilab.compiler.config import CompileCfg
 from unilab.compiler.ir import ObsTermIR, TaskIR
-from unilab.compiler.rng import WARP_PRNG_HELPER
+from unilab.compiler.rng import (
+    FLT_MAX_FINITE_BOUND,
+    POST_RESET_PRNG_DOMAIN_TAG,
+    WARP_PRNG_HELPER,
+)
 from unilab.compiler.tracer import CompiledBindings
 
 if TYPE_CHECKING:
@@ -35,7 +39,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-_WARP_MATH_HELPERS = """
+_WARP_MATH_HELPERS = (
+    """
 @wp.func
 def _qmul_wxyz(q1: wp.vec4, q2: wp.vec4) -> wp.vec4:
     return wp.vec4(
@@ -113,10 +118,11 @@ def _bezier_foot_h(phase: float, swing_height: float) -> float:
 
 @wp.func
 def _is_finite_f32(x: float) -> int:
-    if x == x and wp.abs(x) < 3.4028234e38:
-        return 1
-    return 0
 """
+    + f"    if x == x and wp.abs(x) < {FLT_MAX_FINITE_BOUND!r}:\n"
+    + "        return 1\n"
+    + "    return 0\n"
+)
 
 
 def _emit_wp_obs_noise_scale(
@@ -1044,7 +1050,7 @@ def _emit_warp_module_source(ir: TaskIR, seed: int) -> str:
             "    e = wp.tid()",
             "    if mask[e] == wp.uint8(0):",
             "        return",
-            "    step_u32 = wp.uint32(step_ctr[0])",
+            f"    step_u32 = wp.uint32(step_ctr[0]) ^ wp.uint32({POST_RESET_PRNG_DOMAIN_TAG})",
         ]
     )
 

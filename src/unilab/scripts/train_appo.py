@@ -210,9 +210,8 @@ def play_appo(
     print(f"Using device for play: {device}")
 
     playback_cfg = policy_playback_config(cfg)
-    # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request; adopt the bound
-    # in-process device for the policy and the env override.  CUDA-only backends
-    # reject a CPU/MPS learner before playback constructs.
+    # Bind backend process device before playback construction; CUDA-only
+    # backends reject a CPU/MPS learner before playback constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
@@ -307,9 +306,7 @@ def main(cfg: DictConfig) -> None:
 
     learner_device = cfg.training.device or default_device(torch)
 
-    # A non-zero Genesis request pins CUDA_VISIBLE_DEVICES process-wide
-    # (Quadrants only honors the first visible device); the bound in-process
-    # device replaces both the learner and collector device.  CUDA-only backends
+    # Bind backend process device before env construction; CUDA-only backends
     # reject a CPU/MPS learner before training constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), learner_device)
     if bound_device is not None:

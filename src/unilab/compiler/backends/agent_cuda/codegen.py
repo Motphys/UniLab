@@ -1,4 +1,6 @@
-"""Hardware-specialized ``sm_89`` CUDA C++ megakernel synthesizer from ``TaskIR``.
+"""Hardware-specialized ``sm_XX`` CUDA C++ megakernel synthesizer from ``TaskIR``.
+
+Target architecture is selected dynamically via ``detect_sm_arch()``.
 
 Synthesizes four warp-cooperative (1 warp = 32 lanes per environment) CUDA C++
 megakernels tailored statically to a ``TaskIR`` and ``ResetPlan``:
@@ -64,6 +66,26 @@ constexpr uint32_t FULL_MASK = 0xFFFFFFFFu;
 
 __device__ __forceinline__ bool _is_finite_f32(float x) {
     return (__float_as_uint(x) & 0x7F800000u) != 0x7F800000u;
+}
+
+__device__ __forceinline__ float4 _load_f4(const float* __restrict__ base, int idx4) {
+    if ((reinterpret_cast<uintptr_t>(base) & 15u) == 0u) {
+        return reinterpret_cast<const float4*>(base)[idx4];
+    }
+    const float* p = base + idx4 * 4;
+    return make_float4(p[0], p[1], p[2], p[3]);
+}
+
+__device__ __forceinline__ void _store_f4(float* __restrict__ base, int idx4, float4 v) {
+    if ((reinterpret_cast<uintptr_t>(base) & 15u) == 0u) {
+        reinterpret_cast<float4*>(base)[idx4] = v;
+        return;
+    }
+    float* p = base + idx4 * 4;
+    p[0] = v.x;
+    p[1] = v.y;
+    p[2] = v.z;
+    p[3] = v.w;
 }
 
 __device__ __forceinline__ uint32_t _prng_u32(
@@ -327,7 +349,7 @@ def synthesize_cuda_sources(
     common_root_id = tracked_body_root_ids[0] if all_roots_same else -1
 
     lines: list[str] = [
-        "// Auto-synthesized Route C sm_89 CUDA C++ MDP megakernels.",
+        "// Auto-synthesized Route C CUDA C++ MDP megakernels (target arch via detect_sm_arch()).",
         _CUDA_DEVICE_PREAMBLE.strip(),
         "",
         f"static constexpr uint32_t SEED_U32 = {seed_u32}u;",
@@ -489,9 +511,7 @@ def synthesize_cuda_sources(
             out.append(f"{indent}rb_px = xpos_ptr[_b3 + 0];")
             out.append(f"{indent}rb_py = xpos_ptr[_b3 + 1];")
             out.append(f"{indent}rb_pz = xpos_ptr[_b3 + 2];")
-            out.append(
-                f"{indent}const float4 _q4 = reinterpret_cast<const float4*>(xquat_ptr)[_b4_idx];"
-            )
+            out.append(f"{indent}const float4 _q4 = _load_f4(xquat_ptr, _b4_idx);")
             out.append(f"{indent}rb_qw = _q4.x; rb_qx = _q4.y; rb_qy = _q4.z; rb_qz = _q4.w;")
             if load_vel:
                 out.append(f"{indent}const int _b6 = (e * NB_ALL + _bid) * 6;")
@@ -525,9 +545,7 @@ def synthesize_cuda_sources(
             out.append(f"{indent}rb_px = in_bpos_ptr[_b3 + 0];")
             out.append(f"{indent}rb_py = in_bpos_ptr[_b3 + 1];")
             out.append(f"{indent}rb_pz = in_bpos_ptr[_b3 + 2];")
-            out.append(
-                f"{indent}const float4 _q4 = reinterpret_cast<const float4*>(in_bquat_ptr)[_b4_idx];"
-            )
+            out.append(f"{indent}const float4 _q4 = _load_f4(in_bquat_ptr, _b4_idx);")
             out.append(f"{indent}rb_qw = _q4.x; rb_qx = _q4.y; rb_qy = _q4.z; rb_qz = _q4.w;")
             if load_vel:
                 out.append(f"{indent}rb_vx = in_blin_ptr[_b3 + 0];")
@@ -543,7 +561,7 @@ def synthesize_cuda_sources(
             out.append(f"{indent}rb_pos_out_ptr[_so3 + 1] = rb_py;")
             out.append(f"{indent}rb_pos_out_ptr[_so3 + 2] = rb_pz;")
             out.append(
-                f"{indent}reinterpret_cast<float4*>(rb_quat_out_ptr)[_so4_idx] = make_float4(rb_qw, rb_qx, rb_qy, rb_qz);"
+                f"{indent}_store_f4(rb_quat_out_ptr, _so4_idx, make_float4(rb_qw, rb_qx, rb_qy, rb_qz));"
             )
             if load_vel:
                 out.append(f"{indent}rb_lin_out_ptr[_so3 + 0] = rb_vx;")
@@ -697,7 +715,7 @@ def synthesize_cuda_sources(
                     "        const float _dpy = m_bpos_rel_ptr[_o3 + 1] - rb_py;",
                     "        dpz_rel = m_bpos_rel_ptr[_o3 + 2] - rb_pz;",
                     "        bpos_sq = _dpx * _dpx + _dpy * _dpy + dpz_rel * dpz_rel;",
-                    "        const float4 _rq = reinterpret_cast<const float4*>(m_bquat_rel_ptr)[_o4_idx];",
+                    "        const float4 _rq = _load_f4(m_bquat_rel_ptr, _o4_idx);",
                     "        bori_sq = _qerr_sq(_rq.x, _rq.y, _rq.z, _rq.w, rb_qw, rb_qx, rb_qy, rb_qz);",
                     "        // OLD global body lin/ang vel errors",
                     "        const float _dvx = m_blin_w_ptr[_o3 + 0] - rb_vx;",
@@ -714,7 +732,7 @@ def synthesize_cuda_sources(
                     "            const float _adz = m_bpos_w_ptr[_o3 + 2] - rb_pz;",
                     "            anchor_pos_sq = _adx * _adx + _ady * _ady + _adz * _adz;",
                     "            anchor_dz = fabsf(_adz);",
-                    "            const float4 _mq = reinterpret_cast<const float4*>(m_bquat_w_ptr)[_o4_idx];",
+                    "            const float4 _mq = _load_f4(m_bquat_w_ptr, _o4_idx);",
                     "            anchor_ori_sq = _qerr_sq(_mq.x, _mq.y, _mq.z, _mq.w, rb_qw, rb_qx, rb_qy, rb_qz);",
                     "            const float _mz = 2.0f * (_mq.y * _mq.y + _mq.z * _mq.z) - 1.0f;",
                     "            const float _rz = 2.0f * (rb_qx * rb_qx + rb_qy * rb_qy) - 1.0f;",
@@ -802,7 +820,7 @@ def synthesize_cuda_sources(
                     "        const float _dpy = m_bpos_rel_ptr[_o3 + 1] - rb_py;",
                     "        const float _dpz = m_bpos_rel_ptr[_o3 + 2] - rb_pz;",
                     "        const float _bpos_sq = _dpx * _dpx + _dpy * _dpy + _dpz * _dpz;",
-                    "        const float4 _rq = reinterpret_cast<const float4*>(m_bquat_rel_ptr)[_o4_idx];",
+                    "        const float4 _rq = _load_f4(m_bquat_rel_ptr, _o4_idx);",
                     "        const float _bori_sq = _qerr_sq(_rq.x, _rq.y, _rq.z, _rq.w, rb_qw, rb_qx, rb_qy, rb_qz);",
                     "        const float _dvx = m_blin_w_ptr[_o3 + 0] - rb_vx;",
                     "        const float _dvy = m_blin_w_ptr[_o3 + 1] - rb_vy;",
@@ -852,7 +870,7 @@ def synthesize_cuda_sources(
                     "            const float _adz = m_bpos_w_ptr[_o3 + 2] - rb_pz;",
                     "            anchor_pos_sq = _adx * _adx + _ady * _ady + _adz * _adz;",
                     "            anchor_dz = fabsf(_adz);",
-                    "            const float4 _mq = reinterpret_cast<const float4*>(m_bquat_w_ptr)[_o4_idx];",
+                    "            const float4 _mq = _load_f4(m_bquat_w_ptr, _o4_idx);",
                     "            anchor_ori_sq = _qerr_sq(_mq.x, _mq.y, _mq.z, _mq.w, rb_qw, rb_qx, rb_qy, rb_qz);",
                     "            const float _mz = 2.0f * (_mq.y * _mq.y + _mq.z * _mq.z) - 1.0f;",
                     "            const float _rz = 2.0f * (rb_qx * rb_qx + rb_qy * rb_qy) - 1.0f;",
@@ -1389,7 +1407,7 @@ def synthesize_cuda_sources(
                     "        m_bpos_w_ptr[_o3 + 0] = bpx + ox;",
                     "        m_bpos_w_ptr[_o3 + 1] = bpy + oy;",
                     "        m_bpos_w_ptr[_o3 + 2] = bpz + oz;",
-                    "        reinterpret_cast<float4*>(m_bquat_w_ptr)[_o4_idx] = make_float4(bqw, bqx, bqy, bqz);",
+                    "        _store_f4(m_bquat_w_ptr, _o4_idx, make_float4(bqw, bqx, bqy, bqz));",
                     "        m_blin_w_ptr[_o3 + 0] = blx;",
                     "        m_blin_w_ptr[_o3 + 1] = bly;",
                     "        m_blin_w_ptr[_o3 + 2] = blz;",
@@ -1483,7 +1501,7 @@ def synthesize_cuda_sources(
                     "        const int _o6 = (e * NB_TRK + lane) * 6;",
                     "        float rqw, rqx, rqy, rqz;",
                     "        _qmul(dw, 0.0f, 0.0f, dz, bqw, bqx, bqy, bqz, rqw, rqx, rqy, rqz);",
-                    "        reinterpret_cast<float4*>(m_bquat_rel_ptr)[_o4_idx] = make_float4(rqw, rqx, rqy, rqz);",
+                    "        _store_f4(m_bquat_rel_ptr, _o4_idx, make_float4(rqw, rqx, rqy, rqz));",
                     "        float rx, ry, rz;",
                     "        _qapply(dw, 0.0f, 0.0f, dz, bpx - mapx, bpy - mapy, bpz - mapz, rx, ry, rz);",
                     "        m_bpos_rel_ptr[_o3 + 0] = rx + rapx;",
@@ -1567,7 +1585,7 @@ def synthesize_cuda_sources(
                     "        const int _a3 = (e * NB_TRK + ANCHOR_IDX) * 3;",
                     "        const int _a4 = e * NB_TRK + ANCHOR_IDX;",
                     "        rapx = rb_pos_out_ptr[_a3 + 0]; rapy = rb_pos_out_ptr[_a3 + 1]; rapz = rb_pos_out_ptr[_a3 + 2];",
-                    "        const float4 _raq = reinterpret_cast<const float4*>(rb_quat_out_ptr)[_a4];",
+                    "        const float4 _raq = _load_f4(rb_quat_out_ptr, _a4);",
                     "        raqw = _raq.x; raqx = _raq.y; raqy = _raq.z; raqz = _raq.w;",
                     f"        mapx = __ldg(feat_row + {v_end} + ANCHOR_IDX * 3 + 0);",
                     f"        mapy = __ldg(feat_row + {v_end} + ANCHOR_IDX * 3 + 1);",
@@ -1639,7 +1657,7 @@ def synthesize_cuda_sources(
                     f"        const float bqz = __ldg(feat_row + {bp_end} + b * 4 + 3);",
                     "        m_bpos_loc_ptr[_o3 + 0] = bpx; m_bpos_loc_ptr[_o3 + 1] = bpy; m_bpos_loc_ptr[_o3 + 2] = bpz;",
                     "        m_bpos_w_ptr[_o3 + 0] = bpx + ox; m_bpos_w_ptr[_o3 + 1] = bpy + oy; m_bpos_w_ptr[_o3 + 2] = bpz + oz;",
-                    "        reinterpret_cast<float4*>(m_bquat_w_ptr)[_o4_idx] = make_float4(bqw, bqx, bqy, bqz);",
+                    "        _store_f4(m_bquat_w_ptr, _o4_idx, make_float4(bqw, bqx, bqy, bqz));",
                     f"        m_blin_w_ptr[_o3 + 0] = __ldg(feat_row + {bq_end} + b * 3 + 0);",
                     f"        m_blin_w_ptr[_o3 + 1] = __ldg(feat_row + {bq_end} + b * 3 + 1);",
                     f"        m_blin_w_ptr[_o3 + 2] = __ldg(feat_row + {bq_end} + b * 3 + 2);",
@@ -1648,7 +1666,7 @@ def synthesize_cuda_sources(
                     f"        m_bang_w_ptr[_o3 + 2] = __ldg(feat_row + {bl_end} + b * 3 + 2);",
                     "        float rqw, rqx, rqy, rqz;",
                     "        _qmul(dw, 0.0f, 0.0f, dz, bqw, bqx, bqy, bqz, rqw, rqx, rqy, rqz);",
-                    "        reinterpret_cast<float4*>(m_bquat_rel_ptr)[_o4_idx] = make_float4(rqw, rqx, rqy, rqz);",
+                    "        _store_f4(m_bquat_rel_ptr, _o4_idx, make_float4(rqw, rqx, rqy, rqz));",
                     "        float rx, ry, rz;",
                     "        _qapply(dw, 0.0f, 0.0f, dz, bpx - mapx, bpy - mapy, bpz - mapz, rx, ry, rz);",
                     "        m_bpos_rel_ptr[_o3 + 0] = rx + rapx; m_bpos_rel_ptr[_o3 + 1] = ry + rapy; m_bpos_rel_ptr[_o3 + 2] = bpz;",
@@ -1656,7 +1674,7 @@ def synthesize_cuda_sources(
                     "        float pbx, pby, pbz;",
                     "        _qapply_inv(raqw, raqx, raqy, raqz, _cbpx - rapx, _cbpy - rapy, _cbpz - rapz, pbx, pby, pbz);",
                     "        m_rbpos_b_ptr[_o3 + 0] = pbx; m_rbpos_b_ptr[_o3 + 1] = pby; m_rbpos_b_ptr[_o3 + 2] = pbz;",
-                    "        const float4 _cbq = reinterpret_cast<const float4*>(rb_quat_out_ptr)[_o4_idx];",
+                    "        const float4 _cbq = _load_f4(rb_quat_out_ptr, _o4_idx);",
                     "        float oqw, oqx, oqy, oqz, r0, r1, r2, r3, r4, r5;",
                     "        _qmul(raqw, -raqx, -raqy, -raqz, _cbq.x, _cbq.y, _cbq.z, _cbq.w, oqw, oqx, oqy, oqz);",
                     "        _qrot6(oqw, oqx, oqy, oqz, r0, r1, r2, r3, r4, r5);",
@@ -2156,7 +2174,7 @@ def synthesize_cuda_sources(
                 "        m_bpos_w_ptr[_o3 + 0] = _px + ox;",
                 "        m_bpos_w_ptr[_o3 + 1] = _py + oy;",
                 "        m_bpos_w_ptr[_o3 + 2] = _pz + oz;",
-                "        reinterpret_cast<float4*>(m_bquat_w_ptr)[_o4_idx] = make_float4(_qw, _qx, _qy, _qz);",
+                "        _store_f4(m_bquat_w_ptr, _o4_idx, make_float4(_qw, _qx, _qy, _qz));",
                 "        m_blin_w_ptr[_o3 + 0] = _lx;",
                 "        m_blin_w_ptr[_o3 + 1] = _ly;",
                 "        m_blin_w_ptr[_o3 + 2] = _lz;",
@@ -2337,6 +2355,7 @@ def synthesize_cuda_sources(
         v_lo = mref.velocity_range_min
         v_hi = mref.velocity_range_max
         j_lo, j_hi = mref.joint_pos_range
+        jdb_lo, jdb_hi = mref.joint_default_position_range
         lines.extend(
             [
                 f"__global__ __launch_bounds__({block_threads}, 4)",
@@ -2358,6 +2377,7 @@ def synthesize_cuda_sources(
                 "    float* __restrict__ m_bang_w_ptr,",
                 "    float* __restrict__ m_bpos_w_ptr,",
                 "    float* __restrict__ m_cmd_ptr,",
+                "    float* __restrict__ jdb_ptr,",
                 "    int N",
                 ") {",
                 "    const int warp_id = threadIdx.x >> 5;",
@@ -2382,6 +2402,15 @@ def synthesize_cuda_sources(
                 "        const float _hi = __ldg(soft_lim_ptr + j * 2 + 1);",
                 "        jpos_out_ptr[e * NJ + j] = fminf(fmaxf(_jp + _jn, _lo), _hi);",
                 "        jvel_out_ptr[e * NJ + j] = _jv;",
+            ]
+        )
+        if mref.has_joint_default_bias:
+            lines.append(
+                f"        jdb_ptr[e * NJ + j] = _prng_uniform(SEED_U32, step_u32, eu, "
+                f"512u + static_cast<uint32_t>(j), {_f32(jdb_lo)}, {_f32(jdb_hi)});"
+            )
+        lines.extend(
+            [
                 "    }",
                 "    float ox = 0.0f, oy = 0.0f, oz = 0.0f;",
                 "    if (lane == 0) {",
@@ -2411,7 +2440,7 @@ def synthesize_cuda_sources(
                 f"        const float _az = __ldg(feat_row + {bl_end} + b * 3 + 2);",
                 "        m_bpos_loc_ptr[_o3 + 0] = _px; m_bpos_loc_ptr[_o3 + 1] = _py; m_bpos_loc_ptr[_o3 + 2] = _pz;",
                 "        m_bpos_w_ptr[_o3 + 0] = _px + ox; m_bpos_w_ptr[_o3 + 1] = _py + oy; m_bpos_w_ptr[_o3 + 2] = _pz + oz;",
-                "        reinterpret_cast<float4*>(m_bquat_w_ptr)[_o4_idx] = make_float4(_qw, _qx, _qy, _qz);",
+                "        _store_f4(m_bquat_w_ptr, _o4_idx, make_float4(_qw, _qx, _qy, _qz));",
                 "        m_blin_w_ptr[_o3 + 0] = _lx; m_blin_w_ptr[_o3 + 1] = _ly; m_blin_w_ptr[_o3 + 2] = _lz;",
                 "        m_bang_w_ptr[_o3 + 0] = _ax; m_bang_w_ptr[_o3 + 1] = _ay; m_bang_w_ptr[_o3 + 2] = _az;",
                 "        if (b == 0) {",
@@ -2559,7 +2588,7 @@ def synthesize_cuda_sources(
                     "        bpx = m_bpos_loc_ptr[_o3 + 0];",
                     "        bpy = m_bpos_loc_ptr[_o3 + 1];",
                     "        bpz = m_bpos_loc_ptr[_o3 + 2];",
-                    "        const float4 _mq = reinterpret_cast<const float4*>(m_bquat_w_ptr)[_o4_idx];",
+                    "        const float4 _mq = _load_f4(m_bquat_w_ptr, _o4_idx);",
                     "        bqw = _mq.x; bqx = _mq.y; bqy = _mq.z; bqz = _mq.w;",
                     "    }",
                     "    const float rapx = __shfl_sync(FULL_MASK, rb_px, ANCHOR_IDX);",
@@ -2651,7 +2680,7 @@ def synthesize_cuda_sources(
                     "        const int _o6 = (e * NB_TRK + lane) * 6;",
                     "        float rqw, rqx, rqy, rqz;",
                     "        _qmul(dw, 0.0f, 0.0f, dz, bqw, bqx, bqy, bqz, rqw, rqx, rqy, rqz);",
-                    "        reinterpret_cast<float4*>(m_bquat_rel_ptr)[_o4_idx] = make_float4(rqw, rqx, rqy, rqz);",
+                    "        _store_f4(m_bquat_rel_ptr, _o4_idx, make_float4(rqw, rqx, rqy, rqz));",
                     "        float rx, ry, rz;",
                     "        _qapply(dw, 0.0f, 0.0f, dz, bpx - mapx, bpy - mapy, bpz - mapz, rx, ry, rz);",
                     "        m_bpos_rel_ptr[_o3 + 0] = rx + rapx;",
@@ -2744,11 +2773,11 @@ def synthesize_cuda_sources(
                     "        const int _a3 = (e * NB_TRK + ANCHOR_IDX) * 3;",
                     "        const int _a4 = e * NB_TRK + ANCHOR_IDX;",
                     "        rapx = rb_pos_out_ptr[_a3 + 0]; rapy = rb_pos_out_ptr[_a3 + 1]; rapz = rb_pos_out_ptr[_a3 + 2];",
-                    "        const float4 _raq = reinterpret_cast<const float4*>(rb_quat_out_ptr)[_a4];",
+                    "        const float4 _raq = _load_f4(rb_quat_out_ptr, _a4);",
                     "        raqw = _raq.x; raqx = _raq.y; raqy = _raq.z; raqz = _raq.w;",
                     "        mapx = m_bpos_loc_ptr[_a3 + 0]; mapy = m_bpos_loc_ptr[_a3 + 1]; mapz = m_bpos_loc_ptr[_a3 + 2];",
                     "        const float mwpx = m_bpos_w_ptr[_a3 + 0], mwpy = m_bpos_w_ptr[_a3 + 1], mwpz = m_bpos_w_ptr[_a3 + 2];",
-                    "        const float4 _maq = reinterpret_cast<const float4*>(m_bquat_w_ptr)[_a4];",
+                    "        const float4 _maq = _load_f4(m_bquat_w_ptr, _a4);",
                     "        float yw, yx, yy, yz;",
                     "        _qmul(raqw, raqx, raqy, raqz, _maq.x, -_maq.y, -_maq.z, -_maq.w, yw, yx, yy, yz);",
                     "        const float yaw = atan2f(2.0f * (yw * yz + yx * yy), 1.0f - 2.0f * (yy * yy + yz * yz));",
@@ -2804,10 +2833,10 @@ def synthesize_cuda_sources(
                     "        const int _o4_idx = e * NB_TRK + b;",
                     "        const int _o6 = (e * NB_TRK + b) * 6;",
                     "        const float bpx = m_bpos_loc_ptr[_o3 + 0], bpy = m_bpos_loc_ptr[_o3 + 1], bpz = m_bpos_loc_ptr[_o3 + 2];",
-                    "        const float4 _bq = reinterpret_cast<const float4*>(m_bquat_w_ptr)[_o4_idx];",
+                    "        const float4 _bq = _load_f4(m_bquat_w_ptr, _o4_idx);",
                     "        float rqw, rqx, rqy, rqz;",
                     "        _qmul(dw, 0.0f, 0.0f, dz, _bq.x, _bq.y, _bq.z, _bq.w, rqw, rqx, rqy, rqz);",
-                    "        reinterpret_cast<float4*>(m_bquat_rel_ptr)[_o4_idx] = make_float4(rqw, rqx, rqy, rqz);",
+                    "        _store_f4(m_bquat_rel_ptr, _o4_idx, make_float4(rqw, rqx, rqy, rqz));",
                     "        float rx, ry, rz;",
                     "        _qapply(dw, 0.0f, 0.0f, dz, bpx - mapx, bpy - mapy, bpz - mapz, rx, ry, rz);",
                     "        m_bpos_rel_ptr[_o3 + 0] = rx + rapx; m_bpos_rel_ptr[_o3 + 1] = ry + rapy; m_bpos_rel_ptr[_o3 + 2] = bpz;",
@@ -2815,7 +2844,7 @@ def synthesize_cuda_sources(
                     "        float pbx, pby, pbz;",
                     "        _qapply_inv(raqw, raqx, raqy, raqz, _cbpx - rapx, _cbpy - rapy, _cbpz - rapz, pbx, pby, pbz);",
                     "        m_rbpos_b_ptr[_o3 + 0] = pbx; m_rbpos_b_ptr[_o3 + 1] = pby; m_rbpos_b_ptr[_o3 + 2] = pbz;",
-                    "        const float4 _cbq = reinterpret_cast<const float4*>(rb_quat_out_ptr)[_o4_idx];",
+                    "        const float4 _cbq = _load_f4(rb_quat_out_ptr, _o4_idx);",
                     "        float oqw, oqx, oqy, oqz, r0, r1, r2, r3, r4, r5;",
                     "        _qmul(raqw, -raqx, -raqy, -raqz, _cbq.x, _cbq.y, _cbq.z, _cbq.w, oqw, oqx, oqy, oqz);",
                     "        _qrot6(oqw, oqx, oqy, oqz, r0, r1, r2, r3, r4, r5);",
@@ -2909,13 +2938,23 @@ def synthesize_cuda_sources(
             "    int total_elems",
             ") {",
             "    const int tid = blockIdx.x * blockDim.x + threadIdx.x;",
-            "    const int vec_n = total_elems >> 2;",
-            "    if (tid < vec_n) {",
-            "        reinterpret_cast<float4*>(dst)[tid] = reinterpret_cast<const float4*>(src)[tid];",
-            "    }",
-            "    const int tail_base = vec_n << 2;",
-            "    if (tid < total_elems - tail_base) {",
-            "        dst[tail_base + tid] = src[tail_base + tid];",
+            "    const bool aligned16 =",
+            "        ((reinterpret_cast<uintptr_t>(src) & 15u) == 0u) &&",
+            "        ((reinterpret_cast<uintptr_t>(dst) & 15u) == 0u);",
+            "    if (aligned16) {",
+            "        const int vec_n = total_elems >> 2;",
+            "        if (tid < vec_n) {",
+            "            reinterpret_cast<float4*>(dst)[tid] = reinterpret_cast<const float4*>(src)[tid];",
+            "        }",
+            "        const int tail_base = vec_n << 2;",
+            "        if (tid < total_elems - tail_base) {",
+            "            dst[tail_base + tid] = src[tail_base + tid];",
+            "        }",
+            "    } else {",
+            "        const int stride = gridDim.x * blockDim.x;",
+            "        for (int i = tid; i < total_elems; i += stride) {",
+            "            dst[i] = src[i];",
+            "        }",
             "    }",
             "}",
             "",
@@ -2931,6 +2970,17 @@ def synthesize_cuda_sources(
             "#include <torch/extension.h>",
             "#include <ATen/cuda/CUDAContext.h>",
             "",
+            "static inline void _check_contig(const torch::Tensor& t, const char* name) {",
+            '    TORCH_CHECK(t.is_contiguous(), "agent_cuda expected contiguous tensor for ", name);',
+            "}",
+            "",
+            "static inline void _check_inner_contig(const torch::Tensor& t, const char* name) {",
+            "    TORCH_CHECK(",
+            "        t.dim() == 0 || t.stride(t.dim() - 1) == 1,",
+            '        "agent_cuda expected unit inner stride for ", name',
+            "    );",
+            "}",
+            "",
             "void launch_action_process(",
             "    torch::Tensor action, torch::Tensor prev_prev, torch::Tensor prev, torch::Tensor cur,",
             "    torch::Tensor term_raw, torch::Tensor term_prev_raw, torch::Tensor term_proc,",
@@ -2938,6 +2988,9 @@ def synthesize_cuda_sources(
             "    torch::Tensor encoder_bias, torch::Tensor jdb, torch::Tensor ctrl,",
             "    torch::Tensor finite_ok, int64_t N",
             ") {",
+            '    _check_contig(action, "action");',
+            '    _check_contig(ctrl, "ctrl");',
+            '    _check_contig(finite_ok, "finite_ok");',
             "    auto stream = at::cuda::getCurrentCUDAStream();",
             "    const int grid = static_cast<int>((N + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);",
             "    cuda_action_process_kernel<<<grid, BLOCK_THREADS, 0, stream>>>(",
@@ -2981,6 +3034,19 @@ def synthesize_cuda_sources(
             "    int64_t N, int64_t NB_ALL, int64_t num_frames, int64_t bin_count,",
             "    double adaptive_alpha, int64_t do_adaptive",
             ") {",
+            '    _check_inner_contig(qpos, "qpos");',
+            '    _check_inner_contig(qvel, "qvel");',
+            '    _check_inner_contig(sensors, "sensors");',
+            '    _check_inner_contig(m_feat, "m_feat");',
+            '    _check_contig(term_out, "term_out");',
+            '    _check_contig(trunc_out, "trunc_out");',
+            '    _check_contig(done_out, "done_out");',
+            '    _check_contig(rew_out, "rew_out");',
+            '    _check_contig(finite_ok, "finite_ok");',
+            '    _check_contig(next_actor, "next_actor");',
+            '    _check_contig(next_critic, "next_critic");',
+            '    _check_contig(obs_actor, "obs_actor");',
+            '    _check_contig(obs_critic, "obs_critic");',
             "    auto stream = at::cuda::getCurrentCUDAStream();",
             "    const int grid = static_cast<int>((N + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);",
             "    cuda_post_step_mega_kernel<<<grid, BLOCK_THREADS, 0, stream>>>(",
@@ -3056,6 +3122,10 @@ def synthesize_cuda_sources(
                 "    torch::Tensor term_raw, torch::Tensor term_prev_raw,",
                 "    int64_t N",
                 ") {",
+                '    _check_contig(reset_mask, "reset_mask");',
+                '    _check_inner_contig(m_feat, "m_feat");',
+                '    _check_contig(reset_qpos, "reset_qpos");',
+                '    _check_contig(reset_qvel, "reset_qvel");',
                 "    auto stream = at::cuda::getCurrentCUDAStream();",
             ]
         )
@@ -3107,8 +3177,12 @@ def synthesize_cuda_sources(
                 "    torch::Tensor jpos_out, torch::Tensor jvel_out, torch::Tensor root_out,",
                 "    torch::Tensor m_jpos, torch::Tensor m_jvel, torch::Tensor m_bpos_loc,",
                 "    torch::Tensor m_bquat_w, torch::Tensor m_blin_w, torch::Tensor m_bang_w,",
-                "    torch::Tensor m_bpos_w, torch::Tensor m_cmd, int64_t N",
+                "    torch::Tensor m_bpos_w, torch::Tensor m_cmd, torch::Tensor jdb, int64_t N",
                 ") {",
+                '    _check_contig(mask, "mask");',
+                '    _check_contig(frames, "frames");',
+                '    _check_inner_contig(m_feat, "m_feat");',
+                '    _check_contig(jdb, "jdb");',
                 "    auto stream = at::cuda::getCurrentCUDAStream();",
                 "    const int grid = static_cast<int>((N + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);",
                 "    cuda_masked_reset_prep_kernel<<<grid, BLOCK_THREADS, 0, stream>>>(",
@@ -3118,7 +3192,7 @@ def synthesize_cuda_sources(
                 "        jpos_out.data_ptr<float>(), jvel_out.data_ptr<float>(), root_out.data_ptr<float>(),",
                 "        m_jpos.data_ptr<float>(), m_jvel.data_ptr<float>(), m_bpos_loc.data_ptr<float>(),",
                 "        m_bquat_w.data_ptr<float>(), m_blin_w.data_ptr<float>(), m_bang_w.data_ptr<float>(),",
-                "        m_bpos_w.data_ptr<float>(), m_cmd.data_ptr<float>(), static_cast<int>(N)",
+                "        m_bpos_w.data_ptr<float>(), m_cmd.data_ptr<float>(), jdb.data_ptr<float>(), static_cast<int>(N)",
                 "    );",
                 "}",
                 "",
@@ -3144,6 +3218,13 @@ def synthesize_cuda_sources(
             "    torch::Tensor vel_cmd, torch::Tensor gait_phase,",
             "    int64_t N, int64_t NB_ALL",
             ") {",
+            '    _check_contig(mask, "mask");',
+            '    _check_inner_contig(qpos, "qpos");',
+            '    _check_inner_contig(qvel, "qvel");',
+            '    _check_inner_contig(sensors, "sensors");',
+            '    _check_contig(obs_actor, "obs_actor");',
+            '    _check_contig(obs_critic, "obs_critic");',
+            '    _check_contig(finite_ok, "finite_ok");',
             "    auto stream = at::cuda::getCurrentCUDAStream();",
             "    const int grid = static_cast<int>((N + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);",
             "    cuda_post_reset_obs_mega_kernel<<<grid, BLOCK_THREADS, 0, stream>>>(",
@@ -3171,6 +3252,9 @@ def synthesize_cuda_sources(
             "}",
             "",
             "void launch_copy_f32_vec4(torch::Tensor src, torch::Tensor dst) {",
+            '    _check_contig(src, "src");',
+            '    _check_contig(dst, "dst");',
+            '    TORCH_CHECK(src.numel() == dst.numel(), "agent_cuda copy size mismatch");',
             "    auto stream = at::cuda::getCurrentCUDAStream();",
             "    const int total = static_cast<int>(src.numel());",
             "    const int vec_n = total >> 2;",
@@ -3266,7 +3350,7 @@ def synthesize_cuda_sources(
                 "    torch::Tensor, torch::Tensor, torch::Tensor,",
                 "    torch::Tensor, torch::Tensor, torch::Tensor,",
                 "    torch::Tensor, torch::Tensor, torch::Tensor,",
-                "    torch::Tensor, torch::Tensor, int64_t);",
+                "    torch::Tensor, torch::Tensor, torch::Tensor, int64_t);",
             ]
         )
 

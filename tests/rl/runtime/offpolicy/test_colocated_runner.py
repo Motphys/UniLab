@@ -420,6 +420,18 @@ def test_colocated_runner_dp_order_disables_dual_stream_and_guards_hooks(tmp_pat
                 log_dir=str(tmp_path),
                 on_checkpoint=lambda _it, _path: True,
             )
+        with pytest.raises(ValueError, match="not supported with dp_sync"):
+            runner.learn(
+                max_iterations=2,
+                log_dir=str(tmp_path),
+                should_stop=lambda _it: True,
+            )
+        with pytest.raises(ValueError, match="not supported with dp_sync"):
+            runner.learn(
+                max_iterations=2,
+                log_dir=str(tmp_path),
+                start_collector_before_prepare=True,
+            )
     finally:
         runner.close()
     assert dp_sync.closed is True
@@ -536,3 +548,533 @@ def test_colocated_runner_host_bridge_legacy_env(tmp_path: Path) -> None:
     finally:
         runner.close()
     assert env.closed is True
+
+
+def test_colocated_runner_obs_normalization_host_bridge_normalizes_actor_and_stores_raw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B2-1: HOST_BRIDGE passes obs_normalizer(obs, update=False) to actor while replay stores raw obs."""
+    env = _FakeCompiledEnv(
+        num_envs=8, obs_dim=6, critic_dim=10, act_dim=3, device="cpu", graph_capable=False
+    )
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device="cpu",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=7,
+        obs_normalization=True,
+        use_compile=False,
+    )
+    # Seed distinct non-trivial normalization stats before rollout begins.
+    with torch.no_grad():
+        learner.obs_normalizer._mean.fill_(10.0)  # type: ignore[union-attr]
+        learner.obs_normalizer._std.fill_(2.0)  # type: ignore[union-attr]
+        learner.obs_normalizer.count.fill_(100)  # type: ignore[union-attr]
+
+    seen_actor_inputs: list[torch.Tensor] = []
+    seen_replay_raw: list[torch.Tensor] = []
+
+    orig_build_copy = learner.actor.build_rollout_copy
+
+    def _wrapped_build_copy(*args: Any, **kwargs: Any) -> Any:
+        copy_actor = orig_build_copy(*args, **kwargs)
+        orig_explore = copy_actor.explore_in_place
+
+        def _spy_explore(obs: torch.Tensor, out_action: torch.Tensor, **ek: Any) -> None:
+            seen_actor_inputs.append(obs.detach().clone())
+            orig_explore(obs, out_action, **ek)
+
+        copy_actor.explore_in_place = _spy_explore  # type: ignore[method-assign]
+        return copy_actor
+
+    monkeypatch.setattr(learner.actor, "build_rollout_copy", _wrapped_build_copy)
+    from unilab.rl.runtime.offpolicy.direct_replay import DirectDeviceReplay
+
+    orig_write_pre = DirectDeviceReplay.write_pre_step
+
+    def _spy_write_pre(
+        self: DirectDeviceReplay,
+        obs_actor: torch.Tensor,
+        obs_critic: torch.Tensor | None,
+        action: torch.Tensor,
+    ) -> None:
+        seen_replay_raw.append(obs_actor.detach().clone())
+        orig_write_pre(self, obs_actor, obs_critic, action)
+
+    monkeypatch.setattr(DirectDeviceReplay, "write_pre_step", _spy_write_pre)
+
+    runner = ColocatedOffPolicyRunner(
+        learner=learner,
+        env=env,
+        env_name="DummyObsNormHB",
+        algo_type="flashsac",
+        num_envs=8,
+        replay_buffer_n=12,
+        batch_size=8,
+        learning_starts=2,
+        updates_per_step=1,
+        policy_frequency=1,
+        device="cpu",
+        sim_backend="mujoco",
+        seed=11,
+        collector_metrics_interval=2,
+        replay_storage_dtype="float32",
+    )
+    try:
+        runner.learn(
+            max_iterations=2, save_interval=0, log_dir=str(tmp_path / "obs_hb"), logger_type="none"
+        )
+    finally:
+        runner.close()
+
+    assert len(seen_actor_inputs) >= 2
+    assert len(seen_replay_raw) == len(seen_actor_inputs)
+    # First warmup step sees raw obs == 0, normalized == (0 - 10) / (2 + 0.01) ~ -4.975.
+    expected_first = (seen_replay_raw[0] - 10.0) / (2.0 + float(learner.obs_normalizer.eps))  # type: ignore[union-attr]
+    assert torch.allclose(seen_actor_inputs[0], expected_first, atol=1e-5)
+    assert torch.allclose(seen_replay_raw[0], torch.zeros_like(seen_replay_raw[0]))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA dual-stream obs_norm test")
+def test_colocated_runner_obs_normalization_dual_stream_and_fail_closed(tmp_path: Path) -> None:
+    """B2-1: dual-stream CUDA graph supports EmpiricalNormalization and fails closed on custom norms."""
+    from unilab.rl.algos.common.normalization import EmpiricalNormalization
+
+    env = _FakeCompiledEnv(
+        num_envs=16, obs_dim=6, critic_dim=10, act_dim=3, device="cuda:0", graph_capable=True
+    )
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device="cuda:0",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=11,
+        obs_normalization=False,
+        use_amp=True,
+        use_compile=True,
+        compile_full_objectives=True,
+        use_whole_cycle_cuda_graph=True,
+        fuse_learner_steps=True,
+    )
+    # Attach an EmpiricalNormalization normalizer (simulating a graph-compatible learner
+    # with active obs_normalizer) and verify dual-stream graph rollout captures & runs cleanly.
+    obs_norm = EmpiricalNormalization(shape=6, device="cuda:0")
+    with torch.no_grad():
+        obs_norm._mean.fill_(5.0)
+        obs_norm._std.fill_(2.0)
+        obs_norm.count.fill_(32)
+    learner.obs_normalizer = obs_norm
+
+    runner = ColocatedOffPolicyRunner(
+        learner=learner,
+        env=env,
+        env_name="DummyObsNormDual",
+        algo_type="flashsac",
+        num_envs=16,
+        replay_buffer_n=16,
+        batch_size=16,
+        learning_starts=4,
+        updates_per_step=2,
+        policy_frequency=2,
+        device="cuda:0",
+        sim_backend="mjwarp",
+        seed=13,
+        collector_metrics_interval=4,
+    )
+    assert runner._use_dual_stream_graph is True
+    try:
+        runner.learn(
+            max_iterations=6,
+            save_interval=0,
+            log_dir=str(tmp_path / "obs_dual"),
+            logger_type="none",
+        )
+        assert runner.last_run_summary is not None
+        assert runner.last_run_summary["status"] == "completed"
+
+        # Non-capturable custom obs_normalizer without (_mean, _std, eps) must fail closed.
+        class _OpaqueNormalizer(torch.nn.Module):
+            def forward(self, x: torch.Tensor, update: bool = False) -> torch.Tensor:
+                del update
+                return x * 0.5
+
+        learner.obs_normalizer = _OpaqueNormalizer()  # type: ignore[assignment]
+        with pytest.raises(RuntimeError, match="EmpiricalNormalization-compatible"):
+            runner.learn(
+                max_iterations=2,
+                save_interval=0,
+                log_dir=str(tmp_path / "obs_opaque"),
+                logger_type="none",
+            )
+    finally:
+        runner.close()
+
+
+def test_colocated_runner_dp_collective_finite_ok_prevents_unilateral_throw(
+    tmp_path: Path,
+) -> None:
+    """B2-2: peer-rank non-finite verdict raises on all ranks BEFORE allreduce_statistics()."""
+
+    class _PeerNonFiniteDpSync:
+        def __init__(self) -> None:
+            self.rank = 0
+            self.world_size = 2
+            self.backend = "gloo"
+            self.all_true_calls: list[bool] = []
+            self.stats_calls = 0
+
+        def start(self) -> None:
+            return None
+
+        def broadcast_from_rank0(self, _tensors: Any) -> None:
+            return None
+
+        def allreduce_gradients(self, _params: Any) -> None:
+            return None
+
+        def begin_gradient_graph_capture(self, *, enable_timing: bool = False) -> None:
+            del enable_timing
+
+        def end_gradient_graph_capture(self) -> None:
+            return None
+
+        def record_gradient_graph_replay(self) -> None:
+            return None
+
+        def allreduce_all_true(self, value: bool) -> bool:
+            self.all_true_calls.append(bool(value))
+            # First call is post-warmup (all ranks finite); second call simulates peer rank NaN.
+            return len(self.all_true_calls) == 1 and bool(value)
+
+        def allreduce_statistics(self, **_kwargs: Any) -> dict[str, float]:
+            self.stats_calls += 1
+            return {}
+
+        def close(self) -> None:
+            return None
+
+    env = _FakeCompiledEnv(
+        num_envs=8, obs_dim=6, critic_dim=10, act_dim=3, device="cpu", graph_capable=False
+    )
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device="cpu",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=7,
+        use_compile=False,
+        dp_whole_cycle_cuda_graph=False,
+    )
+    dp_sync = _PeerNonFiniteDpSync()
+    runner = ColocatedOffPolicyRunner(
+        learner=learner,
+        env=env,
+        env_name="DummyDpFinite",
+        algo_type="flashsac",
+        num_envs=8,
+        replay_buffer_n=12,
+        batch_size=8,
+        learning_starts=2,
+        updates_per_step=1,
+        policy_frequency=1,
+        device="cpu",
+        sim_backend="mujoco",
+        collector_metrics_interval=2,
+        dp_sync=dp_sync,  # type: ignore[arg-type]
+    )
+    try:
+        with pytest.raises(RuntimeError, match="peer DP rank"):
+            runner.learn(
+                max_iterations=4,
+                save_interval=0,
+                log_dir=str(tmp_path / "dp_nan"),
+                logger_type="none",
+            )
+    finally:
+        runner.close()
+    assert dp_sync.all_true_calls == [True, True]
+    assert dp_sync.stats_calls == 0
+
+
+def test_colocated_runner_learn_should_stop_and_start_collector_before_prepare(
+    tmp_path: Path,
+) -> None:
+    """B2-4: learn() supports should_stop(iteration) and start_collector_before_prepare."""
+    env = _FakeLegacyHostBridgeEnv(num_envs=8, obs_dim=6, act_dim=3)
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=6,
+        device="cpu",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=7,
+        use_compile=False,
+    )
+    runner = ColocatedOffPolicyRunner(
+        learner=learner,
+        env=env,
+        env_name="DummyShouldStop",
+        algo_type="flashsac",
+        num_envs=8,
+        replay_buffer_n=12,
+        batch_size=8,
+        learning_starts=2,
+        updates_per_step=1,
+        policy_frequency=1,
+        device="cpu",
+        sim_backend="mujoco",
+        collector_metrics_interval=5,
+        replay_storage_dtype="float32",
+    )
+    polled: list[int] = []
+    try:
+        runner.learn(
+            max_iterations=10,
+            save_interval=0,
+            log_dir=str(tmp_path / "stop_early"),
+            logger_type="none",
+            should_stop=lambda it: (polled.append(it), it >= 3)[1],
+            start_collector_before_prepare=True,
+        )
+        assert polled == [1, 2, 3]
+        assert runner.last_run_summary is not None
+        assert runner.last_run_summary["status"] == "completed"
+        assert runner.last_run_summary["completed_iterations"] == 3
+
+        # If on_checkpoint already requests stop at iteration 2, should_stop is skipped for iter 2.
+        polled_ckpt: list[int] = []
+        runner.learn(
+            max_iterations=10,
+            save_interval=2,
+            log_dir=str(tmp_path / "stop_ckpt"),
+            logger_type="none",
+            on_checkpoint=lambda it, _path: it == 2,
+            should_stop=lambda it: (polled_ckpt.append(it), False)[1],
+        )
+        assert polled_ckpt == [1]
+        assert runner.last_run_summary is not None
+        assert runner.last_run_summary["completed_iterations"] == 2
+    finally:
+        runner.close()
+
+
+def test_colocated_runner_resume_restores_reward_normalizer_and_flat_adam_state(
+    tmp_path: Path,
+) -> None:
+    """M5: resume_checkpoint restores DeviceRewardNormalizer and FlatAdam moments cleanly."""
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    env1 = _FakeCompiledEnv(
+        num_envs=16,
+        obs_dim=6,
+        critic_dim=10,
+        act_dim=3,
+        device=device,
+        graph_capable=(device == "cuda:0"),
+    )
+    learner1 = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device=device,
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=11,
+        use_amp=(device == "cuda:0"),
+        use_compile=(device == "cuda:0"),
+        use_whole_cycle_cuda_graph=(device == "cuda:0"),
+        fuse_learner_steps=(device == "cuda:0"),
+    )
+    runner1 = ColocatedOffPolicyRunner(
+        learner=learner1,
+        env=env1,
+        env_name="DummyResume1",
+        algo_type="flashsac",
+        num_envs=16,
+        replay_buffer_n=16,
+        batch_size=16,
+        learning_starts=4,
+        updates_per_step=2,
+        policy_frequency=2,
+        device=device,
+        sim_backend="mjwarp" if device == "cuda:0" else "mujoco",
+        seed=19,
+        collector_metrics_interval=4,
+    )
+    try:
+        runner1.learn(
+            max_iterations=4,
+            save_interval=4,
+            log_dir=str(tmp_path / "r1"),
+            logger_type="none",
+        )
+        assert runner1.last_run_summary is not None
+        ckpt_path = runner1.last_run_summary["last_checkpoint"]
+        assert ckpt_path is not None
+        assert learner1.reward_normalizer is not None
+        saved_rn_count = float(learner1.reward_normalizer.rms.count.item())
+        saved_rn_var = float(learner1.reward_normalizer.rms.var.item())
+        saved_critic_opt = learner1.critic_optimizer.state_dict()
+    finally:
+        runner1.close()
+
+    env2 = _FakeCompiledEnv(
+        num_envs=16,
+        obs_dim=6,
+        critic_dim=10,
+        act_dim=3,
+        device=device,
+        graph_capable=(device == "cuda:0"),
+    )
+    learner2 = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device=device,
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=11,
+        use_amp=(device == "cuda:0"),
+        use_compile=(device == "cuda:0"),
+        use_whole_cycle_cuda_graph=(device == "cuda:0"),
+        fuse_learner_steps=(device == "cuda:0"),
+    )
+    runner2 = ColocatedOffPolicyRunner(
+        learner=learner2,
+        env=env2,
+        env_name="DummyResume2",
+        algo_type="flashsac",
+        num_envs=16,
+        replay_buffer_n=16,
+        batch_size=16,
+        learning_starts=4,
+        updates_per_step=2,
+        policy_frequency=2,
+        device=device,
+        sim_backend="mjwarp" if device == "cuda:0" else "mujoco",
+        seed=19,
+        collector_metrics_interval=4,
+    )
+    try:
+        resumed_update = runner2._load_resume_checkpoint(ckpt_path)
+        assert resumed_update == 4
+        assert learner2.reward_normalizer is not None
+        assert float(learner2.reward_normalizer.rms.count.item()) == pytest.approx(saved_rn_count)
+        assert float(learner2.reward_normalizer.rms.var.item()) == pytest.approx(saved_rn_var)
+        restored_critic_opt = learner2.critic_optimizer.state_dict()
+        assert restored_critic_opt["state"]
+        for key, st in saved_critic_opt["state"].items():
+            for field_name, val in st.items():
+                if torch.is_tensor(val):
+                    assert torch.allclose(val, restored_critic_opt["state"][key][field_name])
+        # Continuing training advances DeviceRewardNormalizer past the restored count.
+        runner2.learn(
+            max_iterations=6,
+            save_interval=0,
+            log_dir=str(tmp_path / "r2"),
+            logger_type="none",
+            resume_checkpoint=ckpt_path,
+        )
+        assert float(learner2.reward_normalizer.rms.count.item()) > saved_rn_count
+    finally:
+        runner2.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA direct update cycle test")
+def test_prepare_direct_update_cycle_cleans_dp_capture_hooks_on_warmup_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2-5: exception during warmup still invokes end_capture hook and restores obs_normalizer."""
+    from unilab.rl.algos.common.normalization import EmpiricalNormalization
+    from unilab.rl.runtime.offpolicy.direct_replay import DirectDeviceReplay
+
+    device = torch.device("cuda:0")
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=10,
+        device="cuda:0",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=11,
+        obs_normalization=False,
+        use_amp=True,
+        use_compile=True,
+        use_whole_cycle_cuda_graph=True,
+        dp_whole_cycle_cuda_graph=True,
+        fuse_learner_steps=True,
+    )
+    learner.obs_normalizer = EmpiricalNormalization(shape=6, device="cuda:0")
+    hook_events: list[str] = []
+    learner.set_gradient_sync(lambda _params: None)
+    learner.set_gradient_graph_hooks(
+        begin_capture=lambda: hook_events.append("begin"),
+        end_capture=lambda: hook_events.append("end"),
+        before_replay=lambda: hook_events.append("replay"),
+    )
+    assert learner.use_update_cycle is True
+    replay = DirectDeviceReplay(
+        num_chunks=8,
+        num_envs=16,
+        obs_dim=6,
+        action_dim=3,
+        critic_dim=10,
+        device=device,
+    )
+    for _ in range(4):
+        replay.write_pre_step(
+            torch.randn(16, 6, device=device),
+            torch.randn(16, 10, device=device),
+            torch.randn(16, 3, device=device).clamp(-1, 1),
+        )
+        replay.write_post_step(
+            torch.randn(16, device=device),
+            torch.randn(16, 6, device=device),
+            torch.randn(16, 10, device=device),
+            torch.zeros(16, dtype=torch.bool, device=device),
+            torch.zeros(16, dtype=torch.bool, device=device),
+            torch.zeros(16, dtype=torch.bool, device=device),
+        )
+    replay.snapshot_cursors_for_learner()
+
+    def _boom(*_args: Any, **_kwargs: Any) -> None:
+        # Mutate obs_normalizer before failing so we also verify warmup restores it.
+        learner.obs_normalizer.count.fill_(999)  # type: ignore[union-attr]
+        raise RuntimeError("injected warmup failure")
+
+    monkeypatch.setattr(learner, "_run_update_cycle_core", _boom)
+
+    with pytest.raises(RuntimeError, match="injected warmup failure"):
+        learner.prepare_direct_update_cycle(
+            replay,
+            batch_size=16,
+            updates_per_step=2,
+            policy_frequency=2,
+            target_frequency=1,
+            policy_before_critic=False,
+        )
+
+    assert hook_events == ["begin", "end"]
+    assert int(learner.obs_normalizer.count.item()) == 0  # type: ignore[union-attr]
+    assert learner._direct_cycle_graph is None

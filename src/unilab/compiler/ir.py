@@ -316,10 +316,14 @@ class TaskIR:
         return any(node.stage is stage for node in self.opaque_nodes)
 
     def content_hash(self) -> str:
-        """Return a deterministic SHA-256 hex digest for disk kernel caching."""
+        """Return a deterministic SHA-256 hex digest for disk kernel caching.
+
+        Intentionally excludes ``num_envs`` because all emitted Triton, Warp,
+        and CUDA kernels take ``N`` dynamically at launch, allowing runs with
+        different batch sizes to share the same compiled disk cache safely.
+        """
         payload = {
             "task_signature": self.task_signature,
-            "num_envs": self.num_envs,
             "step_dt": self.step_dt,
             "max_episode_length": self.max_episode_length,
             "is_finite_horizon": self.is_finite_horizon,
@@ -330,16 +334,22 @@ class TaskIR:
             "critic_obs_dim": self.critic_obs_dim,
             "has_separate_critic": self.has_separate_critic,
             "has_dynamic_reward_weights": self.has_dynamic_reward_weights,
+            "has_runtime_events": self.has_runtime_events,
+            "single_pass_masked_reset": self.single_pass_masked_reset,
             "sim_state": {
                 "num_joints": self.sim_state.num_joints,
                 "qpos_start": self.sim_state.qpos_start,
                 "qpos_indices": self.sim_state.qpos_indices,
                 "qvel_start": self.sim_state.qvel_start,
                 "qvel_indices": self.sim_state.qvel_indices,
+                "tracked_body_names": self.sim_state.tracked_body_names,
                 "tracked_body_ids": self.sim_state.tracked_body_ids,
                 "sensor_names": self.sim_state.sensor_names,
                 "sensor_widths": self.sim_state.sensor_widths,
                 "use_direct_kinematics": self.sim_state.use_direct_kinematics,
+                "direct_kinematics_has_direct_vel": (
+                    self.sim_state.direct_kinematics_has_direct_vel
+                ),
             },
             "motion_ref": (
                 None
@@ -348,8 +358,24 @@ class TaskIR:
                     "num_bodies": self.motion_ref.num_bodies,
                     "num_joints": self.motion_ref.num_joints,
                     "anchor_body_idx": self.motion_ref.anchor_body_idx,
+                    "sampling_mode": self.motion_ref.sampling_mode,
                     "has_joint_default_bias": self.motion_ref.has_joint_default_bias,
                     "truncate_on_clip_end": self.motion_ref.truncate_on_clip_end,
+                    "pose_range_min": self.motion_ref.pose_range_min,
+                    "pose_range_max": self.motion_ref.pose_range_max,
+                    "velocity_range_min": self.motion_ref.velocity_range_min,
+                    "velocity_range_max": self.motion_ref.velocity_range_max,
+                    "joint_pos_range": self.motion_ref.joint_pos_range,
+                    "joint_default_position_range": self.motion_ref.joint_default_position_range,
+                }
+            ),
+            "velocity_cmd": (
+                None
+                if self.velocity_cmd is None
+                else {
+                    "command_name": self.velocity_cmd.command_name,
+                    "entity_name": self.velocity_cmd.entity_name,
+                    "planar_dead_zone": self.velocity_cmd.planar_dead_zone,
                 }
             ),
             "gait_phase": (
@@ -404,6 +430,9 @@ class TaskIR:
                             t.offset,
                             t.width,
                             t.sensor_index,
+                            t.command_name,
+                            t.has_temporal,
+                            t.opaque_term_name,
                             t.noise.channel_offset,
                             t.noise.dist,
                             t.noise.param0,

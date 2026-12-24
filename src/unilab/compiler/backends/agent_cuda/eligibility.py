@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import torch
 from unisim.backend.base import TensorExecution
 
 from unilab.compiler.ir import TaskIR
@@ -478,8 +479,152 @@ def _analyze_reset_plan(ir: TaskIR, bindings: CompiledBindings) -> ResetPlan:
     )
 
 
+def _validate_bound_tensors_contiguous(ir: TaskIR, bindings: CompiledBindings) -> str | None:
+    """Verify every bound tensor passed via ``data_ptr`` to CUDA kernels is contiguous.
+
+    Constant tensors (``default_joint_pos``, ``default_joint_vel``, ``soft_joint_limits``,
+    ``reward_aux_tensors``, and action ``offset``/``scale``/``clip``) are materialized
+    into contiguous copies once in ``AgentCudaStageBackend.__init__``.
+    """
+    candidates: list[tuple[str, Any]] = [
+        ("bindings.qpos_view", bindings.qpos_view),
+        ("bindings.qvel_view", bindings.qvel_view),
+        ("bindings.encoder_bias", bindings.encoder_bias),
+        ("bindings.env_origins", bindings.env_origins),
+        ("bindings.reward_weights_tensor", bindings.reward_weights_tensor),
+        ("bindings.prng_step_counter", bindings.prng_step_counter),
+    ]
+    if ir.sim_state.use_direct_kinematics:
+        candidates.extend(
+            [
+                ("bindings.xpos_view", bindings.xpos_view),
+                ("bindings.xquat_view", bindings.xquat_view),
+                ("bindings.cvel_view", bindings.cvel_view),
+                ("bindings.subtree_com_view", bindings.subtree_com_view),
+                ("bindings.tracked_body_ids_tensor", bindings.tracked_body_ids_tensor),
+                ("bindings.tracked_body_root_ids_tensor", bindings.tracked_body_root_ids_tensor),
+            ]
+        )
+
+    env = bindings.env
+    if env is not None:
+        candidates.extend(
+            [
+                ("env._control", getattr(env, "_control", None)),
+                ("env.episode_length_buf", getattr(env, "episode_length_buf", None)),
+            ]
+        )
+        state = getattr(env, "_state", None)
+        if state is not None and isinstance(getattr(state, "info", None), dict):
+            candidates.append(("env._state.info['steps']", state.info.get("steps")))
+        am = getattr(env, "action_manager", None)
+        if am is not None:
+            candidates.extend(
+                [
+                    ("action_manager._action", getattr(am, "_action", None)),
+                    ("action_manager._prev_action", getattr(am, "_prev_action", None)),
+                    ("action_manager._prev_prev_action", getattr(am, "_prev_prev_action", None)),
+                ]
+            )
+            if ir.actions:
+                try:
+                    act_term = am.get_term(ir.actions[0].name)
+                except Exception:
+                    act_term = None
+                if act_term is not None:
+                    candidates.extend(
+                        [
+                            ("action_term._raw_actions", getattr(act_term, "_raw_actions", None)),
+                            (
+                                "action_term._previous_raw_actions",
+                                getattr(act_term, "_previous_raw_actions", None),
+                            ),
+                            (
+                                "action_term._processed_actions",
+                                getattr(act_term, "_processed_actions", None),
+                            ),
+                        ]
+                    )
+        rm = getattr(env, "reward_manager", None)
+        if rm is not None and ir.rewards:
+            candidates.append(("reward_manager._step_reward", getattr(rm, "_step_reward", None)))
+
+    mc = bindings.motion_cmd
+    if mc is not None:
+        candidates.extend(
+            [
+                ("motion_cmd._motion_features", getattr(mc, "_motion_features", None)),
+                ("motion_cmd.time_steps", getattr(mc, "time_steps", None)),
+                (
+                    "motion_cmd.current_clip_end_frames",
+                    getattr(mc, "current_clip_end_frames", None),
+                ),
+                ("motion_cmd.joint_default_bias", getattr(mc, "joint_default_bias", None)),
+                ("motion_cmd._body_pos_w", getattr(mc, "_body_pos_w", None)),
+                ("motion_cmd._command", getattr(mc, "_command", None)),
+                ("motion_cmd._robot_body_pos_w", getattr(mc, "_robot_body_pos_w", None)),
+                ("motion_cmd._robot_body_quat_w", getattr(mc, "_robot_body_quat_w", None)),
+                ("motion_cmd._robot_body_lin_vel_w", getattr(mc, "_robot_body_lin_vel_w", None)),
+                ("motion_cmd._robot_body_ang_vel_w", getattr(mc, "_robot_body_ang_vel_w", None)),
+                ("motion_cmd.body_pos_relative_w", getattr(mc, "body_pos_relative_w", None)),
+                ("motion_cmd.body_quat_relative_w", getattr(mc, "body_quat_relative_w", None)),
+                ("motion_cmd.motion_anchor_pos_b", getattr(mc, "motion_anchor_pos_b", None)),
+                ("motion_cmd.motion_anchor_ori_b", getattr(mc, "motion_anchor_ori_b", None)),
+                ("motion_cmd.robot_body_pos_b", getattr(mc, "robot_body_pos_b", None)),
+                ("motion_cmd.robot_body_ori_b", getattr(mc, "robot_body_ori_b", None)),
+                (
+                    "motion_cmd._reset_joint_values_scratch",
+                    getattr(mc, "_reset_joint_values_scratch", None),
+                ),
+                ("motion_cmd._reset_packet_velocity", getattr(mc, "_reset_packet_velocity", None)),
+                (
+                    "motion_cmd._reset_root_state_scratch",
+                    getattr(mc, "_reset_root_state_scratch", None),
+                ),
+            ]
+        )
+        mdata = getattr(mc, "_motion_data", None)
+        if mdata is not None:
+            candidates.extend(
+                [
+                    ("motion_data.joint_pos", getattr(mdata, "joint_pos", None)),
+                    ("motion_data.joint_vel", getattr(mdata, "joint_vel", None)),
+                    ("motion_data.body_pos_w", getattr(mdata, "body_pos_w", None)),
+                    ("motion_data.body_quat_w", getattr(mdata, "body_quat_w", None)),
+                    ("motion_data.body_lin_vel_w", getattr(mdata, "body_lin_vel_w", None)),
+                    ("motion_data.body_ang_vel_w", getattr(mdata, "body_ang_vel_w", None)),
+                ]
+            )
+        ts = getattr(mc, "tensor_sampler", None)
+        if ts is not None:
+            candidates.extend(
+                [
+                    ("tensor_sampler._frame_clip_ends", getattr(ts, "_frame_clip_ends", None)),
+                    ("tensor_sampler._bin_failed", getattr(ts, "_bin_failed", None)),
+                    ("tensor_sampler._adaptive_kernel", getattr(ts, "_adaptive_kernel", None)),
+                ]
+            )
+
+    vc = bindings.velocity_cmd
+    if vc is not None:
+        candidates.append(("velocity_cmd.command", getattr(vc, "command", None)))
+    gc = bindings.gait_context
+    if gc is not None:
+        candidates.append(("gait_context.phase", getattr(gc, "phase", None)))
+
+    for name, tensor in candidates:
+        if isinstance(tensor, torch.Tensor) and not tensor.is_contiguous():
+            return name
+    return None
+
+
 def check_eligibility(ir: TaskIR, bindings: CompiledBindings) -> EligibilityResult:
     """Strictly verify whether ``ir`` can be lowered to Route C CUDA C++ megakernels."""
+    if getattr(torch.version, "hip", None) is not None:
+        return EligibilityResult(
+            eligible=False,
+            reason="agent_cuda requires NVIDIA CUDA (ROCm/HIP unsupported)",
+        )
     if bindings.device.type != "cuda":
         return EligibilityResult(eligible=False, reason="agent_cuda requires CUDA device")
     if ir.sim_state.qpos_start is None or ir.sim_state.qvel_start is None:
@@ -652,6 +797,13 @@ def check_eligibility(ir: TaskIR, bindings: CompiledBindings) -> EligibilityResu
                     eligible=False,
                     reason=f"last_action width {ot.width} != act_dim ({ir.total_action_dim})",
                 )
+
+    non_contig = _validate_bound_tensors_contiguous(ir, bindings)
+    if non_contig is not None:
+        return EligibilityResult(
+            eligible=False,
+            reason=f"agent_cuda requires contiguous bound tensors (non-contiguous: {non_contig})",
+        )
 
     reset_plan = _analyze_reset_plan(ir, bindings)
     return EligibilityResult(eligible=True, reset_plan=reset_plan)

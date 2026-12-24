@@ -20,8 +20,13 @@ import torch
 from unilab.base.reset_selection import ResetSelection
 from unilab.compiler.config import CompileCfg
 from unilab.compiler.ir import CounterRngSpec, ObsGroupIR, ObsTermIR, TaskIR
-from unilab.compiler.rng import counter_normal_torch, counter_uniform_torch
+from unilab.compiler.rng import (
+    POST_RESET_PRNG_DOMAIN_TAG,
+    counter_normal_torch,
+    counter_uniform_torch,
+)
 from unilab.compiler.tracer import CompiledBindings
+from unilab.managers._noise.noise_cfg import NoiseCfg, NoiseModelCfg
 from unilab.utils.math import (
     quat_apply,
     quat_apply_inverse,
@@ -1177,6 +1182,7 @@ class InductorStageBackend:
                 mask=None,
             )
 
+        post_reset_step_ctr = step_counter.to(torch.int32) ^ POST_RESET_PRNG_DOMAIN_TAG
         obs_map = self._compute_obs_groups_torch(
             qpos,
             qvel,
@@ -1190,7 +1196,7 @@ class InductorStageBackend:
             default_joint_vel,
             encoder_bias,
             gravity_vec_w,
-            step_counter,
+            post_reset_step_ctr,
             m_command,
             m_anchor_pos_b,
             m_anchor_ori_b,
@@ -1305,7 +1311,10 @@ class InductorStageBackend:
         has_opaque_obs = any(t.kind == "opaque" for g in ir.obs_groups for t in g.terms)
         if has_opaque_obs:
             self._apply_opaque_obs_terms(
-                buffers.next_obs_actor, buffers.next_obs_critic, reset_mask=None
+                buffers.next_obs_actor,
+                buffers.next_obs_critic,
+                reset_mask=None,
+                finite_ok=buffers.finite_ok,
             )
         if (ir.single_pass_masked_reset and has_opaque_obs) or not env._autoreset:
             buffers.obs_actor.copy_(buffers.next_obs_actor)
@@ -1524,6 +1533,7 @@ class InductorStageBackend:
                 mask=reset_mask,
             )
 
+        post_reset_step_ctr = step_counter.to(torch.int32) ^ POST_RESET_PRNG_DOMAIN_TAG
         obs_map = self._compute_obs_groups_torch(
             qpos,
             qvel,
@@ -1537,7 +1547,7 @@ class InductorStageBackend:
             default_joint_vel,
             encoder_bias,
             gravity_vec_w,
-            step_counter,
+            post_reset_step_ctr,
             m_command,
             m_anchor_pos_b,
             m_anchor_ori_b,
@@ -1623,6 +1633,7 @@ class InductorStageBackend:
             buffers.obs_actor,
             buffers.obs_critic,
             reset_mask=reset_mask,
+            finite_ok=buffers.finite_ok,
             next_actor=buffers.next_obs_actor,
             next_critic=buffers.next_obs_critic,
         )
@@ -1633,6 +1644,7 @@ class InductorStageBackend:
         critic_out: torch.Tensor,
         reset_mask: torch.Tensor | None,
         *,
+        finite_ok: torch.Tensor | None = None,
         next_actor: torch.Tensor | None = None,
         next_critic: torch.Tensor | None = None,
     ) -> None:
@@ -1652,6 +1664,11 @@ class InductorStageBackend:
                 tname = term.opaque_term_name
                 tcfg = om.get_term_cfg(group.group_name, tname)
                 val = cast(torch.Tensor, tcfg.func(env, **tcfg.params))
+                if group.enable_corruption and self._cfg.enable_noise and tcfg.noise is not None:
+                    if isinstance(tcfg.noise, NoiseCfg):
+                        val = tcfg.noise.apply(val.clone(), torch_rng=om._generator)
+                    elif isinstance(tcfg.noise, NoiseModelCfg):
+                        val = om._group_obs_class_instances[group.group_name][tname](val)
                 if tcfg.clip is not None:
                     val = torch.clamp(val, min=tcfg.clip[0], max=tcfg.clip[1])
                 if tcfg.scale is not None:
@@ -1686,6 +1703,8 @@ class InductorStageBackend:
                         else dst
                     )
                     torch.where(reset_mask[:, None], val, base, out=dst)
+                if finite_ok is not None:
+                    finite_ok[0] = finite_ok[0] & torch.isfinite(dst).all()
 
 
 __all__ = [

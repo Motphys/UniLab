@@ -23,6 +23,7 @@ EPS = 1e-8
 # UnitLinear divides by max(||row||, eps); normalization layers scale by sqrt(D) * rsqrt;
 # NONE skips row renormalization (e.g., 1D policy/logit bias vectors in fused optimizer step).
 CLAMP, JOINT, RENORM_NONE = tl.constexpr(1), 0, tl.constexpr(2)
+FLT_MAX_FINITE = tl.constexpr(3.4028234e38)
 MAX_ROW = 4096  # elements per row the single-block-per-row kernel handles
 _WARPS = {256: 2, 512: 4, 1024: 4, 2048: 8, 4096: 16}
 
@@ -635,7 +636,7 @@ def _fused_step_prep_fn(
     WRITE_FINITE_FLAG: tl.constexpr,
 ):
     loss_val = tl.load(loss_ptr).to(tl.float32)
-    loss_finite = (loss_val == loss_val) & (tl.abs(loss_val) < 3.4028235e38)
+    loss_finite = (loss_val == loss_val) & (tl.abs(loss_val) <= FLT_MAX_FINITE)
     if CHECK_DP_FOUND_INF:
         dp_bad = tl.load(dp_found_inf_ptr).to(tl.float32) != 0.0
         skip = (~loss_finite) | dp_bad
@@ -888,7 +889,7 @@ def _fused_temp_adam_step_fn(
     tloss = tv * (ent - target_entropy)
     tl.store(temp_loss_out_ptr, tloss)
 
-    is_finite = (tloss == tloss) & (tl.abs(tloss) < 3.4028235e38)
+    is_finite = (tloss == tloss) & (tl.abs(tloss) <= FLT_MAX_FINITE)
     if ADVANCE_COSINE_LR:
         epoch = tl.load(epoch_ptr).to(tl.int64)
         ep_f = epoch.to(tl.float32)

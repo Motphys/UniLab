@@ -19,6 +19,14 @@ _K1 = 0x045D9F3B  # 73244475  (Mueller bijective 32-bit hash constant)
 _K2 = 0x27D4EB2D  # 668265261 (xxHash32 / Murmur3 prime)
 _INV_2P24 = 1.0 / 16777216.0  # 2^-24 for exact float32 uniform in [0, 1)
 
+# Domain separation tag XOR'd into the 32-bit step counter during post-reset
+# observation refresh so post-reset obs noise NEVER collides with step t+1
+# post-step obs noise (fits in positive signed int32 for Torch/Triton/Warp).
+POST_RESET_PRNG_DOMAIN_TAG = 0x5A5A5A5A  # 1515870810
+
+# Shared float32 finiteness magnitude bound across Triton and Warp emitters.
+FLT_MAX_FINITE_BOUND = 3.4028234e38
+
 
 def _u32_hash_torch(
     seed: int | torch.Tensor,
@@ -179,6 +187,8 @@ def _prng_normal(
 
 
 __all__ = [
+    "FLT_MAX_FINITE_BOUND",
+    "POST_RESET_PRNG_DOMAIN_TAG",
     "TRITON_PRNG_HELPER",
     "WARP_PRNG_HELPER",
     "counter_normal_torch",

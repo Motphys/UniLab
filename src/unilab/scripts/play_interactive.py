@@ -1,8 +1,9 @@
 """MuJoCo interactive play script for trained policies.
 
 This MuJoCo-only viewer implementation opens a live MuJoCo window for any task
-owner config. ``--sim`` selects the physics owner; Drake and mjwarp run the
-rollout while MuJoCo renders the current physics state.
+owner config. ``--sim`` selects the physics owner; GPU backends (such as
+``mjwarp`` and ``mtxwarp``) run the rollout while MuJoCo renders the current
+physics state.
 
 Usage:
     # Zero-action playback for a task/backend owner config
@@ -777,8 +778,8 @@ def create_playback_session(
     device = _select_playback_device(cfg)
     log(f"Device: {device}")
 
-    # Keep programmatic callers that construct the pre-Drake argument shape
-    # working; the CLI builder always supplies ``sim`` explicitly.
+    # Keep programmatic callers that omit ``sim`` working; the CLI builder
+    # always supplies ``sim`` explicitly.
     sim_backend = str(getattr(args, "sim", "mujoco"))
     available_backends = available_backends_for_task(args.task)
     if available_backends and sim_backend not in available_backends:
@@ -789,11 +790,9 @@ def create_playback_session(
         )
         return None
 
-    # mjwarp requires an active CUDA Warp device; bind it process-wide before
-    # any env is constructed (same pattern as the offpolicy train entrypoint).
-    # No-op for backends without a device binding requirement.  A non-zero
-    # Genesis request pins CUDA_VISIBLE_DEVICES; the bound in-process device
-    # replaces the requested one for the policy and the env overrides below.
+    # GPU backends (e.g. mjwarp/mtxwarp) require an active CUDA device binding
+    # before any env is constructed (same pattern as the offpolicy train
+    # entrypoint). No-op for backends without a device binding requirement.
     bound_device = configure_backend_process_device(sim_backend, device)
     if bound_device is not None:
         device = bound_device

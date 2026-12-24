@@ -1370,46 +1370,53 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         saved_models = [copy.deepcopy(m.state_dict()) for m in modules]
         saved_optimizers = [copy.deepcopy(o.state_dict()) for o in optimizers]
         saved_schedulers = [copy.deepcopy(s.state_dict()) for s in schedulers]
+        saved_obs = (
+            copy.deepcopy(self.obs_normalizer.state_dict())
+            if not isinstance(self.obs_normalizer, nn.Identity)
+            else None
+        )
         saved_sample_step = direct_replay.sample_step_counter.detach().clone()
         cpu_rng = torch.random.get_rng_state()
         cuda_rng = torch.cuda.get_rng_state(self.device)
         try:
-            self._prepare_update_cycle_warmup(
-                updates_per_step=updates_per_step,
-                policy_frequency=policy_frequency,
-            )
-            self._capture_update_cycle = True
-            capture_stream.wait_stream(torch.cuda.current_stream(self.device))
-            with torch.cuda.device(self.device), torch.cuda.stream(capture_stream):
-                direct_replay.sample_into(static_batch)
-                self._run_update_cycle_core(
-                    static_batch,
+            try:
+                self._prepare_update_cycle_warmup(
                     updates_per_step=updates_per_step,
                     policy_frequency=policy_frequency,
-                    target_frequency=target_frequency,
-                    policy_before_critic=policy_before_critic,
                 )
-            torch.cuda.current_stream(self.device).wait_stream(capture_stream)
-            torch.cuda.synchronize(self.device)
-        finally:
-            self._capture_update_cycle = False
-            self._warmup_zero_lr = False
-            self._restore_optimizer_groups(optimizers, saved_groups)
-            for m, sd in zip(modules, saved_models, strict=True):
-                m.load_state_dict(sd)
-            for o, sd in zip(optimizers, saved_optimizers, strict=True):
-                o.load_state_dict(sd)
-            for s, sd in zip(schedulers, saved_schedulers, strict=True):
-                s.load_state_dict(sd)
-            direct_replay.sample_step_counter.copy_(saved_sample_step)
-            torch.random.set_rng_state(cpu_rng)
-            torch.cuda.set_rng_state(cuda_rng, self.device)
-            for o in optimizers:
-                self._zero_optimizer_gradients(o)
-            torch.cuda.synchronize(self.device)
+                self._capture_update_cycle = True
+                capture_stream.wait_stream(torch.cuda.current_stream(self.device))
+                with torch.cuda.device(self.device), torch.cuda.stream(capture_stream):
+                    direct_replay.sample_into(static_batch)
+                    self._run_update_cycle_core(
+                        static_batch,
+                        updates_per_step=updates_per_step,
+                        policy_frequency=policy_frequency,
+                        target_frequency=target_frequency,
+                        policy_before_critic=policy_before_critic,
+                    )
+                torch.cuda.current_stream(self.device).wait_stream(capture_stream)
+                torch.cuda.synchronize(self.device)
+            finally:
+                self._capture_update_cycle = False
+                self._warmup_zero_lr = False
+                self._restore_optimizer_groups(optimizers, saved_groups)
+                for m, sd in zip(modules, saved_models, strict=True):
+                    m.load_state_dict(sd)
+                for o, sd in zip(optimizers, saved_optimizers, strict=True):
+                    o.load_state_dict(sd)
+                for s, sd in zip(schedulers, saved_schedulers, strict=True):
+                    s.load_state_dict(sd)
+                if saved_obs is not None:
+                    self.obs_normalizer.load_state_dict(saved_obs)
+                direct_replay.sample_step_counter.copy_(saved_sample_step)
+                torch.random.set_rng_state(cpu_rng)
+                torch.cuda.set_rng_state(cuda_rng, self.device)
+                for o in optimizers:
+                    self._zero_optimizer_gradients(o)
+                torch.cuda.synchronize(self.device)
 
-        graph = torch.cuda.CUDAGraph()
-        try:
+            graph = torch.cuda.CUDAGraph()
             self._prepare_update_cycle_capture(*capture_state)
             self._capture_update_cycle = True
             with (

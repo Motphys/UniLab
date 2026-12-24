@@ -43,7 +43,11 @@ from unilab.compiler.backends.inductor_backend import (
 )
 from unilab.compiler.config import CompileCfg
 from unilab.compiler.ir import ObsGroupIR, ObsTermIR, RewardTermIR, TaskIR, TerminationTermIR
-from unilab.compiler.rng import TRITON_PRNG_HELPER
+from unilab.compiler.rng import (
+    FLT_MAX_FINITE_BOUND,
+    POST_RESET_PRNG_DOMAIN_TAG,
+    TRITON_PRNG_HELPER,
+)
 from unilab.compiler.tracer import CompiledBindings
 
 if TYPE_CHECKING:
@@ -175,7 +179,8 @@ def _triton_unsupported_reason(ir: TaskIR, device: torch.device) -> str | None:
     return None
 
 
-_TRITON_MATH_HELPERS = """
+_TRITON_MATH_HELPERS = (
+    """
 @triton.jit
 def _qmul(w1, x1, y1, z1, w2, x2, y2, z2):
     return (
@@ -257,8 +262,9 @@ def _bezier_foot_h(phase, swing_height):
 
 @triton.jit
 def _is_finite_f32(x):
-    return (x == x) & (tl.abs(x) < 3.4028234e38)
 """
+    + f"    return (x == x) & (tl.abs(x) < {FLT_MAX_FINITE_BOUND!r})\n"
+)
 
 
 def _next_pow2(n: int) -> int:
@@ -1397,7 +1403,7 @@ def _emit_triton_module_source(ir: TaskIR, seed: int) -> str:
             "        return",
             "    if tl.load(mask_ptr + e) == 0:",
             "        return",
-            "    step_u32 = tl.load(step_ctr_ptr).to(tl.uint32)",
+            f"    step_u32 = tl.load(step_ctr_ptr).to(tl.uint32) ^ tl.cast({POST_RESET_PRNG_DOMAIN_TAG}, tl.uint32)",
         ]
     )
     if has_motion:

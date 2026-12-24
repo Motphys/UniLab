@@ -278,12 +278,36 @@ def verify_compiled_vs_reference(
                     # Re-check reward on synchronized state when physics drifted solely
                     # from GPU contact-order nondeterminism (ctrl_err <= 1e-6).
                     if r_err > atol:
+                        saved_ep_c = compiled_env.episode_length_buf.clone()
+                        saved_st_c = (
+                            compiled_env._state.info["steps"].clone()
+                            if compiled_env._state is not None
+                            else None
+                        )
+                        saved_prng_c = (
+                            rt.bindings.prng_step_counter.clone()
+                            if rt.bindings.prng_step_counter is not None
+                            else None
+                        )
+                        mc_c = rt.bindings.motion_cmd
+                        saved_mc_ts = mc_c.time_steps.clone() if mc_c is not None else None
+                        saved_mc_ce = (
+                            mc_c.current_clip_end_frames.clone() if mc_c is not None else None
+                        )
                         saved_air_c = [
                             (rcfg.func._air_time, rcfg.func._air_time.clone())
                             for rcfg in compiled_env.reward_manager._term_cfgs
                             if isinstance(getattr(rcfg.func, "_air_time", None), torch.Tensor)
                         ]
                         rt.stage_backend.run_post_step_term_rew(cb)
+                        compiled_env.episode_length_buf.copy_(saved_ep_c)
+                        if saved_st_c is not None and compiled_env._state is not None:
+                            compiled_env._state.info["steps"].copy_(saved_st_c)
+                        if saved_prng_c is not None and rt.bindings.prng_step_counter is not None:
+                            rt.bindings.prng_step_counter.copy_(saved_prng_c)
+                        if mc_c is not None and saved_mc_ts is not None and saved_mc_ce is not None:
+                            mc_c.time_steps.copy_(saved_mc_ts)
+                            mc_c.current_clip_end_frames.copy_(saved_mc_ce)
                         for dst_air, src_air in saved_air_c:
                             dst_air.copy_(src_air)
                         r_err = float((cb.reward - ref_state.reward).abs().max().item())

@@ -13,7 +13,7 @@ import time
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import gymnasium as gym
 import torch
@@ -66,7 +66,9 @@ from unilab.base.variants import (
     require_fixed_variant_support,
 )
 from unilab.compiler.config import CompileCfg
-from unilab.compiler.runtime import CompiledTaskRuntime, allocate_rollout_buffers
+
+if TYPE_CHECKING:
+    from unilab.compiler.runtime import CompiledTaskRuntime
 from unilab.dtype_config import get_global_dtype
 from unilab.envs import mdp
 from unilab.managers import (
@@ -744,12 +746,14 @@ class ManagerBasedRlEnv(TorchEnv):
             self.observation_manager.bind_read_phase()
             self.command_manager.bind_read_phase()
             self._validate_manager_tensor_runtime()
-            self._rollout_buffers: RolloutTensorBuffers = allocate_rollout_buffers(self)
-            self._compiled_runtime: CompiledTaskRuntime | None = (
-                CompiledTaskRuntime(self, cfg.compile, self._rollout_buffers)
-                if cfg.compile.mode != "eager"
-                else None
-            )
+            self._rollout_buffers: RolloutTensorBuffers = self._allocate_rollout_buffers()
+            self._compiled_runtime: CompiledTaskRuntime | None = None
+            if cfg.compile.mode != "eager":
+                from unilab.compiler.runtime import CompiledTaskRuntime
+
+                self._compiled_runtime = CompiledTaskRuntime(
+                    self, cfg.compile, self._rollout_buffers
+                )
             self._compiled_step_state: TorchEnvState | None = None
             self._compiled_completion_seq: int = 0
             self._compiled_completion_producer_id: str = (
@@ -758,6 +762,58 @@ class ManagerBasedRlEnv(TorchEnv):
         except BaseException as exc:
             self._cleanup_failed_initialization(exc)
             raise
+
+    def _allocate_rollout_buffers(self) -> RolloutTensorBuffers:
+        """Allocate persistent fixed-address ``RolloutTensorBuffers`` without importing compiler backends."""
+        device = self.device
+        num_envs = self.num_envs
+        act_dim = int(self.action_manager.total_action_dim)
+        obs_spec = self.obs_groups_spec
+        actor_dim = int(obs_spec["obs"])
+        has_critic = "critic" in obs_spec
+        critic_dim = int(obs_spec["critic"]) if has_critic else actor_dim
+
+        action = torch.zeros((num_envs, act_dim), dtype=torch.float32, device=device)
+        obs_actor = torch.zeros((num_envs, actor_dim), dtype=torch.float32, device=device)
+        next_obs_actor = torch.zeros((num_envs, actor_dim), dtype=torch.float32, device=device)
+        if has_critic:
+            obs_critic = torch.zeros((num_envs, critic_dim), dtype=torch.float32, device=device)
+            next_obs_critic = torch.zeros(
+                (num_envs, critic_dim), dtype=torch.float32, device=device
+            )
+        else:
+            obs_critic = obs_actor
+            next_obs_critic = next_obs_actor
+
+        obs_groups: dict[str, torch.Tensor] = {"obs": obs_actor}
+        next_obs_groups: dict[str, torch.Tensor] = {"obs": next_obs_actor}
+        if has_critic:
+            obs_groups["critic"] = obs_critic
+            next_obs_groups["critic"] = next_obs_critic
+
+        reward = self.reward_buf
+        terminated = self.reset_terminated
+        truncated = self.reset_time_outs
+        done = self.reset_buf
+        self.termination_manager._terminated_buf = terminated
+        self.termination_manager._truncated_buf = truncated
+        self.termination_manager._dones_buf = done
+
+        finite_ok = torch.ones((1,), dtype=torch.bool, device=device)
+        return RolloutTensorBuffers(
+            action=action,
+            obs_actor=obs_actor,
+            obs_critic=obs_critic,
+            next_obs_actor=next_obs_actor,
+            next_obs_critic=next_obs_critic,
+            reward=reward,
+            terminated=terminated,
+            truncated=truncated,
+            done=done,
+            finite_ok=finite_ok,
+            obs_groups=obs_groups,
+            next_obs_groups=next_obs_groups,
+        )
 
     def _cleanup_failed_initialization(self, error: BaseException) -> None:
         """Release observation-owned tactile resources after constructor failure."""
@@ -1822,6 +1878,18 @@ class ManagerBasedRlEnv(TorchEnv):
         if self._compiled_runtime is not None:
             if self._state is None:
                 self._compiled_runtime.reset_in_place()
+            if not self._autoreset and bool(self._manual_reset_pending.any()):
+                pending = (
+                    self._manual_reset_pending.nonzero(as_tuple=False)
+                    .flatten()
+                    .detach()
+                    .cpu()
+                    .tolist()
+                )
+                raise RuntimeError(
+                    f"ManagerBasedRlEnv environments {pending} must be reset before step() "
+                    "when auto_reset=False"
+                )
             buf = self._rollout_buffers
             buf.action.copy_(actions)
             self._compiled_runtime.step_with_standalone_graph()
@@ -1836,6 +1904,10 @@ class ManagerBasedRlEnv(TorchEnv):
                     final_observation=buf.next_obs_groups,
                 )
             self._publish_reward_components(self._compiled_step_state)
+            if not self._autoreset:
+                self._manual_reset_pending.logical_or_(buf.done)
+            if getattr(self.recorder_manager, "active_terms", ()):
+                self.recorder_manager.record_post_step()
             if self.produces_completion_receipts and self.device.type == "cuda":
                 event = torch.cuda.Event()
                 event.record(torch.cuda.current_stream(self.device))
@@ -2418,6 +2490,35 @@ class ManagerBasedRlEnv(TorchEnv):
         self.reset_buf.masked_fill_(reset_mask, False)
         self.reset_terminated.masked_fill_(reset_mask, False)
         self.reset_time_outs.masked_fill_(reset_mask, False)
+        if not self._autoreset_reset_active and hasattr(self, "_rollout_buffers"):
+            buf = self._rollout_buffers
+            if "obs" in self._state.obs:
+                torch.where(
+                    reset_mask[:, None],
+                    self._state.obs["obs"],
+                    buf.obs_actor,
+                    out=buf.obs_actor,
+                )
+                torch.where(
+                    reset_mask[:, None],
+                    self._state.obs["obs"],
+                    buf.next_obs_actor,
+                    out=buf.next_obs_actor,
+                )
+            if "critic" in self._state.obs and buf.obs_critic is not buf.obs_actor:
+                torch.where(
+                    reset_mask[:, None],
+                    self._state.obs["critic"],
+                    buf.obs_critic,
+                    out=buf.obs_critic,
+                )
+                torch.where(
+                    reset_mask[:, None],
+                    self._state.obs["critic"],
+                    buf.next_obs_critic,
+                    out=buf.next_obs_critic,
+                )
+            buf.finite_ok.fill_(True)
         if self.obs_buf is not self._state.obs:
             for name, values in mapped_obs.items():
                 if set(self.obs_buf) != set(mapped_obs):

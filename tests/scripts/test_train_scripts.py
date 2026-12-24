@@ -463,10 +463,8 @@ def test_host_bridge_env_overrides_route_explicit_collector_tensor_device(monkey
     [
         ("mujoco", "cpu"),
         ("motrix", "cpu"),
-        ("drake", "cpu"),
-        ("superdex", "cpu"),
         ("mjwarp", None),
-        ("genesis", None),
+        ("mtxwarp", None),
     ],
 )
 def test_recorded_collector_tensor_device_covers_every_host_bridge_backend(backend, expected):
@@ -481,48 +479,48 @@ def test_recorded_collector_tensor_device_covers_every_host_bridge_backend(backe
 
 
 @pytest.mark.parametrize(
-    ("backend", "field"),
+    ("algo", "task", "field", "expected"),
     [
-        ("genesis", "genesis_device_id"),
+        ("flashsac", "g1_motion_tracking/mtxwarp", "mtxwarp_device", "cuda:0"),
     ],
 )
 def test_offpolicy_backend_env_follows_rank_local_cuda_visibility(
-    monkeypatch: pytest.MonkeyPatch, backend: str, field: str
+    monkeypatch: pytest.MonkeyPatch, algo: str, task: str, field: str, expected: str
 ) -> None:
     """Single-entry CVD owns the rank namespace."""
 
     mod = _offpolicy()
-    cfg = _offpolicy_cfg([f"task=g1_walk_flat/{backend}"])
+    cfg = _offpolicy_cfg([f"task={task}"], algo=algo)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-rank-local")
     monkeypatch.delenv("UNILAB_DP_RANK", raising=False)
     monkeypatch.delenv("UNILAB_DP_WORLD_SIZE", raising=False)
 
-    override = mod.build_offpolicy_env_cfg_override("sac", cfg)
+    override = mod.build_offpolicy_env_cfg_override(algo, cfg)
 
     assert override is not None
-    assert override[field] == 0
+    assert override[field] == expected
 
 
 @pytest.mark.parametrize(
-    ("backend", "field"),
+    ("task_overrides", "field", "expected"),
     [
-        ("genesis", "genesis_device_id"),
+        (["task=g1_walk_flat/mjwarp", "training.sim_backend=mtxwarp"], "mtxwarp_device", "cuda:0"),
     ],
 )
 def test_ppo_gpu_backend_env_uses_torchrun_local_rank(
-    monkeypatch: pytest.MonkeyPatch, backend: str, field: str
+    monkeypatch: pytest.MonkeyPatch, task_overrides: list[str], field: str, expected: str
 ) -> None:
     """PPO workers use the rank-local ordinal after torchrun remaps visibility."""
 
     mod = _train_rsl_rl(monkeypatch)
-    cfg = _ppo_cfg([f"task=g1_walk_flat/{backend}"])
+    cfg = _ppo_cfg(task_overrides)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-rank-local")
     monkeypatch.setenv("LOCAL_RANK", "1")
     monkeypatch.setenv("WORLD_SIZE", "2")
 
     override = mod.build_ppo_env_cfg_override(cfg)
 
-    assert override[field] == 0
+    assert override[field] == expected
 
 
 def test_ppo_multi_rank_routes_one_cpu_partition_to_the_env(
@@ -3692,3 +3690,48 @@ def test_train_rsl_rl_play_report_is_skipped_when_it_cannot_be_collected_or_stor
     assert "Episode report: 10 episode terminations in 5 steps" in output
     assert "WARNING: episode report file failed; continuing" in output
     assert "Episode report written to" not in output
+
+
+def test_flashsac_colocated_runner_rejects_cpu_collector_with_cuda_learner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-0019: colocated_runner=true still enforces resolve_collector_tensor_placement."""
+    mod = _offpolicy()
+    cfg = _offpolicy_cfg(
+        [
+            "task=g1_walk_flat/mujoco",
+            "training.colocated_runner=true",
+            "training.collector_tensor_device=cpu",
+        ],
+        algo="flashsac",
+    )
+    monkeypatch.delenv("UNILAB_ALLOW_CUDA_LEARNER_CPU_CARRIER", raising=False)
+    monkeypatch.delenv("UNILAB_DP_RANK", raising=False)
+    monkeypatch.delenv("UNILAB_DP_WORLD_SIZE", raising=False)
+    monkeypatch.setattr(mod, "rank_local_cuda_device", lambda rank: "cuda:0")
+    monkeypatch.setattr("unilab.utils.device.get_default_device", lambda: "cuda:0", raising=False)
+    monkeypatch.setattr(mod, "configure_backend_process_device", lambda backend, device: None)
+    monkeypatch.setattr(mod, "resolve_backend_process_device", lambda backend, device: device)
+    monkeypatch.setattr(
+        mod, "probe_cuda_process_sharing", lambda *args, **kwargs: types.SimpleNamespace()
+    )
+
+    with pytest.raises(ValueError, match="collector_tensor_device"):
+        mod.build_runner("flashsac", cfg)
+
+
+def test_offpolicy_play_env_cfg_override_disables_compile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Playback/eval disables MDP compilation and step CUDA graphs to keep vis state live."""
+    mod = _offpolicy()
+    cfg = _offpolicy_cfg(["task=g1_motion_tracking/mjwarp"], algo="flashsac")
+    monkeypatch.delenv("UNILAB_DP_RANK", raising=False)
+    monkeypatch.setattr(mod, "rank_local_cuda_device", lambda rank: "cuda:0")
+    monkeypatch.setattr("unilab.utils.device.get_default_device", lambda: "cuda:0", raising=False)
+
+    override = mod.build_offpolicy_play_env_cfg_override("flashsac", cfg)
+    assert override is not None
+    assert "compile" in override
+    assert override["compile"]["mode"] == "eager"
+    assert override["compile"]["whole_step_cuda_graph"] is False
