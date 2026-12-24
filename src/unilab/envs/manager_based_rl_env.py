@@ -11,12 +11,15 @@ import re
 import secrets
 import time
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 import gymnasium as gym
 import torch
 from unisim.backend.base import (
+    COMPLETION_CONTRACT_VERSION,
+    CompletionToken,
     DebugOverlayGetter,
     DebugPrimitive,
     SimBackend,
@@ -39,6 +42,7 @@ from unilab.base.config_overrides import (
 )
 from unilab.base.contracts.env import EnvAlgoCapabilities
 from unilab.base.contracts.observations import ImageTermLayout
+from unilab.base.contracts.rollout import RolloutTensorBuffers
 from unilab.base.cpu_runtime import apply_cpu_confinement
 from unilab.base.entity import (
     EntityCfg,
@@ -61,6 +65,8 @@ from unilab.base.variants import (
     build_fixed_variant_plan,
     require_fixed_variant_support,
 )
+from unilab.compiler.config import CompileCfg
+from unilab.compiler.runtime import CompiledTaskRuntime, allocate_rollout_buffers
 from unilab.dtype_config import get_global_dtype
 from unilab.envs import mdp
 from unilab.managers import (
@@ -176,8 +182,14 @@ class ManagerBasedRlEnvCfg(EnvCfg):
     # ``true`` to opt in; the default ``false`` keeps the eager path.
     autoreset_cuda_graph: bool = False
     autoreset_graph_capture_mode: str = "thread_local"
+    compile: CompileCfg = field(default_factory=CompileCfg)
 
     def validate(self) -> None:
+        if not isinstance(self.compile, CompileCfg):
+            raise TypeError(
+                f"ManagerBasedRlEnvCfg compile must be CompileCfg, got {type(self.compile).__name__}"
+            )
+        self.compile.validate()
         if self.collector_tensor_device is not None:
             if (
                 not isinstance(self.collector_tensor_device, str)
@@ -398,6 +410,185 @@ def _resolve_backend_entity_contract(
     return (primary_root or root_entities[0])[1], body_state_requested, selected_names
 
 
+_G1_TERM_MOD = "unilab.tasks.locomotion.g1.manager_terms"
+_G1_FOOT_CONTACT_SENSORS: tuple[str, ...] = (
+    "left_foot_contact_0",
+    "left_foot_contact_1",
+    "left_foot_contact_2",
+    "left_foot_contact_3",
+    "right_foot_contact_0",
+    "right_foot_contact_1",
+    "right_foot_contact_2",
+    "right_foot_contact_3",
+)
+_STATIC_IMPLICIT_SENSORS: dict[str, tuple[str, ...]] = {
+    f"{_G1_TERM_MOD}.g1_tilt_exceeded": ("torso_upvector",),
+    f"{_G1_TERM_MOD}.penalty_feet_ori": ("left_foot_quat", "right_foot_quat"),
+    f"{_G1_TERM_MOD}.feet_phase": ("left_foot_pos", "right_foot_pos", "pelvis_local_linvel"),
+    f"{_G1_TERM_MOD}.feet_phase_contrast": (
+        "left_foot_pos",
+        "right_foot_pos",
+        "pelvis_local_linvel",
+    ),
+    f"{_G1_TERM_MOD}.feet_phase_contact": (
+        "left_foot_pos",
+        "right_foot_pos",
+        "pelvis_local_linvel",
+        *_G1_FOOT_CONTACT_SENSORS,
+    ),
+    f"{_G1_TERM_MOD}.feet_double_stance": (
+        "left_foot_pos",
+        "right_foot_pos",
+        "pelvis_local_linvel",
+        *_G1_FOOT_CONTACT_SENSORS,
+    ),
+    f"{_G1_TERM_MOD}.feet_air_time": _G1_FOOT_CONTACT_SENSORS,
+    f"{_G1_TERM_MOD}.penalty_close_feet_xy": ("left_foot_pos", "right_foot_pos"),
+    f"{_G1_TERM_MOD}.forward_progress": ("pelvis_local_linvel",),
+    f"{_G1_TERM_MOD}.under_speed": ("pelvis_local_linvel",),
+    f"{_G1_TERM_MOD}.G1WalkRewardPack": (
+        "pelvis_local_linvel",
+        "torso_gyro",
+        "torso_upvector",
+        "left_foot_quat",
+        "right_foot_quat",
+        "left_foot_pos",
+        "right_foot_pos",
+    ),
+    f"{_G1_TERM_MOD}.G1WalkTerminationPack": ("torso_upvector",),
+}
+
+
+def _resolve_active_sensor_names(cfg: ManagerBasedRlEnvCfg) -> tuple[str, ...] | None:
+    """Statically collect XML sensor names consumed by ``cfg`` for cold-path pruning.
+
+    Returns ``None`` if any unknown custom term could access undeclared sensors
+    so pruning always fails safe.
+    """
+    sensors: list[str] = []
+
+    def _collect_from_term(term_cfg: Any) -> bool:
+        if term_cfg is None:
+            return True
+        explicit_declared = False
+        params = getattr(term_cfg, "params", None) or {}
+        if isinstance(params, Mapping):
+            sname = params.get("sensor_name")
+            if isinstance(sname, str) and sname:
+                sensors.append(sname)
+                explicit_declared = True
+            snames = params.get("sensor_names")
+            if isinstance(snames, (list, tuple)):
+                for s in snames:
+                    if isinstance(s, str) and s:
+                        sensors.append(s)
+                        explicit_declared = True
+            sgroups = params.get("sensor_groups")
+            if isinstance(sgroups, (list, tuple)):
+                for grp in sgroups:
+                    if isinstance(grp, (list, tuple)):
+                        for s in grp:
+                            if isinstance(s, str) and s:
+                                sensors.append(s)
+                                explicit_declared = True
+        func = getattr(term_cfg, "func", None)
+        if isinstance(func, str):
+            mod_ok = func.startswith("unilab.")
+            qual = func
+        else:
+            fmod = getattr(func, "__module__", "") or ""
+            mod_ok = fmod.startswith("unilab.")
+            qual = f"{fmod}.{getattr(func, '__qualname__', type(func).__qualname__)}"
+        if not mod_ok:
+            return False
+        implicit = _STATIC_IMPLICIT_SENSORS.get(qual)
+        if implicit is not None:
+            sensors.extend(implicit)
+            return True
+        # Inspect class-level or instance-level tensor_sensor_names
+        t_sensors = getattr(func, "tensor_sensor_names", None)
+        if isinstance(t_sensors, (list, tuple)):
+            sensors.extend(s for s in t_sensors if isinstance(s, str) and s)
+        elif isinstance(t_sensors, property) and not explicit_declared:
+            # Class declares dynamic tensor_sensor_names without static params or
+            # implicit registration: fail safe and disable cold-path pruning.
+            return False
+        return True
+
+    for group_cfg in (cfg.observations or {}).values():
+        if group_cfg is None:
+            continue
+        for tcfg in (group_cfg.terms or {}).values():
+            if not _collect_from_term(tcfg):
+                return None
+    for mapping in (cfg.rewards, cfg.terminations, cfg.events, cfg.metrics):
+        for m_tcfg in (mapping or {}).values():
+            if not _collect_from_term(m_tcfg):
+                return None
+
+    # Scan commands for command-owned sensor reads (e.g. UniformVelocityCommand).
+    from unilab.envs.mdp.commands.velocity_command import (
+        UniformVelocityCommand,
+        UniformVelocityCommandCfg,
+    )
+
+    for cmd_cfg in (cfg.commands or {}).values():
+        if cmd_cfg is None:
+            continue
+        cmd_qual = f"{type(cmd_cfg).__module__}.{type(cmd_cfg).__qualname__}"
+        if cmd_qual == "unilab.tasks.motion_tracking.common.manager_terms.MotionCommandCfg":
+            continue
+        if cmd_qual == f"{_G1_TERM_MOD}.G1VelocityCommandCfg":
+            sensors.extend(("pelvis_local_linvel", "torso_gyro"))
+            continue
+        if isinstance(cmd_cfg, UniformVelocityCommandCfg):
+            # UniformVelocityCommand accepts robot-specific sensor aliases
+            # (G1 ``pelvis_local_linvel``/``torso_gyro`` vs Go2 ``local_linvel``/``gyro``).
+            # If the task's observations/rewards already declare one alias per
+            # required channel, keep that exact model-native sensor; otherwise
+            # fail safe so we never request a sensor missing from the XML.
+            collected = set(sensors)
+            for aliases in UniformVelocityCommand.packed_sensor_aliases.values():
+                if not any(alias in collected for alias in aliases):
+                    return None
+            continue
+        # Unknown command term: check explicit attributes or fail safe
+        cmd_t_sensors = getattr(cmd_cfg, "tensor_sensor_names", None)
+        if isinstance(cmd_t_sensors, (list, tuple)):
+            sensors.extend(s for s in cmd_t_sensors if isinstance(s, str) and s)
+        else:
+            return None
+
+    if not sensors:
+        return None
+    return tuple(dict.fromkeys(sensors))
+
+
+class _TorchStreamCompletionToken(CompletionToken):
+    """CUDA-event-backed completion receipt for compiled ``step()`` callers.
+
+    Recorded on the current Torch CUDA stream immediately after the compiled
+    step (or standalone CUDA graph replay) finishes enqueuing all transition
+    writes, ordering legacy subprocess replay ingress consumers without
+    adding allocations to ``step_in_place()``.
+    """
+
+    def __init__(self, *, sequence: int, producer_id: str, event: torch.cuda.Event) -> None:
+        object.__setattr__(self, "contract_version", COMPLETION_CONTRACT_VERSION)
+        object.__setattr__(self, "operation", "step")
+        object.__setattr__(self, "sequence", int(sequence))
+        object.__setattr__(self, "producer_id", str(producer_id))
+        object.__setattr__(self, "_event", event)
+        self.__post_init__()
+
+    def wait_before_read(self, stream: Any | None = None) -> None:
+        event: torch.cuda.Event = object.__getattribute__(self, "_event")
+        if stream is None:
+            event.synchronize()
+        else:
+            event.wait(stream)
+
+
 class ManagerBasedRlEnv(TorchEnv):
     """Manager-Based runtime with a Torch public lifecycle.
 
@@ -553,6 +744,17 @@ class ManagerBasedRlEnv(TorchEnv):
             self.observation_manager.bind_read_phase()
             self.command_manager.bind_read_phase()
             self._validate_manager_tensor_runtime()
+            self._rollout_buffers: RolloutTensorBuffers = allocate_rollout_buffers(self)
+            self._compiled_runtime: CompiledTaskRuntime | None = (
+                CompiledTaskRuntime(self, cfg.compile, self._rollout_buffers)
+                if cfg.compile.mode != "eager"
+                else None
+            )
+            self._compiled_step_state: TorchEnvState | None = None
+            self._compiled_completion_seq: int = 0
+            self._compiled_completion_producer_id: str = (
+                f"compiled-{self._backend.backend_type}-{id(self)}"
+            )
         except BaseException as exc:
             self._cleanup_failed_initialization(exc)
             raise
@@ -1202,9 +1404,8 @@ class ManagerBasedRlEnv(TorchEnv):
         try:
             return self._backend.get_state_views(("ctrl",))["ctrl"].to(device=self.device)
         except KeyError:
-            # IsaacSim's mapped CUDA IPC arena owns a control tensor, but state
-            # views remain deliberately limited to qpos/qvel. Zero is the
-            # backend bootstrap value and remains the cold-path seed.
+            # Backends whose state views omit ctrl start from zero control on
+            # the cold bootstrap path.
             return torch.zeros_like(self._control)
 
     @staticmethod
@@ -1520,7 +1721,132 @@ class ManagerBasedRlEnv(TorchEnv):
             self.obs_buf = self._working_state.obs
         return state
 
+    @property
+    def compiled_runtime(self) -> CompiledTaskRuntime | None:
+        """Return the active compiled MDP runtime, or ``None`` in eager mode."""
+        return self._compiled_runtime
+
+    @property
+    def rollout_buffers(self) -> RolloutTensorBuffers:
+        """Return persistent fixed-address ``RolloutTensorBuffers`` for in-place rollout."""
+        return self._rollout_buffers
+
+    @property
+    def supports_device_graph_capture(self) -> bool:
+        """Whether ``step_in_place()`` can be captured into an external CUDA graph."""
+        if self._compiled_runtime is not None:
+            return self._compiled_runtime.supports_device_graph_capture
+        return False
+
+    def graph_generators(self) -> tuple[torch.Generator, ...]:
+        """Return CUDA random generators that must be registered before CUDA graph capture."""
+        if self._compiled_runtime is not None:
+            return self._compiled_runtime.graph_generators()
+        return tuple(self._graph_generators())
+
+    def on_graph_replay(self) -> None:
+        """Advance host-side counters and capture transitions after an external graph replay."""
+        if self._compiled_runtime is not None:
+            self._compiled_runtime.on_graph_replay()
+            return
+        self.step_counter += 1
+        self.common_step_counter += 1
+        self._sim_step_counter += self._cfg.sim_substeps
+
+    def bind_step_capture(self, stream: torch.cuda.Stream) -> AbstractContextManager[None]:
+        """Bind backend & scene stream state for whole-step CUDA graph capture."""
+        if self._compiled_runtime is not None:
+            return self._compiled_runtime.bind_step_capture(stream)
+        if not self.supports_device_graph_capture:
+            raise NotImplementedError(
+                f"Backend '{self._backend.backend_type}' on {self.device} "
+                "does not support device CUDA graph capture"
+            )
+        return cast(AbstractContextManager[None], self._backend.torch_graph_capture_scope(stream))
+
+    def reset_in_place(self) -> None:
+        """Reset all environments and populate ``rollout_buffers`` in place."""
+        if self._compiled_runtime is not None:
+            self._compiled_runtime.reset_in_place()
+            return
+        state = self.init_state() if self._state is None else self._reset_to_state()
+        buf = self._rollout_buffers
+        buf.obs_actor.copy_(state.obs["obs"])
+        buf.next_obs_actor.copy_(state.obs["obs"])
+        if "critic" in state.obs:
+            buf.obs_critic.copy_(state.obs["critic"])
+            buf.next_obs_critic.copy_(state.obs["critic"])
+        buf.reward.zero_()
+        buf.terminated.fill_(False)
+        buf.truncated.fill_(False)
+        buf.done.fill_(False)
+        buf.finite_ok.fill_(True)
+
+    def _reset_to_state(self) -> TorchEnvState:
+        self.reset(None)
+        assert self._state is not None
+        return self._state
+
+    def step_in_place(self) -> None:
+        """Advance all environments in place from ``rollout_buffers.action``."""
+        if self._compiled_runtime is not None:
+            if self._state is None:
+                self._compiled_runtime.reset_in_place()
+            self._compiled_runtime.step_in_place()
+            return
+        # Eager Tier 0 fallback populating RolloutTensorBuffers in place
+        buf = self._rollout_buffers
+        state = self.step(buf.action)
+        final_obs = state.final_observation
+        if final_obs is not None:
+            buf.next_obs_actor.copy_(final_obs["obs"])
+            if "critic" in final_obs:
+                buf.next_obs_critic.copy_(final_obs["critic"])
+        else:
+            buf.next_obs_actor.copy_(state.obs["obs"])
+            if "critic" in state.obs:
+                buf.next_obs_critic.copy_(state.obs["critic"])
+        buf.obs_actor.copy_(state.obs["obs"])
+        if "critic" in state.obs:
+            buf.obs_critic.copy_(state.obs["critic"])
+        if buf.reward.data_ptr() != state.reward.data_ptr():
+            buf.reward.copy_(state.reward)
+        if buf.terminated.data_ptr() != state.terminated.data_ptr():
+            buf.terminated.copy_(state.terminated)
+        if buf.truncated.data_ptr() != state.truncated.data_ptr():
+            buf.truncated.copy_(state.truncated)
+        torch.logical_or(buf.terminated, buf.truncated, out=buf.done)
+        buf.finite_ok[0] = self._finite_verdict
+
     def step(self, actions: torch.Tensor) -> TorchEnvState:
+        if self._compiled_runtime is not None:
+            if self._state is None:
+                self._compiled_runtime.reset_in_place()
+            buf = self._rollout_buffers
+            buf.action.copy_(actions)
+            self._compiled_runtime.step_with_standalone_graph()
+            if self._compiled_step_state is None:
+                assert self._state is not None
+                self._compiled_step_state = TorchEnvState(
+                    obs=buf.obs_groups,
+                    reward=buf.reward,
+                    terminated=buf.terminated,
+                    truncated=buf.truncated,
+                    info=self._state.info,
+                    final_observation=buf.next_obs_groups,
+                )
+            self._publish_reward_components(self._compiled_step_state)
+            if self.produces_completion_receipts and self.device.type == "cuda":
+                event = torch.cuda.Event()
+                event.record(torch.cuda.current_stream(self.device))
+                self._compiled_completion_seq += 1
+                self._compiled_step_state.info["completion"] = _TorchStreamCompletionToken(
+                    sequence=self._compiled_completion_seq,
+                    producer_id=self._compiled_completion_producer_id,
+                    event=event,
+                )
+            self._state = self._compiled_step_state
+            return self._compiled_step_state
         if not self._autoreset and bool(self._manual_reset_pending.any()):
             pending = (
                 self._manual_reset_pending.nonzero(as_tuple=False).flatten().detach().cpu().tolist()
@@ -1594,7 +1920,7 @@ class ManagerBasedRlEnv(TorchEnv):
         # the action-phase packet first; in-phase mutations explicitly invalidate
         # it below.
         timing = state.info.setdefault("timing", {})
-        timer = PhaseTimer(cpu=False)
+        timer = PhaseTimer(cpu=False, enabled=self._enable_diagnostics)
         timer.mark("update_state_read_boundary")
         self.scene._invalidate_state_reads()
         with self.scene._scoped_state_reads():
@@ -1606,7 +1932,7 @@ class ManagerBasedRlEnv(TorchEnv):
 
     def _update_state_in_read_phase(self, state: TorchEnvState) -> TorchEnvState:
         timing = state.info.setdefault("timing", {})
-        timer = PhaseTimer(cpu=False)
+        timer = PhaseTimer(cpu=False, enabled=self._enable_diagnostics)
         timer.mark("update_state_queue")
         with timer.phase("update_state_termination"):
             with timer.phase("update_state_prelude"):
@@ -2183,6 +2509,8 @@ class ManagerBasedRlEnv(TorchEnv):
         self._sim_step_counter = self.step_counter * self._cfg.sim_substeps
 
     def close(self) -> None:
+        if self._compiled_runtime is not None:
+            self._compiled_runtime.release_graphs()
         self.observation_manager.close()
         read_plan = self.scene.read_plan
         if read_plan is not None:
@@ -2243,6 +2571,7 @@ def make_manager_based_rl_env(
     base_name, body_state_requested, tracked_body_names = _resolve_backend_entity_contract(
         cfg, backend_type=backend_type
     )
+    active_sensor_names = _resolve_active_sensor_names(cfg)
     backend_kwargs = env_backend_kwargs(cfg)
     backend_kwargs["base_name"] = base_name
 
@@ -2253,6 +2582,7 @@ def make_manager_based_rl_env(
         cfg.sim_dt,
         body_state_required=body_state_requested,
         tracked_body_names=tracked_body_names,
+        active_sensor_names=active_sensor_names,
         **backend_kwargs,
     )
     try:

@@ -719,6 +719,7 @@ def test_masked_reset_diagnostics_publish_complete_intervals(device: str) -> Non
         masked_autoreset=True,
         persistent_step_buffers=True,
         finite_validation_interval=3,
+        enable_diagnostics=True,
     )
     env.reset()
     env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device=device))
@@ -775,6 +776,7 @@ def test_nonfatal_observation_polls_publish_aligned_reset_diagnostics(
         masked_autoreset=True,
         persistent_step_buffers=True,
         finite_validation_interval=3,
+        enable_diagnostics=True,
         observations={
             "actor": ObservationGroupCfg(
                 terms={"policy": ObservationTermCfg(func=observation, history_length=3)},
@@ -1156,6 +1158,7 @@ def test_autoreset_graph_publishes_reset_diagnostics_across_replays() -> None:
         autoreset_cuda_graph=True,
         autoreset_graph_warmup=1,
         finite_validation_interval=3,
+        enable_diagnostics=True,
     )
     env.reset()
     env.set_episode_length_buf(torch.zeros(NUM_ENVS, dtype=torch.int64, device="cuda"))
