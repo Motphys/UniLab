@@ -8,8 +8,6 @@ declared device.
 
 from __future__ import annotations
 
-from typing import cast
-
 import torch
 
 
@@ -41,28 +39,6 @@ def _bounds(
     if tensor.numel() == 0:
         raise ValueError(f"ManagerRng {name} cannot be empty")
     return tensor
-
-
-def _sampled_value(
-    value: torch.Tensor | float,
-    shape: tuple[int, ...],
-    *,
-    device: torch.device,
-) -> torch.Tensor:
-    if not isinstance(value, float):
-        expanded = cast(torch.Tensor, value)
-        return expanded.expand(shape)
-    return torch.full(shape, value, device=device)
-
-
-def _sampled_bounds(
-    low: torch.Tensor | float,
-    high: torch.Tensor | float,
-    shape: tuple[int, ...],
-    *,
-    device: torch.device,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    return _sampled_value(low, shape, device=device), _sampled_value(high, shape, device=device)
 
 
 class ManagerRng:
@@ -118,9 +94,13 @@ class ManagerRng:
         shape = _shape(size)
         low_t = _bounds(low, name="low", device=self.device, dtype=dtype)
         high_t = _bounds(high, name="high", device=self.device, dtype=dtype)
+        if isinstance(low_t, float) and isinstance(high_t, float):
+            if low_t == high_t:
+                return torch.full(shape, low_t, dtype=dtype, device=self.device)
+            unit = torch.rand(shape, dtype=dtype, device=self.device, generator=self.generator)
+            return unit.mul_(high_t - low_t).add_(low_t)
         unit = torch.rand(shape, dtype=dtype, device=self.device, generator=self.generator)
-        sampled_low, sampled_high = _sampled_bounds(low_t, high_t, shape, device=self.device)
-        return unit * (sampled_high - sampled_low) + sampled_low
+        return unit.mul_(high_t - low_t).add_(low_t)
 
     def standard_normal(
         self, size: int | tuple[int, ...], *, dtype: torch.dtype = torch.float32
@@ -138,9 +118,10 @@ class ManagerRng:
         shape = _shape(size)
         mean_t = _bounds(mean, name="mean", device=self.device, dtype=dtype)
         std_t = _bounds(std, name="std", device=self.device, dtype=dtype)
+        if isinstance(mean_t, float) and isinstance(std_t, float) and std_t == 0.0:
+            return torch.full(shape, mean_t, dtype=dtype, device=self.device)
         unit = torch.randn(shape, dtype=dtype, device=self.device, generator=self.generator)
-        sampled_mean, sampled_std = _sampled_bounds(mean_t, std_t, shape, device=self.device)
-        return sampled_mean + sampled_std * unit
+        return unit.mul_(std_t).add_(mean_t)
 
     def integers(
         self,

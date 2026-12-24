@@ -92,6 +92,7 @@ class SensorTermBase(ManagerTermBase):
     """Cold-path named-sensor binding shared by locomotion manager terms."""
 
     _allowed_params: ClassVar[frozenset[str]] = frozenset()
+    supports_reset_selection: ClassVar[bool] = True
 
     @property
     def tensor_sensor_names(self) -> tuple[str, ...]:

@@ -73,7 +73,7 @@ class PlayInteractiveArgs:
     require_keyboard_command_obs: bool = True
     algo: str = "ppo"
     # Physics owner selected by the interactive CLI. MuJoCo remains the viewer
-    # implementation for every value, including ``drake``.
+    # implementation for interactive playback.
     sim: str = "mujoco"
 
 
@@ -413,9 +413,8 @@ class RslRlPlaybackSession:
         action_space = self.env.action_space
         action_dim = int(action_space.shape[0])
         if self.action_mode == "policy" and self.policy is not None:
-            # Backends may expose double-precision observations (Drake's
-            # native state/sensor path does). Policies are trained and stored
-            # in float32, so normalize the playback tensor at this boundary.
+            # Policies are trained and stored in float32, so normalize the
+            # playback tensor dtype at this boundary.
             if isinstance(self.obs, torch.Tensor) and self.obs.dtype != torch.float32:
                 self.obs = self.obs.float()
             return self.policy(self.obs)
@@ -1117,9 +1116,8 @@ def build_offpolicy_play_env_cfg_override(
 ) -> dict[str, Any] | None:
     """Build the off-policy play override, including backend render intent.
 
-    Training and playback deliberately use separate adapters: an IsaacSim
-    renderer must be selected before the worker's Kit ``INIT`` handshake, but
-    learner/collector environments must stay on the no-rendering experience.
+    Training and playback deliberately use separate adapter configurations so
+    learner/collector environments stay headless while play enables rendering.
     """
     from unilab.base.config_adapter import EnvConfigAdapter
     from unilab.training.common import assert_offpolicy_task_choice_matches_algo

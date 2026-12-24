@@ -19,6 +19,7 @@ import torch
 
 from unilab.base.backend_factory import create_backend, env_backend_kwargs
 from unilab.base.curriculum import EpisodeLengthTracker
+from unilab.base.reset_selection import ResetSelection
 from unilab.base.reset_selectors import ResetMaskBuffer
 from unilab.envs.manager_based_rl_env import (
     ManagerBasedRlEnv as _ConcreteManagerBasedRlEnv,
@@ -261,7 +262,7 @@ def _advance_gait(env: _G1Env, context: _G1GaitContext) -> torch.Tensor:
         raise ValueError("G1 gait terms common_step_counter cannot move backwards")
     steps = counter - context.last_counter
     if steps:
-        context.phase = torch.remainder(context.phase + steps * context.delta, 2.0 * math.pi)
+        context.phase.add_(steps * context.delta).remainder_(2.0 * math.pi)
     context.last_counter = counter
     return context.phase
 
@@ -307,6 +308,7 @@ class G1GaitPhase(ManagerTermBase):
     """Two-foot gait phase observation in radians, with per-reset phase sampling."""
 
     _allowed_params: ClassVar[frozenset[str]] = frozenset({"frequency", "init_mode"})
+    supports_reset_selection: ClassVar[bool] = True
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: _G1Env):
         super().__init__(env)
@@ -644,6 +646,7 @@ class g1_base_height_below_minimum(ManagerTermBase):
     """
 
     _allowed_params = frozenset({"minimum_height"})
+    supports_reset_selection: ClassVar[bool] = True
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: _G1Env):
         super().__init__(env)
@@ -753,6 +756,8 @@ class penalty_close_feet_xy(_SensorTerm):
 
 class weighted_pose(ManagerTermBase):
     """Weighted L2 penalty for joint position deviation from the default pose."""
+
+    supports_reset_selection: ClassVar[bool] = True
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRlEnv):
         super().__init__(env)
@@ -868,6 +873,7 @@ class G1PenaltyCurriculum(ManagerTermBase):
     the configured thresholds.
     """
 
+    supports_reset_selection: ClassVar[bool] = True
     _allowed_params: ClassVar[frozenset[str]] = frozenset(
         {
             "initial_scale",
@@ -917,24 +923,73 @@ class G1PenaltyCurriculum(ManagerTermBase):
         self._tracker = EpisodeLengthTracker(env.num_envs, device=env.device)
         self._reset_mask_buffer = ResetMaskBuffer(env.num_envs, torch.device(env.device))
         self._original_weights: dict[str, float] = {}
+        orig_list: list[float] = []
+        penalty_flags: list[bool] = []
         for name in env.reward_manager.active_terms:
             weight = float(env.reward_manager.get_term_cfg(name).weight)
+            orig_list.append(weight)
             if weight < 0.0:
                 self._original_weights[name] = weight
+                penalty_flags.append(True)
+            else:
+                penalty_flags.append(False)
+        dev = torch.device(env.device)
+        self._current_scale_tensor = torch.tensor(
+            self._current_scale, dtype=torch.float32, device=dev
+        )
+        self._original_weight_tensor = torch.tensor(orig_list, dtype=torch.float32, device=dev)
+        self._penalty_term_mask = torch.tensor(penalty_flags, dtype=torch.bool, device=dev)
+        self._live_weight_tensor = torch.empty_like(self._original_weight_tensor)
         self._apply_scale()
 
     def _apply_scale(self) -> None:
         env = cast("_G1Env", self._env)
         for name, original in self._original_weights.items():
             env.reward_manager.get_term_cfg(name).weight = original * self._current_scale
+        self._current_scale_tensor.fill_(self._current_scale)
+        torch.where(
+            self._penalty_term_mask,
+            self._original_weight_tensor * self._current_scale_tensor,
+            self._original_weight_tensor,
+            out=self._live_weight_tensor,
+        )
+        sync_fn = getattr(env.reward_manager, "sync_device_weights", None)
+        if callable(sync_fn):
+            sync_fn(self._live_weight_tensor)
 
     def __call__(
         self,
         env: _G1Env,
-        env_ids: torch.Tensor | slice | None,
+        env_ids: torch.Tensor | ResetSelection | slice | None,
         **params: Any,
     ) -> dict[str, float]:
         del params
+        if isinstance(env_ids, ResetSelection):
+            done_mask = env.reset_buf & env_ids.mask
+            has_done = done_mask.any()
+            self._tracker.update_masked(env.episode_length_buf, done_mask)
+            avg = self._tracker.average
+            scale = self._current_scale_tensor
+            next_scale = torch.where(
+                avg < self._level_down_threshold,
+                scale * (1.0 - self._degree),
+                torch.where(
+                    avg > self._level_up_threshold,
+                    scale * (1.0 + self._degree),
+                    scale,
+                ),
+            ).clamp(self._min_scale, self._max_scale)
+            self._current_scale_tensor.copy_(torch.where(has_done, next_scale, scale))
+            torch.where(
+                self._penalty_term_mask,
+                self._original_weight_tensor * self._current_scale_tensor,
+                self._original_weight_tensor,
+                out=self._live_weight_tensor,
+            )
+            sync_fn = getattr(env.reward_manager, "sync_device_weights", None)
+            if callable(sync_fn):
+                sync_fn(self._live_weight_tensor)
+            return {}
         device = env.device
         if env_ids is None:
             ids = torch.arange(env.num_envs, dtype=torch.int64, device=device)
@@ -978,7 +1033,7 @@ class G1PenaltyCurriculum(ManagerTermBase):
             "penalty_scale": self._current_scale,
         }
 
-    def reset(self, env_ids: torch.Tensor) -> None:
+    def reset(self, env_ids: torch.Tensor | ResetSelection) -> None:
         """Row boundary for the global curriculum state."""
         del env_ids
 
@@ -1043,6 +1098,8 @@ class G1WalkResetOwner(ResetOwner):
     device synchronization on the reset hot path.
     """
 
+    supports_reset_selection = True
+
     def __init__(self, cfg: G1WalkResetOwnerCfg, env: _G1Env):
         super().__init__(cfg, env)
         command_manager = getattr(env, "command_manager", None)
@@ -1059,7 +1116,7 @@ class G1WalkResetOwner(ResetOwner):
         if getattr(env, "rng", None) is None:
             raise NotImplementedError("G1WalkResetOwner requires the Manager RNG")
 
-    def reset_transaction(self, env_ids: torch.Tensor) -> dict[str, float]:
+    def reset_transaction(self, env_ids: torch.Tensor | ResetSelection) -> dict[str, float]:
         env = cast("_G1Env", self._env)
         command = env.command_manager.get_term(self.cfg.command_name)
         if not callable(getattr(command, "reset", None)):
@@ -1070,7 +1127,7 @@ class G1WalkResetOwner(ResetOwner):
         command.reset(env_ids)
         return {}
 
-    def reset_committed(self, env_ids: torch.Tensor) -> dict[str, float]:
+    def reset_committed(self, env_ids: torch.Tensor | ResetSelection) -> dict[str, float]:
         env = cast("_G1Env", self._env)
         env.action_manager.clear_action_state(env_ids)
         env.metrics_manager.clear_episode_state(env_ids)
@@ -1341,9 +1398,12 @@ def make_g1_walk_env(
 
     cfg.validate()
     assert cfg.scene is not None
+    from unilab.envs.manager_based_rl_env import _resolve_active_sensor_names
+
     base_name, body_state_requested, tracked_body_names = _resolve_backend_entity_contract(
         cfg, backend_type=backend_type
     )
+    active_sensor_names = _resolve_active_sensor_names(cfg)
     backend_kwargs = env_backend_kwargs(cfg)
     backend_kwargs["base_name"] = base_name
 
@@ -1354,6 +1414,7 @@ def make_g1_walk_env(
         cfg.sim_dt,
         body_state_required=body_state_requested,
         tracked_body_names=tracked_body_names,
+        active_sensor_names=active_sensor_names,
         **backend_kwargs,
     )
     try:

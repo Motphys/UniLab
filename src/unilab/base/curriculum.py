@@ -38,8 +38,6 @@ class EpisodeLengthTracker:
             raise ValueError("episode lengths and update mask must share one shape")
         selected_mask = mask.to(device=self._average.device, dtype=torch.bool)
         count = selected_mask.sum()
-        if bool(count == 0):
-            return
         lengths = episode_lengths.to(dtype=torch.float64, device=self._average.device)
         selected = torch.where(
             selected_mask,
@@ -48,7 +46,8 @@ class EpisodeLengthTracker:
         )
         batch_average = selected.sum() / count.clamp(min=1)
         weight = (count.to(dtype=torch.float64) / float(self.window_size)).clamp(max=1.0)
-        self._average.add_((batch_average - self._average) * weight)
+        updated = self._average + (batch_average - self._average) * weight
+        self._average.copy_(torch.where(count > 0, updated, self._average))
 
     @property
     def average(self) -> torch.Tensor:

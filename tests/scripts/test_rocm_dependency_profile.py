@@ -70,11 +70,12 @@ def test_rocm_lock_contains_profile_runtime_dependencies() -> None:
     assert "numba" not in root_dependencies
 
 
-def test_rocm_profile_publishes_genesis_extra() -> None:
+def test_rocm_profile_excludes_retired_extras() -> None:
     for path in (ROOT / "pyproject.toml", ROOT / "pyproject.rocm.toml"):
         project = _project(path)
         extras = project["project"]["optional-dependencies"]
-        assert extras["genesis"] == ["genesis-world==1.3.3"]
+        for retired in ("genesis", "drake", "newton", "superdex"):
+            assert retired not in extras
 
 
 def test_mjwarp_extra_pins_mujoco_42_line() -> None:

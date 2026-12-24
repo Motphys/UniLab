@@ -85,83 +85,24 @@ class EnvCfg:
     ctrl_dt: float = 0.01
     render_spacing: float = 1.0
     render_offset_mode: str = "grid"
-    drake_backend_mode: str = "batch"
-    drake_nthread: int = 0
-    # SuperDex native robots are resolved through the local asset hub registry.
-    # 0 selects affinity-aware native C++ scene batching.
-    superdex_num_workers: int = 0
-    # "batch" steps scenes on native SceneBatchExecutor workers; "serial" steps
-    # every scene on the environment thread for native debugger sessions.
-    superdex_execution_mode: str = "batch"
-    superdex_assets_root: Optional[str] = None
-    superdex_effort_limits: Optional[list[float]] = None
-    superdex_allow_contact_approximation: bool = False
-    # MotrixSim constraint-solver iterations per step. The default of 3 keeps
-    # task owners on the historical adapter-side budget: unisim-core 2.9.0
-    # preserves the authored/imported ``<option iterations>`` when this is
-    # None, while pre-2.9.0 adapters always forced 3. Set an explicit value
-    # per owner (or null to adopt the authored XML value).
+    # Gate per-step host PhaseTimer and device ResetDoneDiagnostics off by
+    # default to eliminate os.times() syscalls and 33+ GPU clock kernels/step.
+    enable_diagnostics: bool = False
+    # MotrixSim constraint-solver iterations per step.
     motrix_max_iterations: Optional[int] = 3
     # Explicit CPU block owned by this env's process (Linux affinity only).
-    # ``cpu_ids[i]`` pins MuJoCo BatchEnvPool worker thread ``i`` to one CPU,
-    # and likewise pins MotrixSim's shared worker pool to the listed cores
-    # (worker ``i`` takes ``cpu_ids[i % len(cpu_ids)]``); env construction
-    # also confines the owning process and its already-running native threads
-    # to the same block so host-side post-step compute stays inside the rank's
-    # partition. ``None`` keeps the default OS scheduling behavior.
     cpu_ids: Optional[list[int]] = None
-    # ``mjwarp`` owns contact/constraint storage independently from MuJoCo.
-    # Keep its capacity knobs explicit in the task owner configuration so a
-    # device profile never relies on an implicit backend-wide allocation size.
+    # ``mjwarp`` contact/constraint storage capacities.
     mjwarp_nconmax: Optional[int] = None
     mjwarp_njmax: Optional[int] = None
-    # Check MJWarp contact/constraint capacity every N physics steps. When
-    # nonzero, the env publishes pending checks after every control step.
-    # Zero disables the monitor and preserves the default hot path.
+    # Check MJWarp contact/constraint capacity every N physics steps.
     mjwarp_overflow_check_interval: int = 0
     # ``mtxwarp`` uses the rank-local CUDA device and owns its per-world
     # contact and constraint-row storage.
     mtxwarp_device: Optional[str] = None
-    # MotrixSim's conservative estimate is small for a contact-rich humanoid, so
-    # the owner profile declares the capacities explicitly like ``mjwarp``.
     mtxwarp_max_contacts: Optional[int] = None
     mtxwarp_max_contact_constraints: Optional[int] = None
     mtxwarp_max_convexhull_pairs: Optional[int] = None
-    # ``newton`` owns MuJoCo-Warp 3.11 capacity and requires explicit CUDA
-    # placement; the process binder supplies the rank-local device when unset.
-    newton_device: Optional[str] = None
-    newton_nconmax: Optional[int] = None
-    newton_njmax: Optional[int] = None
-    newton_capacity_check_steps: int = 1
-    newton_use_cuda_graph: bool = True
-    # IsaacGym Preview 4 runs in an external Python 3.8 worker.
-    isaacgym_device_id: Optional[int] = None
-    isaacgym_worker_timeout_s: Optional[float] = None
-    # ``genesis`` owns one process-wide GPU session.  The explicit device id
-    # must be selected before ``gs.init`` so each data-parallel rank gets its
-    # own simulator device; ``None`` keeps Genesis' current/default device.
-    genesis_device_id: Optional[int] = None
-    # ``genesis`` drops the MJCF global <option> block at import (REPORT #1372
-    # §3.3), so integrator / constraint solver / friction cone / solver
-    # iterations must be explicit owner fields. ``None`` keeps the Genesis
-    # defaults; the backend validates the spellings fail-closed.
-    genesis_integrator: Optional[str] = None
-    genesis_constraint_solver: Optional[str] = None
-    genesis_friction_cone: Optional[str] = None
-    genesis_solver_iterations: Optional[int] = None
-    # IsaacSim/IsaacLab runs in an external Python 3.11 worker. CUDA IPC and
-    # material sharing are explicit because released UniSim versions may not
-    # understand these constructor options.
-    isaacsim_device_id: Optional[int] = None
-    isaacsim_worker_timeout_s: Optional[float] = None
-    isaacsim_render_mode: Optional[str] = None
-    isaacsim_render_width: int = 1280
-    isaacsim_render_height: int = 720
-    isaacsim_tensor_cuda_ipc: bool = False
-    isaacsim_share_friction_materials: bool = False
-    # Mapped IsaacSim scenes may need a grid wider than the worker default when
-    # an owner uses a large task-local support surface. ``None`` keeps 2 m.
-    isaacsim_env_spacing: Optional[float] = None
 
     @property
     def max_episode_steps(self) -> Optional[int]:
@@ -185,6 +126,10 @@ class EnvCfg:
         """
         if self.sim_dt > self.ctrl_dt:
             raise ValueError("sim_dt must be less than or equal to ctrl_dt")
+        if not isinstance(self.enable_diagnostics, bool):
+            raise TypeError(
+                f"enable_diagnostics must be bool, got {type(self.enable_diagnostics).__name__}"
+            )
         if self.fixed_model_variants is not None and not isinstance(
             self.fixed_model_variants, FixedModelVariantCatalogCfg
         ):
@@ -192,41 +137,11 @@ class EnvCfg:
                 "fixed_model_variants must be FixedModelVariantCatalogCfg or None, "
                 f"got {type(self.fixed_model_variants).__name__}"
             )
-        if (
-            isinstance(self.superdex_num_workers, bool)
-            or not isinstance(self.superdex_num_workers, int)
-            or self.superdex_num_workers < 0
-        ):
-            raise ValueError("superdex_num_workers must be an integer >= 0")
-        if self.superdex_execution_mode not in ("batch", "serial"):
-            raise ValueError("superdex_execution_mode must be 'batch' or 'serial'")
-        if self.superdex_assets_root is not None and (
-            not isinstance(self.superdex_assets_root, str) or not self.superdex_assets_root.strip()
-        ):
-            raise ValueError("superdex_assets_root must be a non-empty string or None")
-        if self.superdex_effort_limits is not None:
-            if not isinstance(self.superdex_effort_limits, list) or not self.superdex_effort_limits:
-                raise ValueError("superdex_effort_limits must be a non-empty list or None")
-            if any(
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not np.isfinite(value)
-                or value <= 0
-                for value in self.superdex_effort_limits
-            ):
-                raise ValueError("superdex_effort_limits must contain finite positive numbers")
-        if not isinstance(self.superdex_allow_contact_approximation, bool):
-            raise ValueError("superdex_allow_contact_approximation must be bool")
         for name, value in (
             ("mjwarp_nconmax", self.mjwarp_nconmax),
             ("mjwarp_njmax", self.mjwarp_njmax),
             ("mtxwarp_max_contacts", self.mtxwarp_max_contacts),
-            (
-                "mtxwarp_max_contact_constraints",
-                self.mtxwarp_max_contact_constraints,
-            ),
-            ("newton_nconmax", self.newton_nconmax),
-            ("newton_njmax", self.newton_njmax),
+            ("mtxwarp_max_contact_constraints", self.mtxwarp_max_contact_constraints),
         ):
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value <= 0
@@ -242,22 +157,12 @@ class EnvCfg:
                 "mtxwarp_max_convexhull_pairs must be a non-negative integer "
                 f"or None, got {max_convexhull_pairs!r}"
             )
-        for name, value in (
-            ("mtxwarp_device", self.mtxwarp_device),
-            ("newton_device", self.newton_device),
-        ):
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                raise ValueError(
-                    f"{name} must be a non-empty CUDA device string or None, got {value!r}"
-                )
-        if (
-            isinstance(self.newton_capacity_check_steps, bool)
-            or not isinstance(self.newton_capacity_check_steps, int)
-            or self.newton_capacity_check_steps <= 0
+        if self.mtxwarp_device is not None and (
+            not isinstance(self.mtxwarp_device, str) or not self.mtxwarp_device.strip()
         ):
             raise ValueError(
-                "newton_capacity_check_steps must be a positive integer, "
-                f"got {self.newton_capacity_check_steps!r}"
+                "mtxwarp_device must be a non-empty CUDA device string or None, "
+                f"got {self.mtxwarp_device!r}"
             )
         if (
             isinstance(self.mjwarp_overflow_check_interval, bool)
@@ -268,116 +173,6 @@ class EnvCfg:
                 "mjwarp_overflow_check_interval must be a non-negative integer, "
                 f"got {self.mjwarp_overflow_check_interval!r}"
             )
-        if not isinstance(self.newton_use_cuda_graph, bool):
-            raise ValueError(
-                f"newton_use_cuda_graph must be bool, got {self.newton_use_cuda_graph!r}"
-            )
-        if self.isaacgym_device_id is not None and (
-            isinstance(self.isaacgym_device_id, bool)
-            or not isinstance(self.isaacgym_device_id, int)
-            or self.isaacgym_device_id < 0
-        ):
-            raise ValueError(
-                "isaacgym_device_id must be a non-negative integer or None, "
-                f"got {self.isaacgym_device_id!r}"
-            )
-        if self.isaacgym_worker_timeout_s is not None and (
-            not isinstance(self.isaacgym_worker_timeout_s, (int, float))
-            or isinstance(self.isaacgym_worker_timeout_s, bool)
-            or self.isaacgym_worker_timeout_s <= 0
-        ):
-            raise ValueError(
-                "isaacgym_worker_timeout_s must be a positive number or None, "
-                f"got {self.isaacgym_worker_timeout_s!r}"
-            )
-        if self.genesis_device_id is not None and (
-            isinstance(self.genesis_device_id, bool)
-            or not isinstance(self.genesis_device_id, int)
-            or self.genesis_device_id < 0
-        ):
-            raise ValueError(
-                "genesis_device_id must be a non-negative integer or None, "
-                f"got {self.genesis_device_id!r}"
-            )
-        for name, value in (
-            ("genesis_integrator", self.genesis_integrator),
-            ("genesis_constraint_solver", self.genesis_constraint_solver),
-            ("genesis_friction_cone", self.genesis_friction_cone),
-        ):
-            if value is not None and (not isinstance(value, str) or not value):
-                raise ValueError(f"{name} must be a non-empty string or None, got {value!r}")
-        if self.genesis_solver_iterations is not None and (
-            isinstance(self.genesis_solver_iterations, bool)
-            or not isinstance(self.genesis_solver_iterations, int)
-            or self.genesis_solver_iterations <= 0
-        ):
-            raise ValueError(
-                "genesis_solver_iterations must be a positive integer or None, "
-                f"got {self.genesis_solver_iterations!r}"
-            )
-        if self.isaacsim_device_id is not None and (
-            isinstance(self.isaacsim_device_id, bool)
-            or not isinstance(self.isaacsim_device_id, int)
-            or self.isaacsim_device_id < 0
-        ):
-            raise ValueError(
-                "isaacsim_device_id must be a non-negative integer or None, "
-                f"got {self.isaacsim_device_id!r}"
-            )
-        if self.isaacsim_worker_timeout_s is not None and (
-            not isinstance(self.isaacsim_worker_timeout_s, (int, float))
-            or isinstance(self.isaacsim_worker_timeout_s, bool)
-            or self.isaacsim_worker_timeout_s <= 0
-        ):
-            raise ValueError(
-                "isaacsim_worker_timeout_s must be a positive number or None, "
-                f"got {self.isaacsim_worker_timeout_s!r}"
-            )
-        if self.isaacsim_render_mode is not None:
-            mode = str(self.isaacsim_render_mode).strip().lower()
-            if mode not in {"auto", "interactive", "record", "none"}:
-                raise ValueError(
-                    "isaacsim_render_mode must be one of auto, interactive, record, "
-                    f"none, or None; got {self.isaacsim_render_mode!r}"
-                )
-        if (
-            isinstance(self.isaacsim_render_width, bool)
-            or not isinstance(self.isaacsim_render_width, int)
-            or self.isaacsim_render_width <= 0
-        ):
-            raise ValueError(
-                "isaacsim_render_width must be a positive integer, "
-                f"got {self.isaacsim_render_width!r}"
-            )
-        if (
-            isinstance(self.isaacsim_render_height, bool)
-            or not isinstance(self.isaacsim_render_height, int)
-            or self.isaacsim_render_height <= 0
-        ):
-            raise ValueError(
-                "isaacsim_render_height must be a positive integer, "
-                f"got {self.isaacsim_render_height!r}"
-            )
-        if not isinstance(self.isaacsim_tensor_cuda_ipc, bool):
-            raise ValueError(
-                f"isaacsim_tensor_cuda_ipc must be bool, got {self.isaacsim_tensor_cuda_ipc!r}"
-            )
-        if not isinstance(self.isaacsim_share_friction_materials, bool):
-            raise ValueError(
-                "isaacsim_share_friction_materials must be bool, "
-                f"got {self.isaacsim_share_friction_materials!r}"
-            )
-        if self.isaacsim_env_spacing is not None:
-            spacing = self.isaacsim_env_spacing
-            if (
-                isinstance(spacing, bool)
-                or not isinstance(spacing, (int, float))
-                or not np.isfinite(spacing)
-                or float(spacing) <= 0.0
-            ):
-                raise ValueError(
-                    f"isaacsim_env_spacing must be a finite positive number, got {spacing!r}"
-                )
         if self.cpu_ids is not None:
             ids = list(self.cpu_ids)
             if not ids:

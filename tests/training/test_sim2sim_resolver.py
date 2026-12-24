@@ -615,16 +615,16 @@ def test_g1_walk_flat_mujoco_inherits_base_contract():
     assert OmegaConf.select(mujoco, "algo.obs_groups.actor") == ["actor"]
 
 
-def test_g1_walk_flat_mujoco_to_genesis_play_passes_guard(tmp_path):
-    # The genesis owner keeps DENYLIST parity with the MuJoCo owner, so a
-    # MuJoCo-trained checkpoint passes the contract guard for genesis play.
+def test_g1_walk_flat_mujoco_to_mjwarp_play_passes_guard(tmp_path):
+    # The mjwarp owner keeps DENYLIST parity with the MuJoCo owner, so a
+    # MuJoCo-trained checkpoint passes the contract guard for mjwarp play.
     snapshot = extract_contract_snapshot(_compose_task("g1_walk_flat/mujoco"))
     (tmp_path / "run_config.json").write_text(
         json.dumps({"contract_snapshot": snapshot}), encoding="utf-8"
     )
-    genesis = _compose_task("g1_walk_flat/genesis")
-    assert OmegaConf.select(genesis, "training.sim_backend") == "genesis"
-    assert resolve_sim2sim_config(tmp_path, genesis) is genesis
+    mjwarp = _compose_task("g1_walk_flat/mjwarp")
+    assert OmegaConf.select(mjwarp, "training.sim_backend") == "mjwarp"
+    assert resolve_sim2sim_config(tmp_path, mjwarp) is mjwarp
 
 
 @pytest.mark.parametrize(

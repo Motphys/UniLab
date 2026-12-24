@@ -47,22 +47,6 @@ class EnvConfigAdapter:
     def build_play_env_cfg_override(self) -> dict[str, Any]:
         """Build play-mode overrides from an optional backend-agnostic play profile."""
         env_cfg_override = self.build_task_env_cfg_override()
-        # IsaacSim must know the render intent before its Python 3.11 worker
-        # launches Kit.  Keep this routing in the config adapter (the owner
-        # layer) so training env construction remains headless and the
-        # renderer never leaks into runners/learners.  SuperDex likewise keys
-        # its executor choice off the interactive render intent; the remaining
-        # backends retain their existing play contracts.
-        sim_backend = str(OmegaConf.select(self.cfg, "training.sim_backend", default=""))
-        play_render_mode = OmegaConf.select(self.cfg, "training.play_render_mode", default="auto")
-        play_render_mode = "auto" if play_render_mode is None else str(play_render_mode)
-        if sim_backend == "isaacsim":
-            env_cfg_override["isaacsim_render_mode"] = play_render_mode
-        if sim_backend == "superdex" and play_render_mode.strip().lower() == "interactive":
-            # Interactive superdex play renders through the native Polyscope
-            # viewer, which shares the scene's thread with stepping: force the
-            # serial executor (unilabsim/unisim#55).
-            env_cfg_override["superdex_execution_mode"] = "serial"
         play_profile = getattr(self.cfg, "play_profile", None)
         if (
             play_profile is None

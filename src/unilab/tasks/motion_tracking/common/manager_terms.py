@@ -441,6 +441,10 @@ class MotionCommand(CommandTerm):
             cfg.params.joint_default_position_range,
             name="MotionCommand joint_default_position_range",
         )
+        self._has_joint_default_bias = (
+            self._joint_default_position_range[0] != 0.0
+            or self._joint_default_position_range[1] != 0.0
+        )
 
         num_bodies = len(cfg.body_names)
         num_joints = self.motion.num_joints
@@ -454,14 +458,6 @@ class MotionCommand(CommandTerm):
             body_quat_w=torch.empty((self.num_envs, num_bodies, 4), device=self._device),
             body_lin_vel_w=torch.empty((self.num_envs, num_bodies, 3), device=self._device),
             body_ang_vel_w=torch.empty((self.num_envs, num_bodies, 3), device=self._device),
-        )
-        self._motion_packet_scratch = MotionData(
-            joint_pos=torch.empty_like(self._motion_data.joint_pos),
-            joint_vel=torch.empty_like(self._motion_data.joint_vel),
-            body_pos_w=torch.empty_like(self._motion_data.body_pos_w),
-            body_quat_w=torch.empty_like(self._motion_data.body_quat_w),
-            body_lin_vel_w=torch.empty_like(self._motion_data.body_lin_vel_w),
-            body_ang_vel_w=torch.empty_like(self._motion_data.body_ang_vel_w),
         )
         # Zero-initialized: the deferred finite check can read this buffer before the
         # first motion packet fills it, and uninitialized memory may hold NaN or Inf.
@@ -775,6 +771,11 @@ class MotionCommand(CommandTerm):
     def anchor_ang_vel_w(self) -> torch.Tensor:
         return cast("torch.Tensor", self._motion_data.body_ang_vel_w)[:, self.anchor_body_idx]
 
+    @property
+    def has_joint_default_bias(self) -> bool:
+        """Whether ``joint_default_position_range`` spans a non-zero interval."""
+        return bool(getattr(self, "_has_joint_default_bias", True))
+
     def reset(
         self,
         env_ids: torch.Tensor | ResetSelection | None = None,
@@ -789,17 +790,19 @@ class MotionCommand(CommandTerm):
             raise NotImplementedError(
                 "MotionCommand reset requires the Manager-owned Torch generator"
             )
-        self._update_torch_error_metrics_mask()
-        lower, upper = self._joint_default_position_range
-        self.joint_default_bias.copy_(
-            torch.where(
-                reset_mask[:, None],
-                self._env.rng.uniform(
-                    lower, upper, self.joint_default_bias.shape, dtype=torch.float32
-                ),
-                self.joint_default_bias,
+        if getattr(self._env, "enable_diagnostics", False):
+            self._update_torch_error_metrics_mask()
+        if self._has_joint_default_bias:
+            lower, upper = self._joint_default_position_range
+            self.joint_default_bias.copy_(
+                torch.where(
+                    reset_mask[:, None],
+                    self._env.rng.uniform(
+                        lower, upper, self.joint_default_bias.shape, dtype=torch.float32
+                    ),
+                    self.joint_default_bias,
+                )
             )
-        )
         # MotionCommand bypasses CommandTerm.reset, so refresh the resample
         # timer here: a stale zero timer would force a spurious full-width
         # resample at the next compute, overwriting frames the reset just
@@ -1139,8 +1142,7 @@ class MotionCommand(CommandTerm):
         return cached
 
     def _ingest_motion_packet_mask(self, reset_mask: torch.Tensor, packet: torch.Tensor) -> None:
-        """Merge a full-width motion packet into only selected rows."""
-        scratch = self._motion_packet_scratch
+        """Merge a full-width motion packet in place into fixed-address carriers."""
         num_bodies = len(self.cfg.body_names)
         num_joints = self.motion.num_joints
         joint_end = num_joints
@@ -1149,56 +1151,53 @@ class MotionCommand(CommandTerm):
         quat_end = body_end + num_bodies * 4
         lin_end = quat_end + num_bodies * 3
         ang_end = lin_end + num_bodies * 3
+        mask_2d = reset_mask[:, None]
+        mask_3d = reset_mask[:, None, None]
+        dst_joint_pos = cast(torch.Tensor, self._motion_data.joint_pos)
+        dst_joint_vel = cast(torch.Tensor, self._motion_data.joint_vel)
+        dst_body_pos = cast(torch.Tensor, self._motion_data.body_pos_w)
+        dst_body_quat = cast(torch.Tensor, self._motion_data.body_quat_w)
+        dst_body_lin = cast(torch.Tensor, self._motion_data.body_lin_vel_w)
+        dst_body_ang = cast(torch.Tensor, self._motion_data.body_ang_vel_w)
+        torch.where(mask_2d, packet[:, :joint_end], dst_joint_pos, out=dst_joint_pos)
+        torch.where(mask_2d, packet[:, joint_end:vel_end], dst_joint_vel, out=dst_joint_vel)
         torch.where(
-            reset_mask[:, None],
-            packet[:, :joint_end],
-            cast(torch.Tensor, self._motion_data.joint_pos),
-            out=cast(torch.Tensor, scratch.joint_pos),
-        )
-        torch.where(
-            reset_mask[:, None],
-            packet[:, joint_end:vel_end],
-            cast(torch.Tensor, self._motion_data.joint_vel),
-            out=cast(torch.Tensor, scratch.joint_vel),
-        )
-        torch.where(
-            reset_mask[:, None, None],
+            mask_3d,
             packet[:, quat_end:lin_end].view(self.num_envs, num_bodies, 3),
-            cast(torch.Tensor, self._motion_data.body_lin_vel_w),
-            out=cast(torch.Tensor, scratch.body_lin_vel_w),
+            dst_body_lin,
+            out=dst_body_lin,
         )
         torch.where(
-            reset_mask[:, None, None],
+            mask_3d,
             packet[:, lin_end:ang_end].view(self.num_envs, num_bodies, 3),
-            cast(torch.Tensor, self._motion_data.body_ang_vel_w),
-            out=cast(torch.Tensor, scratch.body_ang_vel_w),
+            dst_body_ang,
+            out=dst_body_ang,
         )
         torch.where(
-            reset_mask[:, None, None],
+            mask_3d,
             packet[:, vel_end:body_end].view(self.num_envs, num_bodies, 3),
-            cast(torch.Tensor, self._motion_data.body_pos_w),
-            out=cast(torch.Tensor, scratch.body_pos_w),
+            dst_body_pos,
+            out=dst_body_pos,
         )
         torch.where(
-            reset_mask[:, None, None],
+            mask_3d,
             packet[:, body_end:quat_end].view(self.num_envs, num_bodies, 4),
-            cast(torch.Tensor, self._motion_data.body_quat_w),
-            out=cast(torch.Tensor, scratch.body_quat_w),
+            dst_body_quat,
+            out=dst_body_quat,
         )
-        self._motion_data, self._motion_packet_scratch = scratch, self._motion_data
         torch.add(
             packet[:, vel_end:body_end].view(self.num_envs, num_bodies, 3),
             self._env_origins[:, None, :],
             out=self._body_pos_packet_scratch,
         )
         torch.where(
-            reset_mask[:, None, None],
+            mask_3d,
             self._body_pos_packet_scratch,
             self._body_pos_w,
             out=self._body_pos_w,
         )
         torch.where(
-            reset_mask[:, None],
+            mask_2d,
             packet[:, :vel_end],
             self._command,
             out=self._command,
@@ -1312,45 +1311,60 @@ class MotionJointPositionAction(JointPositionAction):
             encoder_bias = self._entity.data.encoder_bias_tensor.to(
                 device=self._device, non_blocking=True
             )
-            default_bias = self._motion_command.joint_default_bias
-            if isinstance(default_bias, torch.Tensor):
-                selected_default_bias = self._selected_default_bias
+            if self._full_width_natural_target:
+                selected_encoder_bias = encoder_bias
+            else:
+                selected_encoder_bias = self._selected_encoder_bias
                 torch.index_select(
-                    default_bias,
+                    encoder_bias,
                     1,
                     self._target_index,
-                    out=selected_default_bias,
+                    out=selected_encoder_bias,
+                )
+            if self._motion_command.has_joint_default_bias:
+                default_bias = self._motion_command.joint_default_bias
+                if self._full_width_natural_target and isinstance(default_bias, torch.Tensor):
+                    selected_default_bias = default_bias
+                elif isinstance(default_bias, torch.Tensor):
+                    selected_default_bias = self._selected_default_bias
+                    torch.index_select(
+                        default_bias,
+                        1,
+                        self._target_index,
+                        out=selected_default_bias,
+                    )
+                else:
+                    selected_default_bias = torch.as_tensor(
+                        default_bias[:, self._target_ids],
+                        device=self._device,
+                        dtype=torch.float32,
+                    )
+                control_adjustment = self._control_adjustment
+                torch.sub(
+                    selected_default_bias,
+                    selected_encoder_bias,
+                    out=control_adjustment,
+                )
+                torch.add(
+                    self._processed_actions,
+                    control_adjustment,
+                    out=self._tensor_motion_target,
                 )
             else:
-                selected_default_bias = torch.as_tensor(
-                    default_bias[:, self._target_ids],
-                    device=self._device,
-                    dtype=torch.float32,
+                torch.sub(
+                    self._processed_actions,
+                    selected_encoder_bias,
+                    out=self._tensor_motion_target,
                 )
-            selected_encoder_bias = self._selected_encoder_bias
-            torch.index_select(
-                encoder_bias,
-                1,
-                self._target_index,
-                out=selected_encoder_bias,
-            )
-            control_adjustment = self._control_adjustment
-            torch.sub(
-                selected_default_bias,
-                selected_encoder_bias,
-                out=control_adjustment,
-            )
-            torch.add(
-                self._processed_actions,
-                control_adjustment,
-                out=self._tensor_motion_target,
-            )
             target = self._delay_target(self._tensor_motion_target)
             if target is not self._tensor_motion_target:
                 self._tensor_motion_target.copy_(target)
-            self._entity.set_joint_position_target(
-                self._tensor_motion_target, joint_ids=self._target_ids
-            )
+            if self._full_width_natural_target:
+                self._entity.set_full_width_joint_position_target(self._tensor_motion_target)
+            else:
+                self._entity.set_joint_position_target(
+                    self._tensor_motion_target, joint_ids=self._target_ids
+                )
             return
         raise TypeError("MotionJointPositionAction requires a Torch control plane")
 
@@ -1387,24 +1401,25 @@ def robot_body_ori_b(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
 
 def motion_joint_pos_rel(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
     command = _command(env, command_name)
-    return (
-        command.robot_joint_pos
-        - command.robot.data.default_joint_pos(env.device)
-        - cast(torch.Tensor, command.joint_default_bias)
-    )
+    rel = command.robot_joint_pos - command.robot.data.default_joint_pos(env.device)
+    if command.has_joint_default_bias:
+        return rel - cast(torch.Tensor, command.joint_default_bias)
+    return rel
 
 
 def motion_joint_pos_rel_biased(env: ManagerBasedRlEnv, command_name: str) -> torch.Tensor:
     """Joint position relative to the episode default, including encoder bias."""
     command = _command(env, command_name)
-    return (
+    rel = (
         command.robot_joint_pos
         + command.robot.data.encoder_bias_tensor.to(
             device=env.device, dtype=torch.float32, non_blocking=True
         )
         - command.robot.data.default_joint_pos(env.device)
-        - cast(torch.Tensor, command.joint_default_bias)
     )
+    if command.has_joint_default_bias:
+        return rel - cast(torch.Tensor, command.joint_default_bias)
+    return rel
 
 
 def _positive_std(value: float, *, term_name: str) -> float:
