@@ -183,6 +183,7 @@ class CompiledTaskRuntime:
             if env._reset_state.scene_layout is not None
             else torch.zeros_like(env._control)
         )
+        self._initial_control_is_zero: bool = bool((self._initial_control == 0).all().item())
 
         # Standalone whole-step CUDA graph state
         self._step_graph: torch.cuda.CUDAGraph | None = None
@@ -530,6 +531,8 @@ class CompiledTaskRuntime:
             reset_owner is None
             and not self._has_stateful_events
             and not self._has_stateful_terminations
+            and not self._has_metrics
+            and self._initial_control_is_zero
             and getattr(self._backend, "supports_fused_autoreset", False)
         ):
             fused_fn = getattr(self._backend, "run_fused_autoreset_prep", None)

@@ -536,14 +536,14 @@ def trace_task_ir(
                 if root_name and root_name in tracked_body_names
                 else None
             )
-            if root_idx is not None:
+            if root_idx == 0 and motion_ref is None:
                 term_irs.append(
                     TerminationTermIR(
                         name=tname,
                         kind="g1_base_height_below_min",
                         is_timeout=is_to,
                         params={"minimum_height": float(fn._minimum_height)},
-                        body_subset=(root_idx,),
+                        body_subset=(0,),
                     )
                 )
             else:
@@ -560,7 +560,11 @@ def trace_task_ir(
                         stage=StageKind.POST_STEP_EVAL,
                         manager="termination_manager",
                         term_name=tname,
-                        reason=f"root body {root_name!r} missing from tracked bodies {tracked_body_names!r}",
+                        reason=(
+                            "g1_base_height_below_minimum requires tracked body 0 to be root "
+                            f"body {root_name!r} with motion_ref=None "
+                            f"(root_idx={root_idx}, has_motion_ref={motion_ref is not None})"
+                        ),
                     )
                 )
         else:
@@ -794,15 +798,44 @@ def trace_task_ir(
                 )
             )
         elif isinstance(fn, loco_common.base_height_l2):
-            reward_irs.append(
-                RewardTermIR(
-                    name=rname,
-                    term_index=ridx,
-                    kind="base_height_l2",
-                    weight=weight,
-                    params={"target_height": float(fn._target_height)},
-                )
+            root_name = robot.root_body_name
+            root_idx = (
+                tracked_body_names.index(root_name)
+                if root_name and root_name in tracked_body_names
+                else None
             )
+            if root_idx == 0 and motion_ref is None:
+                reward_irs.append(
+                    RewardTermIR(
+                        name=rname,
+                        term_index=ridx,
+                        kind="base_height_l2",
+                        weight=weight,
+                        params={"target_height": float(fn._target_height)},
+                    )
+                )
+            else:
+                reward_irs.append(
+                    RewardTermIR(
+                        name=rname,
+                        term_index=ridx,
+                        kind="opaque",
+                        weight=weight,
+                        opaque_term_name=rname,
+                    )
+                )
+                opaque_nodes.append(
+                    OpaqueFallbackNode(
+                        stage=StageKind.POST_STEP_EVAL,
+                        manager="reward_manager",
+                        term_name=rname,
+                        reason=(
+                            "base_height_l2 requires tracked body 0 to be root body "
+                            f"{root_name!r} with motion_ref=None "
+                            f"(root_idx={root_idx}, has_motion_ref={motion_ref is not None})"
+                        ),
+                    )
+                )
         elif isinstance(fn, g1_terms.weighted_pose):
             bindings.reward_aux_tensors[rname] = fn._weights.to(device=device, dtype=torch.float32)
             jsub = (

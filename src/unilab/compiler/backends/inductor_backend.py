@@ -1182,7 +1182,6 @@ class InductorStageBackend:
                 mask=None,
             )
 
-        post_reset_step_ctr = step_counter.to(torch.int32) ^ POST_RESET_PRNG_DOMAIN_TAG
         obs_map = self._compute_obs_groups_torch(
             qpos,
             qvel,
@@ -1196,7 +1195,7 @@ class InductorStageBackend:
             default_joint_vel,
             encoder_bias,
             gravity_vec_w,
-            post_reset_step_ctr,
+            step_counter,
             m_command,
             m_anchor_pos_b,
             m_anchor_ori_b,

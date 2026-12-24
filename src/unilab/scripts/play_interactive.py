@@ -798,7 +798,7 @@ def create_playback_session(
         device = bound_device
 
     def _create_env(num_envs: int):
-        from unilab.base.config_adapter import create_env
+        from unilab.base.config_adapter import create_env, disable_compile_for_playback
 
         env_cfg_override: dict[str, Any] | None
         if algo in _OFFPOLICY_INTERACTIVE_ALGOS:
@@ -807,6 +807,7 @@ def create_playback_session(
             env_cfg_override = build_play_backend_adapter(
                 cfg, root_dir=Path.cwd()
             ).build_task_env_cfg_override()
+        env_cfg_override = disable_compile_for_playback(env_cfg_override)
         env_cfg_override = apply_backend_env_device_override(
             env_cfg_override,
             sim_backend,

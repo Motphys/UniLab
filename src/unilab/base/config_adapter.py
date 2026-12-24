@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import is_dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +12,24 @@ from unisim.backend.mujoco.xml import materialize_scene_visual_override
 from unilab.base import registry
 from unilab.base.scene import SceneCfg
 from unilab.utils.reward import resolve_reward_dict
+
+
+def disable_compile_for_playback(override: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Disable MDP compilation and step CUDA graphs during playback/eval."""
+    if override is None or "compile" not in override:
+        return override
+    out = dict(override)
+    compile_val = out.get("compile")
+    if isinstance(compile_val, dict):
+        updated = dict(compile_val)
+        updated["mode"] = "eager"
+        updated["whole_step_cuda_graph"] = False
+        out["compile"] = updated
+    elif is_dataclass(compile_val) and not isinstance(compile_val, type):
+        out["compile"] = replace(compile_val, mode="eager", whole_step_cuda_graph=False)
+    else:
+        out["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    return out
 
 
 class EnvConfigAdapter:
@@ -53,7 +71,7 @@ class EnvConfigAdapter:
             or not getattr(play_profile, "enabled", False)
             or not self.cfg.training.play_only
         ):
-            return env_cfg_override
+            return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
         env_profile = getattr(play_profile, "env", None)
         if env_profile is not None:
@@ -61,7 +79,7 @@ class EnvConfigAdapter:
 
         scene_override = getattr(play_profile, "scene", None)
         if scene_override is None or not getattr(scene_override, "enabled", False):
-            return env_cfg_override
+            return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
         source_model_file = getattr(scene_override, "source_model_file", None)
         if not source_model_file:
@@ -97,7 +115,7 @@ class EnvConfigAdapter:
                 "play_profile.scene can only override a missing, SceneCfg, or mapping scene; "
                 f"got {type(scene).__name__}"
             )
-        return env_cfg_override
+        return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
     def _apply_env_profile(self, env_cfg_override: dict[str, Any], env_profile: Any) -> None:
         self._merge_mappings(env_cfg_override, self._to_plain_dict(env_profile))

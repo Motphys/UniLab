@@ -7,7 +7,6 @@ scripts instead: ``unilab/scripts/train_sac.py``,
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import sys
 from contextlib import nullcontext
@@ -212,20 +211,9 @@ def build_offpolicy_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[st
 
 def _disable_play_compile(override: dict[str, Any] | None) -> dict[str, Any] | None:
     """Disable MDP compilation and step CUDA graphs during playback/eval."""
-    if override is None or "compile" not in override:
-        return override
-    out = dict(override)
-    compile_val = out.get("compile")
-    if isinstance(compile_val, dict):
-        updated = dict(compile_val)
-        updated["mode"] = "eager"
-        updated["whole_step_cuda_graph"] = False
-        out["compile"] = updated
-    elif dataclasses.is_dataclass(compile_val) and not isinstance(compile_val, type):
-        out["compile"] = dataclasses.replace(compile_val, mode="eager", whole_step_cuda_graph=False)
-    else:
-        out["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
-    return out
+    from unilab.base.config_adapter import disable_compile_for_playback
+
+    return disable_compile_for_playback(override)
 
 
 def build_offpolicy_play_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[str, Any] | None:

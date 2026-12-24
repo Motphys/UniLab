@@ -887,16 +887,65 @@ def test_b3_multi_entity_scene_refuses_compilation_fail_closed() -> None:
         env.close()
 
 
+def _first_robot_state_noisy_slice(ir: Any) -> slice:
+    """Return the column slice of the first noisy pure-robot-state actor obs term."""
+    robot_kinds = {
+        "base_ang_vel",
+        "base_lin_vel",
+        "projected_gravity",
+        "joint_pos_rel",
+        "joint_vel_rel",
+        "motion_joint_pos_rel",
+        "motion_joint_pos_rel_biased",
+        "builtin_sensor",
+    }
+    actor_group = next(g for g in ir.obs_groups if g.output_key == "obs")
+    for term in actor_group.terms:
+        if term.kind in robot_kinds and term.noise.dist != "none":
+            return slice(term.offset, term.offset + term.width)
+    raise AssertionError("Expected at least one noisy robot-state actor obs term")
+
+
 def test_b3_prng_domain_separation_and_manual_reset_contract_mujoco() -> None:
     """Verify Route A/B1/B2 PRNG domain tag isolation & auto_reset=False manual reset enforcement."""
     from unilab.compiler.backends.triton_emitter import _emit_triton_module_source
     from unilab.compiler.backends.warp_emitter import _emit_warp_module_source
     from unilab.compiler.rng import POST_RESET_PRNG_DOMAIN_TAG
 
+    # 1. Zero-noise control check: with buf.done=True (preventing mc.time_steps advance),
+    # post_reset_refresh and post_step_cmd_obs MUST produce bit-identical obs (diff == 0.0).
+    base_clean = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    base_clean["compile"] = {
+        "mode": "inductor",
+        "whole_step_cuda_graph": False,
+        "enable_noise": False,
+    }
+    env_clean = make_registry_env("G1MotionTracking", "mujoco", 4, env_cfg_override=base_clean)
+    try:
+        assert env_clean.compiled_runtime is not None
+        rt_clean = env_clean.compiled_runtime
+        buf_clean = env_clean.rollout_buffers
+        env_clean.reset_in_place()
+        assert rt_clean.bindings.prng_step_counter is not None
+        rt_clean.bindings.prng_step_counter.fill_(7)
+        rt_clean.stage_backend.run_post_reset_refresh(buf_clean, env_clean._all_env_reset_mask)
+        clean_pr = buf_clean.obs_actor.clone()
+
+        rt_clean.bindings.prng_step_counter.fill_(7)
+        buf_clean.done.fill_(True)
+        rt_clean.stage_backend.run_post_step_cmd_obs(buf_clean)
+        clean_ps = buf_clean.next_obs_actor.clone()
+        assert float((clean_pr - clean_ps).abs().max().item()) == 0.0
+    finally:
+        env_clean.close()
+
+    # 2. Noisy check: at the SAME prng_step_counter and identical frozen state (buf.done=True),
+    # post_reset_refresh noise MUST differ from post_step_cmd_obs noise on robot-state slices!
     base = _disable_noise_and_dr(
         _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
     )
-    # Re-enable scalar uniform noise on actor group to verify PRNG separation
     base["observations"]["actor"]["enable_corruption"] = True
     base["compile"] = {"mode": "inductor", "whole_step_cuda_graph": False, "enable_noise": True}
     env = make_registry_env("G1MotionTracking", "mujoco", 4, env_cfg_override=base)
@@ -905,6 +954,7 @@ def test_b3_prng_domain_separation_and_manual_reset_contract_mujoco() -> None:
         ir = env.compiled_runtime.ir
         rt = env.compiled_runtime
         buf = env.rollout_buffers
+        noisy_sl = _first_robot_state_noisy_slice(ir)
 
         # Codegen verification: both Triton and Warp post-reset kernels XOR POST_RESET_PRNG_DOMAIN_TAG
         triton_src = _emit_triton_module_source(ir, 0)
@@ -912,18 +962,16 @@ def test_b3_prng_domain_separation_and_manual_reset_contract_mujoco() -> None:
         assert f"tl.cast({POST_RESET_PRNG_DOMAIN_TAG}, tl.uint32)" in triton_src
         assert f"wp.uint32({POST_RESET_PRNG_DOMAIN_TAG})" in warp_src
 
-        # Runtime Route A verification: at the SAME prng_step_counter and identical state,
-        # post_reset_refresh noise MUST differ from post_step_cmd_obs noise!
         env.reset_in_place()
         assert rt.bindings.prng_step_counter is not None
         rt.bindings.prng_step_counter.fill_(7)
         rt.stage_backend.run_post_reset_refresh(buf, env._all_env_reset_mask)
-        post_reset_obs = buf.obs_actor.clone()
+        post_reset_obs = buf.obs_actor[:, noisy_sl].clone()
 
         rt.bindings.prng_step_counter.fill_(7)
-        buf.done.fill_(False)
+        buf.done.fill_(True)
         rt.stage_backend.run_post_step_cmd_obs(buf)
-        post_step_obs = buf.next_obs_actor.clone()
+        post_step_obs = buf.next_obs_actor[:, noisy_sl].clone()
         assert float((post_reset_obs - post_step_obs).abs().max().item()) > 1.0e-4
 
         # auto_reset=False manual reset enforcement + reset() rollout buffer sync
@@ -938,6 +986,73 @@ def test_b3_prng_domain_separation_and_manual_reset_contract_mujoco() -> None:
         env.reset(torch.tensor([0], dtype=torch.int64))
         assert not bool(env._manual_reset_pending[0].item())
         assert float(buf.obs_actor[0].abs().max().item()) < 1000.0
+    finally:
+        env.close()
+
+
+def test_tracer_base_height_requires_root_body0_and_no_motion_ref() -> None:
+    """g1_base_height_below_minimum & base_height_l2 must degrade to opaque if motion_ref is present."""
+    from unilab.compiler.tracer import trace_task_ir
+
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    base["terminations"]["low_root"] = {
+        "func": "unilab.tasks.locomotion.g1.manager_terms.g1_base_height_below_minimum",
+        "params": {"minimum_height": 0.2},
+    }
+    base["rewards"]["root_h_l2"] = {
+        "func": "unilab.tasks.locomotion.common.manager_terms.base_height_l2",
+        "weight": -1.0,
+        "params": {"target_height": 0.75},
+    }
+    base["compile"] = {"mode": "eager"}
+    env = make_registry_env("G1MotionTracking", "mujoco", 2, env_cfg_override=base)
+    try:
+        ir, _ = trace_task_ir(env, enable_noise=False)
+        assert ir.motion_ref is not None
+        term_map = {t.name: t for t in ir.terminations}
+        rew_map = {r.name: r for r in ir.rewards}
+        assert term_map["low_root"].kind == "opaque"
+        assert rew_map["root_h_l2"].kind == "opaque"
+    finally:
+        env.close()
+
+
+def test_runtime_fused_autoreset_gate_respects_metrics_and_initial_control() -> None:
+    """Fused autoreset prep must stay fail-closed when metrics are active or initial control != 0."""
+    base = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mujoco", include_reward_block=True)
+    )
+    base["compile"] = {"mode": "inductor", "whole_step_cuda_graph": False}
+    env = make_registry_env("G1MotionTracking", "mujoco", 2, env_cfg_override=base)
+    try:
+        assert env.compiled_runtime is not None
+        rt = env.compiled_runtime
+        assert rt._initial_control_is_zero is True
+        called = {"count": 0}
+
+        def _fake_fused(_buf: Any, _mask: torch.Tensor) -> bool:
+            called["count"] += 1
+            return True
+
+        rt._backend.supports_fused_autoreset = True  # type: ignore[attr-defined]
+        rt._backend.run_fused_autoreset_prep = _fake_fused  # type: ignore[attr-defined]
+
+        # Non-zero initial control blocks fused autoreset
+        rt._initial_control_is_zero = False
+        rt._has_metrics = False
+        env.reset_in_place()
+        rt._buffers.done.fill_(True)
+        rt._run_masked_autoreset()
+        assert called["count"] == 0
+
+        # Active metrics_manager also blocks fused autoreset
+        rt._initial_control_is_zero = True
+        rt._has_metrics = True
+        rt._buffers.done.fill_(True)
+        rt._run_masked_autoreset()
+        assert called["count"] == 0
     finally:
         env.close()
 
@@ -961,6 +1076,7 @@ def test_b3_standalone_capture_step_counter_and_prng_cuda() -> None:
         assert env.compiled_runtime is not None
         rt = env.compiled_runtime
         buf = env.rollout_buffers
+        noisy_sl = _first_robot_state_noisy_slice(rt.ir)
 
         # Step 1 (warmup): +1
         s0, c0, sim0 = env.step_counter, env.common_step_counter, env._sim_step_counter
@@ -985,18 +1101,47 @@ def test_b3_standalone_capture_step_counter_and_prng_cuda() -> None:
         assert env.common_step_counter == c2 + 1
         assert env._sim_step_counter == sim2 + env.cfg.sim_substeps
 
-        # Triton runtime PRNG non-collision between post_reset_refresh and post_step_cmd_obs at same counter
+        # Triton runtime PRNG non-collision on pure robot-state noisy slice with frozen state (buf.done=True)
         assert rt.bindings.prng_step_counter is not None
         rt.bindings.prng_step_counter.fill_(42)
         rt.stage_backend.run_post_reset_refresh(buf, env._all_env_reset_mask)
-        pr_obs = buf.obs_actor.clone()
+        pr_obs = buf.obs_actor[:, noisy_sl].clone()
         rt.bindings.prng_step_counter.fill_(42)
-        buf.done.fill_(False)
+        buf.done.fill_(True)
         rt.stage_backend.run_post_step_cmd_obs(buf)
-        ps_obs = buf.next_obs_actor.clone()
+        ps_obs = buf.next_obs_actor[:, noisy_sl].clone()
         assert float((pr_obs - ps_obs).abs().max().item()) > 1.0e-4
     finally:
         env.close()
+
+    # Warp runtime PRNG non-collision on pure robot-state noisy slice with frozen state (buf.done=True)
+    base_warp = _disable_noise_and_dr(
+        _compose_env_cfg("flashsac", "g1_motion_tracking/mjwarp", include_reward_block=True)
+    )
+    base_warp["observations"]["actor"]["enable_corruption"] = True
+    base_warp["compile"] = {
+        "mode": "warp",
+        "whole_step_cuda_graph": False,
+        "enable_noise": True,
+    }
+    env_w = make_registry_env("G1MotionTracking", "mjwarp", 16, env_cfg_override=base_warp)
+    try:
+        env_w.reset_in_place()
+        assert env_w.compiled_runtime is not None
+        rt_w = env_w.compiled_runtime
+        buf_w = env_w.rollout_buffers
+        noisy_sl_w = _first_robot_state_noisy_slice(rt_w.ir)
+        assert rt_w.bindings.prng_step_counter is not None
+        rt_w.bindings.prng_step_counter.fill_(42)
+        rt_w.stage_backend.run_post_reset_refresh(buf_w, env_w._all_env_reset_mask)
+        pr_w = buf_w.obs_actor[:, noisy_sl_w].clone()
+        rt_w.bindings.prng_step_counter.fill_(42)
+        buf_w.done.fill_(True)
+        rt_w.stage_backend.run_post_step_cmd_obs(buf_w)
+        ps_w = buf_w.next_obs_actor[:, noisy_sl_w].clone()
+        assert float((pr_w - ps_w).abs().max().item()) > 1.0e-4
+    finally:
+        env_w.close()
 
 
 def test_minor_eager_env_does_not_import_compiler_runtime_at_module_load() -> None:
