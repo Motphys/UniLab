@@ -488,7 +488,10 @@ def test_sac_owner_custom_runtime_can_override_base_learner_kwargs(
 
 def test_flashsac_dispatch_constructs_unique_runner(monkeypatch: pytest.MonkeyPatch):
     module = _offpolicy()
-    cfg = _offpolicy_cfg(["training.collector_tensor_device=cpu"], algo="flashsac")
+    cfg = _offpolicy_cfg(
+        ["training.collector_tensor_device=cpu", "training.colocated_runner=false"],
+        algo="flashsac",
+    )
     # CPU carrier + rank-GPU learner: #2483 attribution-baseline opt-in.
     monkeypatch.setenv(CUDA_LEARNER_CPU_CARRIER_OPT_IN, "1")
 

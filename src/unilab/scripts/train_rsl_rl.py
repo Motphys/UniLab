@@ -17,7 +17,6 @@ from unilab.base.base import RecordGridError
 from unilab.base.config_adapter import EnvConfigAdapter, create_env
 from unilab.base.process_device import (
     configure_backend_process_device,
-    pin_genesis_device_before_cuda_init,
     resolve_backend_env_device_id,
 )
 from unilab.base.run_control import RunComplete
@@ -420,23 +419,6 @@ def main(cfg: DictConfig) -> None:
             "training.log_dir explicitly or use the launcher"
         )
 
-    # Genesis/Quadrants binds the first CUDA_VISIBLE_DEVICES entry, and even
-    # torch.cuda.is_available() latches the variable in the CUDA runtime, so
-    # the pin must precede registry bootstrap and device auto-detection
-    # (issue #1508).  Pure config topology resolves without touching torch.
-    pinned_device = pin_genesis_device_before_cuda_init(
-        str(cfg.training.sim_backend),
-        learner_device=str(configured_device) if configured_device is not None else None,
-    )
-
-    if pinned_device is not None and world_size > 1:
-        # rsl_rl's multi-GPU guard expects device == cuda:{LOCAL_RANK}.  Inside
-        # the pinned single-device namespace the rank-local index is 0, so
-        # adopt it for downstream consumers (parameter sync keeps using the
-        # unchanged global RANK/WORLD_SIZE).
-        os.environ["LOCAL_RANK"] = "0"
-        local_rank = 0
-
     ensure_registries()
     apply_rsl_rl_rank_seed(cfg, rank)
     device = resolve_rsl_rl_device(
@@ -445,9 +427,6 @@ def main(cfg: DictConfig) -> None:
         local_rank=local_rank,
         default_device=get_default_device(),
     )
-    if pinned_device is not None:
-        # The process was pinned to its rank GPU; use the in-process index.
-        device = pinned_device
     # PPO workers inherit one launcher-selected CUDA_VISIBLE_DEVICES entry, so
     # the rank-local ordinal 0 is the simulator payload id.  Route this before env
     # construction and before Genesis/torch global initialization.

@@ -337,6 +337,7 @@ def test_contracts_import_without_simulator_packages() -> None:
         "import unilab.base.contracts.env\n"
         "import unilab.base.contracts.observations\n"
         "import unilab.base.contracts.probe\n"
+        "import unilab.base.contracts.rollout\n"
         "bad = [m for m in sys.modules if m == 'unisim' or m.startswith('unisim.')]\n"
         "assert not bad, f'contracts pulled in simulator packages: {bad}'\n"
     )

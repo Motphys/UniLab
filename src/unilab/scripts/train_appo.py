@@ -21,7 +21,6 @@ from unilab.base.config_adapter import (
 from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
     configure_backend_process_device,
-    pin_genesis_device_before_cuda_init,
 )
 from unilab.interruption import graceful_keyboard_interrupt
 from unilab.rl import RslRlVecEnvAdapter
@@ -293,16 +292,6 @@ def play_appo(
 @graceful_keyboard_interrupt
 @hydra.main(version_base="1.3", config_path="../conf/appo", config_name="config")
 def main(cfg: DictConfig) -> None:
-    # Genesis/Quadrants binds the first CUDA_VISIBLE_DEVICES entry, and even
-    # torch.cuda.is_available() latches the variable in the CUDA runtime, so
-    # the pin must precede registry bootstrap and device auto-detection
-    # (issue #1508).  APPO has no device topology; only an explicit learner
-    # device can require the pin.
-    pinned_device = pin_genesis_device_before_cuda_init(
-        str(cfg.training.sim_backend),
-        learner_device=cfg.training.device,
-    )
-
     ensure_registries()
 
     # Convert algo config to plain dict for APPORunner / RSL-RL internals
@@ -317,12 +306,6 @@ def main(cfg: DictConfig) -> None:
         collector_device = "mps" if torch.backends.mps.is_available() else "cuda"
 
     learner_device = cfg.training.device or default_device(torch)
-    if pinned_device is not None:
-        # The process was pinned to its requested GPU; use the in-process
-        # index for both learner and collector.
-        learner_device = pinned_device
-        if collector_device is not None and _is_cuda_device(collector_device):
-            collector_device = pinned_device
 
     # A non-zero Genesis request pins CUDA_VISIBLE_DEVICES process-wide
     # (Quadrants only honors the first visible device); the bound in-process
