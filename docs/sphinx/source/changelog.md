@@ -13,6 +13,52 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Added / 新增
+
+- Added the multi-backend MDP compiler (`unilab.compiler`) with `TaskIR`,
+  automatic symbolic/functional manager tracing, DCE/CSE/scratch-arena passes,
+  counter-based GPU PRNG, differential parity and CUDA-graph capture
+  verification (`verifier.py`), and four interchangeable backends: Route A
+  (`inductor` whole-stage `torch.compile`), Route B1 (`triton` megakernels),
+  Route B2 (`warp` megakernels), and Route C (`agent_cuda` NVCC-cached CUDA
+  megakernels, default on `g1_motion_tracking/mjwarp` with fail-closed
+  fallback). 新增多后端 MDP 编译器（`unilab.compiler`），包含 `TaskIR`、
+  Manager 自动符号/函数式追踪、DCE/CSE/静态工作区优化、基于计数器的 GPU PRNG、
+  数值差分与 CUDA Graph 捕获验证（`verifier.py`），以及四种可互换编译后端：
+  Route A（`inductor` 整阶段 `torch.compile`）、Route B1（`triton` 融合核）、
+  Route B2（`warp` 融合核）与 Route C（`agent_cuda` 基于 NVCC 磁盘缓存的 CUDA
+  融合核，在 `g1_motion_tracking/mjwarp` 默认启用并在不支持的项上 fail-closed
+  回退）。
+- Added the `CompiledRolloutEnv` / `RolloutTensorBuffers` contract
+  (`unilab.base.contracts.rollout`), the single-process dual-stream
+  `ColocatedOffPolicyRunner` capturing actor exploration + environment
+  `step_in_place()` + `DirectDeviceReplay` Triton scatter/sample kernels into a
+  unified rollout CUDA Graph overlapped with the fused FlashSAC learner graph.
+  新增 `CompiledRolloutEnv` / `RolloutTensorBuffers` 契约
+  （`unilab.base.contracts.rollout`）与单进程双流 `ColocatedOffPolicyRunner`，
+  将 actor 探索、环境 `step_in_place()` 与 `DirectDeviceReplay` Triton
+  写入/采样核捕获进统一 rollout CUDA Graph，并与融合后的 FlashSAC learner graph
+  重叠执行。
+
+### Changed / 变更
+
+- Pruned retired non-priority backends (`genesis`, `newton`, `drake`,
+  `superdex`, `isaacsim`, `isaacgym`) and legacy `native_h2d` staging, focusing
+  the runtime on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`; de-bloated
+  entity/manager hot paths with direct kinematics views, active XML sensor
+  pruning, opt-in diagnostics (`enable_diagnostics=false`), and device-safe
+  `G1PenaltyCurriculum` (`ResetSelection`). Requires the companion public
+  `SimBackend` / `unisim.utils.math` extensions in
+  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643). 移除已
+  退役的非优先后端（`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、
+  `isaacgym`）与旧版 `native_h2d` 中转路径，聚焦 `mujoco`、`mjwarp`、`motrix`
+  与 `mtxwarp`；通过直读运动学视图、XML 活跃传感器裁剪、默认关闭诊断开销
+  （`enable_diagnostics=false`）及设备端 `G1PenaltyCurriculum`
+  （`ResetSelection`）精简实体与 Manager 热路径。依赖配套的 `unisim` 公开接口
+  扩展（[unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643)）。
+
 ## 1.7.3 (2026-12-23)
 
 ### Added / 新增
