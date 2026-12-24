@@ -16,23 +16,17 @@ from unilab.base.registry import ensure_registries
 
 BEGIN_MARKER = "<!-- BEGIN GENERATED SUPPORT MATRIX -->"
 END_MARKER = "<!-- END GENERATED SUPPORT MATRIX -->"
-# UniSim owns the reviewed tensor adapter inventory. Isaac backends are explicit
-# external-worker owners whose task cells remain registry/config/evidence-gated.
-# UniLab exposes the upstream ``motrix_gpu`` adapter under the name ``mtxwarp``
-# (rename tracked at unilabsim/unisim#578), so inventory keys are translated at
-# the matrix boundary.
+# UniSim owns the reviewed tensor adapter inventory. UniLab supports the four
+# core MuJoCo/Motrix backends (`mujoco`, `mjwarp`, `motrix`, `mtxwarp`) and
+# exposes UniSim's ``motrix_gpu`` adapter under the name ``mtxwarp`` (rename
+# tracked at unilabsim/unisim#578), so inventory keys are translated at the
+# matrix boundary.
 _ALL_BACKENDS: tuple[str, ...] = tuple(get_tensor_platform_profiles())
 _SUPPORTED_UNILAB_BACKENDS = {
     "mujoco",
     "mjwarp",
-    "genesis",
-    "newton",
     "motrix",
     "mtxwarp",
-    "superdex",
-    "drake",
-    "isaacgym",
-    "isaacsim",
 }
 BACKENDS: tuple[str, ...] = tuple(
     unilab_backend_name(backend)
@@ -43,75 +37,13 @@ SHELVED_BACKENDS = frozenset(_ALL_BACKENDS) - frozenset(
     unisim_adapter_name(backend) for backend in BACKENDS
 )
 
-# Issue-gated M9 candidate owners (#1674) are benchmark/test fixtures,
-# not support claims.  Exclude them from the generated matrix until those
-# issues close;
-# otherwise the scanner would mechanically promote a task/backend cell from
-# Registered to Configured without acceptance evidence.
-_ISSUE_GATED_CANDIDATE_CONFIGS = frozenset(
-    {
-        "src/unilab/conf/flashsac/task/g1_motion_tracking/isaacgym.yaml",
-        "src/unilab/conf/flashsac/task/g1_motion_tracking/isaacsim.yaml",
-    }
-)
-
 # Maintainer-confirmed completed training validations. Keep this mapping narrow:
 # generic config/contract coverage must not promote an unvalidated entrypoint.
 _MAINTAINER_VALIDATED_MJWARP_ENTRYPOINT_TASKS = frozenset(
     {
         ("ppo_torch", "g1_walk_flat"),
         ("sac_torch", "g1_walk_flat"),
-    }
-)
-
-# Maintainer-confirmed completed training validations for the isaacgym
-# subprocess backend (real hardware, external Python 3.8 worker runtime;
-# not covered by repo CI). Issue #2387's semantic-quality follow-up restored
-# live derived sensors and XML-bound position targets; the 2026-10-18 SAC
-# g1_walk_flat run reached reward/mean 296.83 with episode length 1000/1000.
-_MAINTAINER_VALIDATED_ISAACGYM_ENTRYPOINT_TASKS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("sac_torch", "g1_walk_flat"),
-    }
-)
-
-# Maintainer-confirmed completed training validations for the genesis
-# in-process backend (real hardware, genesis-world extra + CUDA; not covered
-# by repo CI). sac_torch g1_walk_flat: full 5000-iteration training completed
-# on 2026-08-31 (RTX 4090, torch 2.8.0+cu128, genesis-world 1.3.3; reward/mean
-# 6.5 -> 244.8, episode length -> 987, run 2026-08-31_23-04-01_genesis) plus
-# record playback validation on model_5000.pt.
-_MAINTAINER_VALIDATED_GENESIS_ENTRYPOINT_TASKS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("sac_torch", "g1_walk_flat"),
-    }
-)
-
-# IsaacSim is a Python 3.11 worker integration. Issue #2387 completed one full
-# headless SAC g1_walk_flat semantic-quality run (5000 iterations / 10,260,480
-# steps) after derived-sensor refresh and mapped-floor support fixes. The
-# 2026-10-18 run reached reward/mean 291.20 with episode length 993.99/1000;
-# native playback remains a separate renderer validation.
-_MAINTAINER_VALIDATED_ISAACSIM_ENTRYPOINT_TASKS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("sac_torch", "g1_walk_flat"),
-    }
-)
-
-# Maintainer-confirmed completed training validations for the newton
-# in-process backend (real hardware, newton extra + CUDA; not covered by
-# repo CI). sac_torch g1_walk_flat: full 5000-iteration training completed
-# on 2026-09-06 (RTX 4090, torch 2.8.0+cu128, newton 1.5.1, mujoco-warp
-# 3.11; reward/mean 6.68 -> 242.3, episode length -> 983, ~43k steps/s,
-# 4m25s wall, run 2026-09-06_01-21-36_newton). Playback validated the same
-# day on model_5000.pt: native ViewerGL offscreen record (800-frame
-# 1280x720 mp4 via ``newton-viewer-gl``) and an interactive ViewerGL window
-# smoke on a live X display; the MuJoCo snapshot record path remains as the
-# no-render-deps fallback. PPO remains ``Configured`` without runtime
-# evidence.
-_MAINTAINER_VALIDATED_NEWTON_ENTRYPOINT_TASKS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("sac_torch", "g1_walk_flat"),
+        ("flashsac_torch", "g1_motion_tracking"),
     }
 )
 
@@ -262,9 +194,6 @@ def _configured_entries(root: Path, spec: EntrypointSpec) -> dict[str, dict[str,
     task_root = root / spec.config_dir
     entries: dict[str, dict[str, str]] = {}
     for task_path in sorted(task_root.glob(spec.task_glob)):
-        relative_path = task_path.relative_to(root).as_posix()
-        if relative_path in _ISSUE_GATED_CANDIDATE_CONFIGS:
-            continue
         task_slug = task_path.parent.name
         task_name, backend = _load_task_owner(task_path)
         if backend not in BACKENDS:
@@ -286,9 +215,6 @@ _MAINTAINER_VALIDATED_MTXWARP_ENTRYPOINT_TASKS = frozenset(
 
 
 def _is_tested(spec: EntrypointSpec, task_slug: str, backend: str, root: Path) -> bool:
-    if backend == "superdex":
-        # Bounded native smoke/short training does not establish full training support.
-        return False
     if backend == "mtxwarp":
         return (
             spec.entrypoint_id,
@@ -299,30 +225,6 @@ def _is_tested(spec: EntrypointSpec, task_slug: str, backend: str, root: Path) -
             spec.entrypoint_id,
             task_slug,
         ) in _MAINTAINER_VALIDATED_MJWARP_ENTRYPOINT_TASKS
-    if backend == "isaacgym":
-        return (
-            spec.entrypoint_id,
-            task_slug,
-        ) in _MAINTAINER_VALIDATED_ISAACGYM_ENTRYPOINT_TASKS
-    if backend == "genesis":
-        return (
-            spec.entrypoint_id,
-            task_slug,
-        ) in _MAINTAINER_VALIDATED_GENESIS_ENTRYPOINT_TASKS
-    if backend == "isaacsim":
-        return (
-            spec.entrypoint_id,
-            task_slug,
-        ) in _MAINTAINER_VALIDATED_ISAACSIM_ENTRYPOINT_TASKS
-    if backend == "newton":
-        return (
-            spec.entrypoint_id,
-            task_slug,
-        ) in _MAINTAINER_VALIDATED_NEWTON_ENTRYPOINT_TASKS
-    if backend == "drake":
-        # This scoped owner has config/contract/lifecycle coverage, but full
-        # cross-platform training parity evidence has not been checked in.
-        return False
     return spec.generic_tested
 
 
@@ -416,12 +318,6 @@ def _backend_label(backend: str) -> str:
         "mjwarp": "mjwarp",
         "motrix": "Motrix",
         "mtxwarp": "Motrix Warp",
-        "isaacgym": "IsaacGym",
-        "genesis": "Genesis",
-        "isaacsim": "IsaacSim",
-        "newton": "Newton",
-        "superdex": "SuperDex",
-        "drake": "Drake",
     }[backend]
 
 

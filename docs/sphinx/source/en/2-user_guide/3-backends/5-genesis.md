@@ -1,4 +1,12 @@
+---
+orphan: true
+---
+
 # Genesis Backend
+
+> **Retired backend.** Genesis has been removed from UniLab's active CLI,
+> configs, and runtime; UniLab now focuses on `mujoco`, `mjwarp`, `motrix`, and
+> `mtxwarp`. This page is retained as historical reference for linked ADRs.
 
 [Genesis](https://github.com/Genesis-Embodied-AI/Genesis) (PyPI distribution
 `genesis-world`, pinned to 1.3.3) is a GPU physics simulator that UniLab runs

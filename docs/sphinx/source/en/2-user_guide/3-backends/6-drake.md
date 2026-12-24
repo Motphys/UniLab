@@ -1,4 +1,12 @@
+---
+orphan: true
+---
+
 # Drake Backend
+
+> **Retired backend.** Drake has been removed from UniLab's active CLI,
+> configs, and runtime; UniLab now focuses on `mujoco`, `mjwarp`, `motrix`, and
+> `mtxwarp`. This page is retained as historical reference for linked ADRs.
 
 > **Scoped runtime support.** Drake currently has one Manager-runtime owner:
 > PPO `go2_joystick_flat`. Task support remains governed by the generated support matrix.

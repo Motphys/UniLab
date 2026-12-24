@@ -1,4 +1,11 @@
+---
+orphan: true
+---
+
 # Drake 后端
+
+> **已退役后端。** Drake 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 > **Scoped runtime 支持。** Drake 当前只有一个 Manager-runtime owner：PPO
 > `go2_joystick_flat`。任务支持范围以生成的支持矩阵为准。

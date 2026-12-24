@@ -1,5 +1,11 @@
+---
+orphan: true
+---
+
 # Newton 后端
 
+> **已退役后端。** Newton 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 [Newton](https://github.com/newton-physics/newton)（PyPI 分发名 `newton`，
 仓库钉在 1.5.1）是基于 Warp 的 GPU 物理仿真器，UniLab 以**进程内**方式

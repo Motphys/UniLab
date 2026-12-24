@@ -15,6 +15,26 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Breaking Changes / 破坏性变更
+
+- Removed the six non-priority physics backends (`genesis`, `newton`, `drake`,
+  `superdex`, `isaacsim`, `isaacgym`) and legacy `native_h2d` staging from
+  UniLab configs, CLI, optional extras, and backend factory; UniLab now focuses
+  on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`. 移除六个非优先物理后端
+  （`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、`isaacgym`）及旧版
+  `native_h2d` 中转路径；UniLab 聚焦 `mujoco`、`mjwarp`、`motrix` 与
+  `mtxwarp`。
+- Removed the duplicate `critic.terms.sac_base_lin_vel` observation term from
+  `g1_motion_tracking` (`flashsac` and `sac` base configs). Because
+  `env.observations` is in the strict Sim2Sim `DENYLIST`, pre-v1.8
+  `g1_motion_tracking` checkpoints expect the old critic observation layout and
+  require retraining or explicitly restoring `sac_base_lin_vel` in the critic
+  config when evaluating legacy checkpoints. 从 `g1_motion_tracking`
+  （`flashsac` 与 `sac` 基础配置）中移除了重复的
+  `critic.terms.sac_base_lin_vel` 观测项。由于 `env.observations` 属于严格的
+  Sim2Sim `DENYLIST`，v1.8 之前的 `g1_motion_tracking` checkpoint 依赖旧的
+  critic 观测维度，需重新训练或在评估旧 checkpoint 时显式恢复该 critic 观测项。
+
 ### Added / 新增
 
 - Added the multi-backend MDP compiler (`unilab.compiler`) with `TaskIR`,

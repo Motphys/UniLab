@@ -1,4 +1,11 @@
+---
+orphan: true
+---
+
 # IsaacGym 后端
+
+> **已退役后端。** IsaacGym 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 > **IsaacGym 是显式 external-worker owner。** 它需要隔离的 Python 3.8
 > Preview 4 runtime，且不会作为隐式 fallback 后端。task/algorithm 证据以

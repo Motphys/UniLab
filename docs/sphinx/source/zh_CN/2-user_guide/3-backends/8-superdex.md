@@ -1,4 +1,11 @@
+---
+orphan: true
+---
+
 # SuperDex 后端
+
+> **已退役后端。** SuperDex 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 > SuperDex 已作为 packed CPU `HOST_BRIDGE` 后端加入 tensor-only Manager
 > runtime。Go2 owner 仍是 **Configured** 研究配置。

@@ -1,4 +1,12 @@
+---
+orphan: true
+---
+
 # IsaacSim Backend
+
+> **Retired backend.** IsaacSim has been removed from UniLab's active CLI,
+> configs, and runtime; UniLab now focuses on `mujoco`, `mjwarp`, `motrix`, and
+> `mtxwarp`. This page is retained as historical reference for linked ADRs.
 
 > **IsaacSim is an explicit external-worker owner.** It requires the isolated
 > Python 3.11 IsaacSim/IsaacLab runtime, a mapped entity scene, and same-GPU
