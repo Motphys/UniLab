@@ -120,8 +120,8 @@ MJWarp 的交互模式（`--sim mujoco` 或 `--sim mjwarp` 搭配
 一个环境。
 
 对于声明 physics-state playback 能力的后端，`--render-mode viser` 通过基于浏览器的
-viser viewer 展示回放，不需要本地显示，在 macOS 上也不需要 `mjpython`。CLI 会拒绝
-Genesis 的该模式请求；其他后端仍须在运行时通过 playback 能力检查。eval 会路由到独立的
+viser viewer 展示回放，不需要本地显示，在 macOS 上也不需要 `mjpython`。后端会在运行时
+通过 playback 能力检查。eval 会路由到独立的
 `play_viser.py` viewer；train 则在训练后回放阶段运行同一 viewer。viser 是必选依赖；
 `viser.*` 配置组（`viser.port`、`viser.max_envs`、`viser.display_mode`、
 `viser.env_idx`）用于调整服务器与场景。
@@ -162,6 +162,21 @@ algo.max_iterations=10
 algo.num_envs=128
 algo.load_run=-1
 training.logger=wandb
+```
+
+### MDP 编译器与单进程同驻 Off-Policy Override
+
+```bash
+# 选择 MDP 编译后端：eager | inductor | triton | warp | agent_cuda
+env.compile.mode=agent_cuda
+# 将完整 env.step（动作 -> 物理 -> MDP -> 掩码自动重置）捕获为单个 CUDA Graph
+env.compile.whole_step_cuda_graph=true
+# 在冻结独立 Graph 前执行一次 eager 与 Graph 回放一致性校验
+env.compile.verify_capture=true
+# 按需开启步进/重置分阶段诊断计时（热路径默认关闭）
+env.enable_diagnostics=true
+# 单进程双流同驻 FlashSAC runner（默认 true；设为 false 回退到子进程 IPC 模式）
+training.colocated_runner=true
 ```
 
 回放时使用 `uv run eval ... --load-run ...`，渲染行为则使用

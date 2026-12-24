@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Sequence
 import torch
 from prettytable import PrettyTable
 
-from unilab.base.reset_selection import fill_rows_, selection_blockers
+from unilab.base.reset_selection import ResetSelection, fill_rows_, selection_blockers
 from unilab.base.reset_selectors import resolve_reset_env_ids
 from unilab.managers.manager_base import ManagerBase, ManagerTermBase
 
@@ -94,7 +94,7 @@ class ActionTerm(ManagerTermBase):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def reset(self, env_ids: torch.Tensor | None = None) -> None:
+    def reset(self, env_ids: torch.Tensor | ResetSelection | None = None) -> None:
         raise NotImplementedError
 
     @property
@@ -237,14 +237,14 @@ class ActionManager(ManagerBase):
 
     supports_reset_selection = True
 
-    def reset(self, env_ids: torch.Tensor | None = None) -> dict[str, float]:
+    def reset(self, env_ids: torch.Tensor | ResetSelection | None = None) -> dict[str, float]:
         self.clear_action_state(env_ids)
         return {}
 
     def reset_selection_blockers(self) -> list[str]:
         return selection_blockers("ActionManager", self._terms.items())
 
-    def clear_action_state(self, env_ids: torch.Tensor | None = None) -> None:
+    def clear_action_state(self, env_ids: torch.Tensor | ResetSelection | None = None) -> None:
         """Clear manager and term action state for the selected envs without logging.
 
         Reset owners consume this boundary when they own the action reset pass.

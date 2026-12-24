@@ -248,35 +248,32 @@ def test_register_env_invalid_backend_raises():
         registry_mod.register_env(_name, _TestEnvA, "not_a_backend")
 
 
-@pytest.mark.parametrize("backend", ["isaacgym", "isaacsim"])
-def test_register_env_accepts_explicit_isaac_backend(backend):
-    """External-worker adapters register only through an explicit owner choice."""
-    _name = f"_TestIsaacBackendEnv_{backend}"
+@pytest.mark.parametrize(
+    "backend",
+    ["genesis", "newton", "drake", "superdex", "isaacgym", "isaacsim"],
+)
+def test_register_env_rejects_removed_backends(backend):
+    """Removed non-priority backends must be rejected at registration."""
+    _name = f"_TestRemovedBackendEnv_{backend}"
     if not registry_mod.contains(_name):
         registry_mod.register_env_config(_name, _TestCfgA)
-        registry_mod.register_env(_name, _TestEnvA, "mujoco")
-
-    assert registry_mod.register_env(_name, _TestEnvA, backend) is _TestEnvA
-    assert registry_mod._envs[_name].available_sim_backend() == "mujoco"
+    with pytest.raises(ValueError, match="Unsupported simulation backend"):
+        registry_mod.register_env(_name, _TestEnvA, backend)
 
 
 def test_default_backend_order_is_tensor_manager_scope():
+    assert registry_mod._SUPPORTED_SIM_BACKENDS == (
+        "mujoco",
+        "mjwarp",
+        "motrix",
+        "mtxwarp",
+    )
     assert registry_mod._DEFAULT_SIM_BACKEND_ORDER == (
         "mujoco",
         "mjwarp",
-        "genesis",
-        "newton",
         "motrix",
         "mtxwarp",
-        "superdex",
     )
-
-
-def test_drake_is_registered_without_changing_default_backend_order():
-    """Drake is explicit-select only; absent owners still reject it."""
-    assert "drake" in registry_mod._SUPPORTED_SIM_BACKENDS
-    assert "drake" not in registry_mod._DEFAULT_SIM_BACKEND_ORDER
-    assert "drake" not in registry_mod._envs[_TEST_ENV_A].env_factory_dict
 
 
 def test_register_env_without_config_raises():

@@ -38,6 +38,7 @@ class _StubCfg(EnvCfg):
     # These tests exercise the eager fail-closed paths; pin the pre-flip
     # behavior explicitly instead of relying on the (now deferred) default.
     finite_validation_mode: str = "strict"
+    enable_diagnostics: bool = False
 
 
 @dataclass
@@ -203,7 +204,7 @@ def test_state_replace_preserves_shared_buffers_by_reference() -> None:
 
 def test_step_uses_backend_tensor_contract_and_autoreset() -> None:
     backend = _backend()
-    env = _StubTorchEnv(backend=backend)
+    env = _StubTorchEnv(backend=backend, cfg=_StubCfg(enable_diagnostics=True))
     env.init_state()
     env.reset_ids.clear()
     actions = _actions(env)
@@ -511,7 +512,7 @@ def test_step_done_gate_host_read_is_attributed_to_step_core(monkeypatch) -> Non
     )
     monkeypatch.setattr(phase_timer_module, "_cpu_time", lambda: next(cpu))
 
-    env = _StubTorchEnv(terminate=False)
+    env = _StubTorchEnv(cfg=_StubCfg(enable_diagnostics=True), terminate=False)
     env.init_state()
     state = env.step(_actions(env))
 
@@ -543,7 +544,7 @@ def test_step_reattributes_update_state_drain_to_step_core(monkeypatch) -> None:
     async_backend = _backend()
     async_backend.backend_type = "mjwarp"
     async_backend.step_tensor.return_value = {"completion": _GateCompletion(0, [])}
-    env = _DrainEnv(backend=async_backend, terminate=False)
+    env = _DrainEnv(backend=async_backend, cfg=_StubCfg(enable_diagnostics=True), terminate=False)
     env.init_state()
     timing = env.step(_actions(env)).info["timing"]
 
@@ -555,7 +556,7 @@ def test_step_reattributes_update_state_drain_to_step_core(monkeypatch) -> None:
     assert timing["reset_done_ms"] == pytest.approx(1.0)
 
     # Synchronous producers publish no completion receipt and drain nothing.
-    sync_env = _DrainEnv(terminate=False)
+    sync_env = _DrainEnv(cfg=_StubCfg(enable_diagnostics=True), terminate=False)
     sync_env.init_state()
     sync_timing = sync_env.step(_actions(sync_env)).info["timing"]
     assert sync_timing["step_core_ms"] == pytest.approx(2.0)
@@ -1273,15 +1274,12 @@ def test_cuda_host_bridge_binds_without_completion_capability() -> None:
 
 
 def test_produces_completion_receipts_follows_backend_step_receipt_contract() -> None:
-    # Synchronous host-bridge producers (mujoco/motrix/superdex) emit no
+    # Synchronous host-bridge producers (mujoco/motrix) emit no
     # receipt, so the env declares the relaxed sync semantic to unilab.rl.
     assert _StubTorchEnv().produces_completion_receipts is False
-    # The event-backed async Genesis and MJWarp CUDA paths publish a receipt
-    # on every step.
+    # The event-backed async MJWarp CUDA path publishes a receipt on every step.
     backend = _backend()
     backend.backend_type = "mjwarp"
-    assert _StubTorchEnv(backend=backend).produces_completion_receipts is True
-    backend.backend_type = "genesis"
     assert _StubTorchEnv(backend=backend).produces_completion_receipts is True
 
 

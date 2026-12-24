@@ -398,3 +398,49 @@ def test_play_interactive_device_binding_is_noop_for_mujoco(monkeypatch):
         mod.play_interactive(args, _minimal_playback_cfg())
 
     assert bound == [("mujoco", "cuda:0")]
+
+
+def test_play_interactive_disables_env_compile_override(monkeypatch):
+    import unilab.base.config_adapter as config_adapter_mod
+
+    mod = _load_script("play_interactive")
+    captured_overrides: list[dict[str, object] | None] = []
+
+    monkeypatch.setattr(mod, "configure_backend_process_device", lambda backend_type, device: None)
+    monkeypatch.setattr(mod, "_select_playback_device", lambda cfg: "cuda:0")
+    monkeypatch.setattr(mod, "available_backends_for_task", lambda task: ["mjwarp"])
+    monkeypatch.setattr(
+        mod,
+        "build_offpolicy_env_cfg_override",
+        lambda algo, cfg, root_dir: {
+            "compile": {"mode": "agent_cuda", "whole_step_cuda_graph": True}
+        },
+    )
+    monkeypatch.setattr(
+        config_adapter_mod,
+        "create_env",
+        lambda cfg, **kwargs: captured_overrides.append(kwargs["env_cfg_override"]),
+    )
+
+    def _invoke_factory(*, env_factory, **kwargs):
+        env_factory(1)
+        raise RuntimeError("stop-after-env-factory")
+
+    monkeypatch.setattr(mod, "create_sac_playback_session", _invoke_factory)
+
+    args = SimpleNamespace(
+        algo="flashsac",
+        task="g1_motion_tracking",
+        sim="mjwarp",
+        load_run="-1",
+        checkpoint=None,
+        action_mode="policy",
+        policy_obs_mode="actor",
+    )
+    with pytest.raises(RuntimeError, match="stop-after-env-factory"):
+        mod.create_playback_session(args, _minimal_playback_cfg(), algo="flashsac", num_envs=1)
+
+    assert len(captured_overrides) == 1
+    override = captured_overrides[0]
+    assert isinstance(override, dict)
+    assert override["compile"] == {"mode": "eager", "whole_step_cuda_graph": False}

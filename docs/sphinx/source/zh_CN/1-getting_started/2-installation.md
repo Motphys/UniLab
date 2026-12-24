@@ -102,35 +102,24 @@ Hugging Face endpoint 无法访问时，可设置 `HF_ENDPOINT=https://hf-mirror
 
 ## 后端 Extras
 
-当前 CLI 可路由十个后端名称：`mujoco`、`mjwarp`、`genesis`、`newton`、
-`motrix`、`mtxwarp`、`superdex`、`drake`、`isaacsim` 和 `isaacgym`。各自的
-仿真依赖均为可选。名称可路由并不代表任务受支持；每个算法/任务/后端组合的
-证据等级请查看生成的支持矩阵。
+当前 CLI 路由四个受支持的后端名称：`mujoco`、`mjwarp`、`motrix` 和
+`mtxwarp`。各自的仿真依赖均为可选。名称可路由并不代表任务受支持；每个
+算法/任务/后端组合的证据等级请查看生成的支持矩阵。
 
 ```bash
 # 可组合的 MuJoCo 4.2 版本线后端：
-uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix
+uv sync --extra mujoco --extra mjwarp --extra motrix
 
 # Motrix Warp 钉定 warp-lang 1.17（与 mjwarp 的 warp-lang>=1.20 冲突）：
 uv sync --extra mtxwarp
-
-# Newton 和 SuperDex 使用 MuJoCo 3.11，需与上面一组分开同步：
-uv sync --extra newton
-uv sync --extra superdex
 ```
 
 | 后端 | 安装路径 | 重要前置条件 |
 | --- | --- | --- |
 | MuJoCo | `make setup` 或 `uv sync --extra mujoco` | Python >=3.11；在可用平台上安装预编译 `mjbatch-uni==0.4.0` wheel |
 | MJWarp | `uv sync --extra mujoco --extra mjwarp` | Python >=3.11 与 NVIDIA CUDA；单 GPU 主机默认使用当前 CUDA 设备，多卡拓扑仍需显式配置 |
-| Genesis | `uv sync --extra genesis` | Linux x86_64 + NVIDIA CUDA；Linux ROCm 使用 HIP Torch 和 exact `gs.amdgpu`（见下方 ROCm 说明） |
-| Newton | `uv sync --extra newton` | Linux CUDA，并钉定 newton / MuJoCo-Warp / Warp 版本；需与 `mujoco`、`mjwarp` 使用独立环境 |
 | Motrix | `uv sync --extra motrix` | CPU-authoritative MotrixSim 与 packed Torch HOST_BRIDGE 传输 |
 | Motrix Warp | `uv sync --extra mtxwarp` | Linux x86_64 + NVIDIA CUDA 上的 CUDA-resident MotrixSim；需与 `mjwarp` 分开环境安装 |
-| SuperDex | `uv sync --extra superdex` | Linux x86_64 上的 Python 3.12 或 3.13；当前 scoped 到已配置的 PPO `go2_joystick_flat` owner，并与 MuJoCo 4.2 版本线 extras 分开安装 |
-| Drake | `make setup-drake` | 本地 Drake C++ 前缀与 DrakeUni native batch extension；当前 scoped 到 PPO `go2_joystick_flat` |
-| IsaacGym | `bash scripts/tools/setup_isaacgym_env.sh` | Linux CUDA 上隔离的外部 Python 3.8 IsaacGym Preview 4 worker |
-| IsaacSim | `bash scripts/tools/setup_isaacsim_env.sh` | Linux CUDA 上隔离的外部 Python 3.11 IsaacSim/IsaacLab worker |
 
 UniLab 侧统一使用 `mtxwarp` 命名 CUDA-resident MotrixSim；上游 extra 改名
 对齐见 unilabsim/unisim#578。
@@ -139,20 +128,14 @@ runtime 变量、渲染器要求和验证命令见 scoped 后端页面：
 
 - {doc}`MuJoCo <../2-user_guide/3-backends/1-mujoco>`
 - {doc}`MJWarp 与 Motrix Warp <../2-user_guide/3-backends/0-index>`
-- {doc}`Genesis <../2-user_guide/3-backends/5-genesis>`
-- {doc}`Newton <../2-user_guide/3-backends/7-newton>`
 - {doc}`Motrix <../2-user_guide/3-backends/2-motrix>`
-- {doc}`SuperDex <../2-user_guide/3-backends/8-superdex>`
-- {doc}`Drake <../2-user_guide/3-backends/6-drake>`
-- {doc}`IsaacGym <../2-user_guide/3-backends/3-isaacgym>`
-- {doc}`IsaacSim <../2-user_guide/3-backends/4-isaacsim>`
 
 ## 算法 Extras
 
 训练所需的 RL 运行时依赖（`rsl-rl-lib`、`tensordict`、`tensorboard`、`wandb`）
 定义在 `unirl` extra 中；在源码 checkout 里，它们还通过默认依赖组 `rl`
 （`unilab[unirl]`）随每一次 `uv sync` / `uv run` 自动安装。因此切换后端
-extra（例如从 `mujoco` 换到 `newton`）不会再卸载训练栈，
+extra（例如从 `mujoco` 换到 `mjwarp`）不会再卸载训练栈，
 `uv sync --extra <backend>` 即可，无需再加 `--extra unirl`。缺少这些依赖时
 `uv run train` 会在 import 阶段失败（例如 `ModuleNotFoundError: tensordict`）。
 

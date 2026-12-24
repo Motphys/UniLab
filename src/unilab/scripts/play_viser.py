@@ -3,7 +3,7 @@
 Serves the playback rollout through a browser-based 3D viewer (powered by
 *viser*) so no local display or GLFW is required. ``--sim`` selects the
 physics owner; any backend declaring the physics-state playback contract
-(mujoco, mjwarp, newton, drake, superdex) runs the rollout while per-env
+(mujoco, mjwarp, motrix, mtxwarp) runs the rollout while per-env
 MuJoCo playback models drive the rendered scene.
 
 Usage:

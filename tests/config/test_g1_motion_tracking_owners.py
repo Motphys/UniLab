@@ -97,12 +97,15 @@ def test_flashsac_g1_motion_tracking_mjwarp_is_managed_term_baseline() -> None:
     assert cfg.training.sim_backend == "mjwarp"
     assert cfg.reward == mujoco_cfg.reward
     assert cfg.algo == mujoco_cfg.algo
-    # Only the interval push differs: it is disabled for mjwarp.
+    assert cfg.env.compile.mode == "agent_cuda"
+    assert cfg.env.compile.whole_step_cuda_graph is True
+    # Only the interval push (disabled) and MDP compiler mode differ from MuJoCo.
     mjwarp_env = OmegaConf.to_container(cfg.env)
     mujoco_env = OmegaConf.to_container(mujoco_cfg.env)
     assert isinstance(mjwarp_env, dict) and isinstance(mujoco_env, dict)
     mjwarp_push = mjwarp_env["events"].pop("push_robot")
     mujoco_env["events"].pop("push_robot")
+    mjwarp_env.pop("compile", None)
     assert mjwarp_env == mujoco_env
     assert mjwarp_push is None
 
@@ -119,42 +122,6 @@ def test_flashsac_motion_rewards_publish_canonical_component_names() -> None:
         ("motion_body_ang_vel", 1.0),
     ):
         assert cfg.reward[name].weight == pytest.approx(weight)
-
-
-def test_flashsac_g1_motion_tracking_newton_keeps_mujoco_parity() -> None:
-    mujoco_cfg = _compose_flashsac("g1_motion_tracking/mujoco")
-    cfg = _compose_flashsac("g1_motion_tracking/newton")
-
-    assert cfg.training.task_name == "G1MotionTracking"
-    assert cfg.training.sim_backend == "newton"
-    assert cfg.training.play_render_mode == "record"
-    assert cfg.env.commands.motion._target_ == (
-        "unilab.tasks.motion_tracking.common.manager_terms.MotionCommandCfg"
-    )
-    assert cfg.env.newton_device == "cuda:0"
-    assert cfg.env.newton_nconmax == 320
-    assert cfg.env.newton_njmax == 512
-    assert cfg.env.newton_capacity_check_steps == 1
-    assert cfg.env.newton_use_cuda_graph is True
-    # Newton's public tensor mask reset does not support randomization, so the
-    # canonical DR terms stay explicitly disabled; the owner changes only
-    # backend identity/placement and the tensor command implementation.
-    assert set(cfg.env.events) == {"base_com", "encoder_bias", "foot_friction", "push_robot"}
-    assert all(event is None for event in cfg.env.events.values())
-    newton_env = OmegaConf.to_container(cfg.env)
-    mujoco_env = OmegaConf.to_container(mujoco_cfg.env)
-    assert isinstance(newton_env, dict) and isinstance(mujoco_env, dict)
-    del newton_env["newton_device"]
-    del newton_env["newton_nconmax"]
-    del newton_env["newton_njmax"]
-    del newton_env["newton_capacity_check_steps"]
-    del newton_env["newton_use_cuda_graph"]
-    del newton_env["commands"]
-    del newton_env["events"]
-    del mujoco_env["commands"]
-    del mujoco_env["events"]
-    assert newton_env == mujoco_env
-    assert cfg.algo == mujoco_cfg.algo
 
 
 def test_flashsac_g1_motion_tracking_motrix_uses_tensor_command() -> None:
@@ -232,43 +199,6 @@ def test_sac_g1_motion_tracking_mjwarp_inherits_full_dr() -> None:
     assert velocity_range.pitch == [0.0, 0.0]
     assert velocity_range.yaw == [0.0, 0.0]
     assert cfg.training.sim_backend == "mjwarp"
-
-
-def test_sac_g1_motion_tracking_genesis_inherits_mujoco_parity() -> None:
-    mujoco_cfg = _compose_sac("g1_motion_tracking/mujoco")
-    cfg = _compose_sac("g1_motion_tracking/genesis")
-    assert cfg.training.task_name == "G1MotionTracking"
-    assert cfg.training.sim_backend == "genesis"
-    assert cfg.training.play_render_mode == "auto"
-    assert cfg.env.genesis_device_id == 0
-    assert cfg.env.genesis_integrator == "implicitfast"
-    # Issue #2521 enables the FlashMimic-compatible device-resident subset:
-    # startup mass, inherited COM/PD reset writes, and the six-axis kick.
-    # Genesis geom friction remains intentionally fail-closed.
-    assert set(cfg.env.events) == {
-        "base_com",
-        "body_mass",
-        "encoder_bias",
-        "foot_friction",
-        "pd_gains",
-        "push_robot",
-    }
-    assert cfg.env.events.foot_friction is None
-    assert cfg.env.events.body_mass.mode == "startup"
-    assert cfg.env.events.body_mass.params.asset_cfg.body_names == ["pelvis", "torso_link"]
-    assert cfg.env.events.body_mass.params.mass_distribution_params == [0.9, 1.1]
-    assert cfg.env.events.body_mass.params.recompute_inertia is False
-    assert cfg.env.events.pd_gains.mode == "reset"
-    assert cfg.env.events.pd_gains.params.kp_range == [0.9, 1.1]
-    assert cfg.env.events.pd_gains.params.kd_range == [0.9, 1.1]
-    assert cfg.env.events.push_robot.params.velocity_range.roll == [-0.52, 0.52]
-    assert cfg.env.events.push_robot.params.velocity_range.yaw == [-0.78, 0.78]
-    assert cfg.env.events.encoder_bias is not None
-    assert cfg.env.scene.entities.robot.geom_names is None
-    # Algo block inherits the MuJoCo owner verbatim (DENYLIST parity).
-    assert cfg.algo.num_envs == mujoco_cfg.algo.num_envs
-    assert cfg.algo.max_iterations == mujoco_cfg.algo.max_iterations
-    assert cfg.algo.updates_per_step == mujoco_cfg.algo.updates_per_step
 
 
 def test_sac_g1_motion_tracking_mjwarp_uses_tensor_motion_owner() -> None:

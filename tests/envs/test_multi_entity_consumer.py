@@ -92,17 +92,16 @@ class PositionAction(ActionTerm):
 
 
 def observations(env):
-    return torch.as_tensor(
-        np.concatenate(
-            (
-                env.scene["robot"].data._host_joint_pos,
-                env.scene["object"].data._host_root_link_pos_w,
-            ),
-            axis=1,
-        ),
-        dtype=torch.float32,
-        device=env.device,
-    )
+    read_plan = env.scene.read_plan
+    if read_plan is not None and read_plan.ready:
+        robot_jp = read_plan.joint_tensor_view("robot").joint_pos
+        obj_pos = read_plan.body_tensor_view("object", ("base",)).pos_w[:, 0, :]
+    else:
+        robot_jp = env.scene["robot"].data.default_joint_pos(env.device).expand(env.num_envs, -1)
+        obj_pos = (
+            env.scene["object"].data.default_root_state(env.device)[:, :3].expand(env.num_envs, -1)
+        )
+    return torch.cat((robot_jp, obj_pos), dim=1).to(dtype=torch.float32, device=env.device)
 
 
 def reset_defaults(env, env_ids):

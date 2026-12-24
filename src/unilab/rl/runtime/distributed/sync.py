@@ -246,6 +246,13 @@ class DpParameterSync:
         self._gradient_sync_calls = 0
         return metrics
 
+    def allreduce_all_true(self, value: bool) -> bool:
+        """Return ``True`` only when every data-parallel rank passes ``True``."""
+        device = self.device if self.device is not None else torch.device("cpu")
+        flag = torch.tensor([int(bool(value))], dtype=torch.int32, device=device)
+        dist.all_reduce(flag, op=dist.ReduceOp.MIN)
+        return bool(flag.item())
+
     def allreduce_statistics(
         self,
         *,

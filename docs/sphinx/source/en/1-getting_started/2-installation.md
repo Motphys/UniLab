@@ -113,36 +113,25 @@ is unreachable.
 
 ## Backend Extras
 
-The CLI currently routes ten backend names: `mujoco`, `mjwarp`, `genesis`,
-`newton`, `motrix`, `mtxwarp`, `superdex`, `drake`, `isaacsim`, and `isaacgym`.
-Their simulator dependencies are optional. A routable name is not a task support
-claim; use the generated support matrix for the evidence grade of each
-algorithm/task/backend combination.
+The CLI routes four supported backend names: `mujoco`, `mjwarp`, `motrix`, and
+`mtxwarp`. Their simulator dependencies are optional. A routable name is not a
+task support claim; use the generated support matrix for the evidence grade of
+each algorithm/task/backend combination.
 
 ```bash
 # Compatible MuJoCo 4.2-line backends:
-uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix
+uv sync --extra mujoco --extra mjwarp --extra motrix
 
 # Motrix Warp pins warp-lang 1.17 (conflicts with mjwarp's warp-lang>=1.20):
 uv sync --extra mtxwarp
-
-# Newton and SuperDex use MuJoCo 3.11; sync them separately from the set above:
-uv sync --extra newton
-uv sync --extra superdex
 ```
 
 | Backend | Install path | Important prerequisites |
 | --- | --- | --- |
 | MuJoCo | `make setup` or `uv sync --extra mujoco` | Python >=3.11; installs prebuilt `mjbatch-uni==0.4.0` wheels where available |
 | MJWarp | `uv sync --extra mujoco --extra mjwarp` | Python >=3.11 and NVIDIA CUDA; on a single-GPU host the current CUDA device is used by default, while multi-GPU topology remains explicit |
-| Genesis | `uv sync --extra genesis` | Linux x86_64 with NVIDIA CUDA; Linux ROCm uses HIP Torch and exact `gs.amdgpu` (see the ROCm notes) |
-| Newton | `uv sync --extra newton` | Linux CUDA with the pinned newton / MuJoCo-Warp / Warp versions; use a separate environment from `mujoco` and `mjwarp` |
 | Motrix | `uv sync --extra motrix` | CPU-authoritative MotrixSim with packed Torch HOST_BRIDGE transfers |
 | Motrix Warp | `uv sync --extra mtxwarp` | CUDA-resident MotrixSim on Linux x86_64 with NVIDIA CUDA; use a separate environment from `mjwarp` |
-| SuperDex | `uv sync --extra superdex` | Python 3.12 or 3.13 on Linux x86_64; scoped to the configured PPO `go2_joystick_flat` owner and separate from the MuJoCo 4.2-line extras |
-| Drake | `make setup-drake` | Local Drake C++ prefix plus the DrakeUni native batch extension; currently scoped to PPO `go2_joystick_flat` |
-| IsaacGym | `bash scripts/tools/setup_isaacgym_env.sh` | Isolated external Python 3.8 IsaacGym Preview 4 worker on Linux CUDA |
-| IsaacSim | `bash scripts/tools/setup_isaacsim_env.sh` | Isolated external Python 3.11 IsaacSim/IsaacLab worker on Linux CUDA |
 
 The UniLab-side name for CUDA-resident MotrixSim is `mtxwarp` end to end; the
 upstream extra rename is tracked at unilabsim/unisim#578.
@@ -152,13 +141,7 @@ verification commands:
 
 - {doc}`MuJoCo <../2-user_guide/3-backends/1-mujoco>`
 - {doc}`MJWarp and Motrix Warp <../2-user_guide/3-backends/0-index>`
-- {doc}`Genesis <../2-user_guide/3-backends/5-genesis>`
-- {doc}`Newton <../2-user_guide/3-backends/7-newton>`
 - {doc}`Motrix <../2-user_guide/3-backends/2-motrix>`
-- {doc}`SuperDex <../2-user_guide/3-backends/8-superdex>`
-- {doc}`Drake <../2-user_guide/3-backends/6-drake>`
-- {doc}`IsaacGym <../2-user_guide/3-backends/3-isaacgym>`
-- {doc}`IsaacSim <../2-user_guide/3-backends/4-isaacsim>`
 
 ## Algorithm Extras
 
@@ -166,7 +149,7 @@ Training needs the RL runtime dependencies (`rsl-rl-lib`, `tensordict`,
 `tensorboard`, `wandb`), which are defined in the `unirl` extra. In a source
 checkout they are also installed on every `uv sync` / `uv run` through the
 default dependency group `rl` (`unilab[unirl]`), so switching backend extras
-(for example from `mujoco` to `newton`) no longer uninstalls the training
+(for example from `mujoco` to `mjwarp`) no longer uninstalls the training
 stack — `uv sync --extra <backend>` is enough, without an extra `--extra
 unirl`. Without these dependencies `uv run train` fails at import time (e.g.
 `ModuleNotFoundError: tensordict`).

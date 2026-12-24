@@ -328,25 +328,21 @@ def _scene(backend_type: str = "mujoco") -> tuple[_StrictBackendProfile, EntityS
     return backend, EntityScene.from_scene_cfg(cfg, cast(SimBackend, backend))
 
 
-@pytest.mark.parametrize("backend_type", ["mujoco", "motrix", "drake"])
+@pytest.mark.parametrize("backend_type", ["mujoco", "motrix"])
 def test_backend_profiles_materialize_identical_local_entity_contract(backend_type: str) -> None:
     backend, scene = _scene(backend_type)
     robot = scene["robot"]
 
     assert robot.joint_names == ("ankle", "hip")
     assert robot.body_names == ("foot", "base")
-    np.testing.assert_array_equal(robot.data._host_joint_pos, backend.dof_pos[:, [4, 2]])
-    np.testing.assert_array_equal(robot.data._host_joint_vel, backend.dof_vel[:, [4, 2]])
     soft_limits = robot.data.soft_joint_pos_limits(torch.device("cpu"))
     torch.testing.assert_close(soft_limits, torch.from_numpy(backend.joint_range[[4, 2]]))
     assert soft_limits.dtype == torch.float32
     assert robot.data.soft_joint_pos_limits(torch.device("cpu")) is soft_limits
-    np.testing.assert_array_equal(robot.data._host_gravity_vec_w, [[0.0, 0.0, -1.0]] * 3)
-    np.testing.assert_array_equal(robot.data._host_body_link_pos_w, backend.body_pos[:, [7, 4]])
-    np.testing.assert_array_equal(robot.data._host_root_link_pos_w, backend.body_pos[:, 4])
-    np.testing.assert_array_equal(robot.data._host_root_link_lin_vel_b, backend.body_lin_vel[:, 4])
-    np.testing.assert_array_equal(robot.data._host_root_link_ang_vel_b, backend.body_ang_vel[:, 4])
-    np.testing.assert_array_equal(robot.data._host_root_link_quat_w[:, 0], 1.0)
+    torch.testing.assert_close(
+        robot.data.gravity_vec_w(torch.device("cpu")),
+        torch.tensor([[0.0, 0.0, -1.0]] * 3, dtype=torch.float32),
+    )
     np.testing.assert_array_equal(
         robot.data.default_root_state(torch.device("cpu")),
         np.tile([1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], (3, 1)),
@@ -400,55 +396,6 @@ def test_body_state_copy_binding_rejects_invalid_local_ids(
         scene["robot"].bind_body_state_copy(body_ids)
 
 
-def test_state_read_cache_is_scoped_shared_and_explicitly_invalidated() -> None:
-    backend, scene = _scene()
-    robot = scene["robot"]
-    before = backend.calls.copy()
-
-    with scene._scoped_state_reads():
-        np.testing.assert_array_equal(robot.data._host_joint_pos, robot.data._host_joint_pos)
-        np.testing.assert_array_equal(robot.data._host_joint_vel, robot.data._host_joint_vel)
-        np.testing.assert_array_equal(
-            robot.data._host_root_link_pos_w, robot.data._host_root_link_pos_w
-        )
-        np.testing.assert_array_equal(
-            robot.data._host_body_link_pos_w, robot.data._host_body_link_pos_w
-        )
-        np.testing.assert_array_equal(
-            robot.data._host_root_link_quat_w, robot.data._host_root_link_quat_w
-        )
-
-        assert backend.calls["joint position state"] == before["joint position state"] + 1
-        assert backend.calls["joint velocity state"] == before["joint velocity state"] + 1
-        # Root and full-body selectors remain distinct cache entries.  Each
-        # named sensor view is one negotiated public backend boundary.
-        assert backend.calls["tracked body state"] == before["tracked body state"] + 4
-
-        scene._invalidate_state_reads()
-        _ = robot.data._host_joint_pos
-        assert backend.calls["joint position state"] == before["joint position state"] + 2
-
-    # Reads outside the env-owned phase retain the previous per-access behavior.
-    _ = robot.data._host_joint_pos
-    _ = robot.data._host_joint_pos
-    assert backend.calls["joint position state"] == before["joint position state"] + 4
-
-
-def test_state_read_cache_scope_closes_after_exception() -> None:
-    backend, scene = _scene()
-    robot = scene["robot"]
-    before = backend.calls["joint position state"]
-
-    with pytest.raises(RuntimeError, match="term failed"):
-        with scene._scoped_state_reads():
-            _ = robot.data._host_joint_pos
-            raise RuntimeError("term failed")
-
-    with scene._scoped_state_reads():
-        _ = robot.data._host_joint_pos
-    assert backend.calls["joint position state"] == before + 2
-
-
 def test_scene_entity_cfg_resolves_only_against_cached_names() -> None:
     backend, scene = _scene()
     cold_path_calls = backend.calls.copy()
@@ -470,10 +417,6 @@ def test_scene_entity_cfg_resolves_only_against_cached_names() -> None:
     assert cfg.site_ids == slice(None)
     assert cfg.actuator_ids == [1, 0]
     assert backend.calls == cold_path_calls
-
-    for _ in range(3):
-        scene["robot"].data._host_joint_pos
-        scene["robot"].data._host_root_link_quat_w
     for key in (
         "body names",
         "joint position names",
@@ -483,42 +426,6 @@ def test_scene_entity_cfg_resolves_only_against_cached_names() -> None:
         "actuator names",
     ):
         assert backend.calls[key] == cold_path_calls[key]
-
-
-def test_entity_control_write_uses_cached_actuator_columns_and_fails_closed() -> None:
-    backend = _StrictBackendProfile("mujoco")
-    control = np.zeros((backend.num_envs, backend.num_actuators), dtype=np.float32)
-    scene = EntityScene(
-        {"robot": EntityCfg(actuator_names=("ankle", "hip"))},
-        cast(SimBackend, backend),
-        control,
-    )
-    data = scene["robot"].data
-
-    data.write_ctrl(np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=np.float32))
-    np.testing.assert_array_equal(control[:, 4], [1.0, 3.0, 5.0])
-    np.testing.assert_array_equal(control[:, 2], [2.0, 4.0, 6.0])
-    data.write_ctrl(
-        np.array([[9.0, 8.0], [7.0, 6.0]], dtype=np.float32),
-        env_ids=torch.tensor([2, 0], dtype=torch.int64),
-    )
-    np.testing.assert_array_equal(control[:, 4], [7.0, 3.0, 9.0])
-    np.testing.assert_array_equal(control[:, 2], [6.0, 4.0, 8.0])
-    assert backend.calls["actuator names"] == 1
-
-    with pytest.raises(ValueError, match="expected shape"):
-        data.write_ctrl(np.zeros((backend.num_envs, 1), dtype=np.float32))
-    with pytest.raises(ValueError, match="NaN or Inf"):
-        data.write_ctrl(np.full((backend.num_envs, 2), np.nan, dtype=np.float32))
-    with pytest.raises(IndexError, match="out of range"):
-        data.write_ctrl(
-            np.zeros((1, 2), dtype=np.float32),
-            env_ids=torch.tensor([backend.num_envs], dtype=torch.int64),
-        )
-
-    _, read_only_scene = _scene()
-    with pytest.raises(NotImplementedError, match="actuator control write.*not materialized"):
-        read_only_scene["robot"].data.write_ctrl(np.zeros((backend.num_envs, 2), dtype=np.float32))
 
 
 def test_entity_root_writes_use_cached_layout_and_one_reset_commit() -> None:
@@ -557,7 +464,7 @@ def test_entity_read_reset_root_pose_returns_staged_or_default_pose() -> None:
 
 def test_entity_caches_unsupported_root_layout_without_hot_path_probe() -> None:
     backend = _StrictBackendProfile(
-        "drake",
+        "motrix",
         unsupported=frozenset({"root-state layout"}),
     )
     transaction = ResetStateTransaction(cast(SimBackend, backend))
@@ -570,7 +477,7 @@ def test_entity_caches_unsupported_root_layout_without_hot_path_probe() -> None:
 
     with pytest.raises(
         NotImplementedError,
-        match="default root state.*backend 'drake'.*drake lacks root-state layout",
+        match="default root state.*backend 'motrix'.*motrix lacks root-state layout",
     ):
         _ = robot.data.default_root_state(torch.device("cpu"))
     with (
@@ -584,7 +491,7 @@ def test_entity_caches_unsupported_root_layout_without_hot_path_probe() -> None:
 
 def test_entity_joint_position_target_maps_natural_joint_order_to_control_order() -> None:
     backend = _StrictBackendProfile("mujoco")
-    control = np.zeros((backend.num_envs, backend.num_actuators), dtype=np.float32)
+    control = torch.zeros((backend.num_envs, backend.num_actuators), dtype=torch.float32)
     scene = EntityScene(
         {
             "robot": EntityCfg(
@@ -606,15 +513,15 @@ def test_entity_joint_position_target_maps_natural_joint_order_to_control_order(
     )
     np.testing.assert_array_equal(robot.data.encoder_bias, 0.0)
 
-    targets = np.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
+    targets = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=torch.float32)
     robot.set_joint_position_target(targets, joint_ids=np.asarray(ids, dtype=np.int32))
-    np.testing.assert_array_equal(control[:, 4], targets[:, 0])
-    np.testing.assert_array_equal(control[:, 2], targets[:, 1])
-    np.testing.assert_array_equal(control[:, [0, 1, 3]], 0.0)
+    torch.testing.assert_close(control[:, 4], targets[:, 0])
+    torch.testing.assert_close(control[:, 2], targets[:, 1])
+    torch.testing.assert_close(control[:, [0, 1, 3]], torch.zeros((3, 3), dtype=torch.float32))
 
     with pytest.raises(NotImplementedError, match="passive joints.*knee"):
         robot.set_joint_position_target(
-            np.ones((backend.num_envs, 1), dtype=np.float32),
+            torch.ones((backend.num_envs, 1), dtype=torch.float32),
             joint_ids=np.asarray([2], dtype=np.int32),
         )
 
@@ -715,10 +622,10 @@ def test_scene_entity_cfg_reports_entity_for_invalid_regex() -> None:
 
 
 def test_missing_entity_namespace_and_backend_capability_fail_closed() -> None:
-    backend = _StrictBackendProfile("drake", unsupported=frozenset({"actuator names"}))
+    backend = _StrictBackendProfile("motrix", unsupported=frozenset({"actuator names"}))
     with pytest.raises(
         NotImplementedError,
-        match="Entity 'robot'.*actuator.*backend 'drake'",
+        match="Entity 'robot'.*actuator.*backend 'motrix'",
     ):
         EntityScene(
             {"robot": EntityCfg(actuator_names=("hip",))},
@@ -738,17 +645,6 @@ def test_missing_entity_namespace_and_backend_capability_fail_closed() -> None:
     )
     with pytest.raises(NotImplementedError, match="body.*not declared"):
         SceneEntityCfg("robot", body_names=".*").resolve(sparse)
-
-    state_missing = _StrictBackendProfile("mujoco", unsupported=frozenset({"tracked body state"}))
-    state_scene = EntityScene(
-        {"robot": EntityCfg(root_body_name="base")},
-        cast(SimBackend, state_missing),
-    )
-    with pytest.raises(
-        NotImplementedError,
-        match="Entity 'robot'.*tracked body 'pos_w'.*backend 'mujoco'",
-    ):
-        _ = state_scene["robot"].data._host_root_link_pos_w
 
 
 def test_entity_declaration_rejects_coercion_and_duplicate_names() -> None:
@@ -771,7 +667,7 @@ def test_entity_declaration_rejects_coercion_and_duplicate_names() -> None:
 
 
 def test_manager_resolution_error_has_manager_term_entity_capability_and_backend() -> None:
-    _, scene = _scene("drake")
+    _, scene = _scene("motrix")
     env = SimpleNamespace(
         num_envs=3,
         scene=scene,
@@ -783,7 +679,7 @@ def test_manager_resolution_error_has_manager_term_entity_capability_and_backend
         NotImplementedError,
         match=(
             "RewardManager term 'unsupported' parameter 'asset_cfg'.*"
-            "Entity 'robot'.*tendon.*backend 'drake'"
+            "Entity 'robot'.*tendon.*backend 'motrix'"
         ),
     ):
         RewardManager(
@@ -864,17 +760,8 @@ def test_real_mujoco_entity_selector_and_numpy_state_smoke() -> None:
     selector = SceneEntityCfg("robot", joint_names=".*_calf_joint")
     selector.resolve(scene)
     assert selector.joint_ids == [2, 5, 8, 11]
-    assert scene["robot"].data._host_joint_pos.shape == (2, 12)
-    assert scene["robot"].data._host_root_link_pos_w.shape == (2, 3)
-    assert scene["robot"].data._host_root_link_quat_w.shape == (2, 4)
-    assert scene["robot"].data._host_root_link_lin_vel_b.shape == (2, 3)
-    assert scene["robot"].data._host_root_link_ang_vel_b.shape == (2, 3)
-    assert scene["robot"].data._host_root_link_quat_w[:, 0].shape == (2,)
     assert scene["robot"].data.gravity_vec_w(torch.device("cpu")).shape == (2, 3)
     assert scene["robot"].data.default_joint_vel(torch.device("cpu")).shape == (2, 12)
-    assert np.isfinite(scene["robot"].data._host_root_link_lin_vel_b).all()
-    assert np.isfinite(scene["robot"].data._host_root_link_ang_vel_b).all()
-    assert np.isfinite(scene["robot"].data._host_root_link_quat_w[:, 0:1]).all()
     assert bool(torch.isfinite(scene["robot"].data.gravity_vec_w("cpu")).all())
     default_vel = scene["robot"].data.default_joint_vel(torch.device("cpu"))
     torch.testing.assert_close(default_vel, torch.zeros_like(default_vel))

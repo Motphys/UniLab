@@ -215,6 +215,95 @@ class EnsembleBlockLinear(EnsembleUnitLinear):
         return cast(torch.Tensor, _BlockLinear.apply(x, self.weight))
 
 
+class _HybridEnsembleBN(torch.autograd.Function):
+    """Inductor-fusable EnsembleUnitBatchNorm apply with fused Triton backward.
+
+    Batch statistics and running-stat ``lerp_`` updates run in pure PyTorch
+    outside this Function so Inductor fuses them directly into the stats
+    reduction kernel (and skips autograd entirely under ``torch.no_grad()``).
+    Forward applies the affine + optional ReLU in pure PyTorch so Inductor
+    fuses BN+ReLU into adjacent ``bmm`` kernels; backward runs our exact
+    analytical BN Jacobian in Triton without materializing FP32 ``dy``.
+    """
+
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        weight: torch.Tensor,
+        bias: torch.Tensor,
+        mean: torch.Tensor,
+        rstd: torch.Tensor,
+        apply_relu: bool,
+    ) -> torch.Tensor:
+        y = (x.float() - mean.unsqueeze(1)) * rstd.unsqueeze(1) * weight.unsqueeze(
+            1
+        ) + bias.unsqueeze(1)
+        if apply_relu:
+            y = F.relu(y)
+        y = y.to(x.dtype)
+        ctx.save_for_backward(x, mean, rstd, weight, bias)
+        ctx.apply_relu = bool(apply_relu)
+        return y
+
+    @staticmethod
+    def backward(ctx, *grad_outputs: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
+        grad_out = grad_outputs[0]
+        x, mean, rstd, weight, bias = ctx.saved_tensors
+        need_dx = bool(ctx.needs_input_grad[0])
+        need_dw = bool(ctx.needs_input_grad[1] or ctx.needs_input_grad[2])
+        if (
+            x.device.type == "cuda"
+            and x.ndim == 3
+            and x.dtype in (torch.bfloat16, torch.float32)
+            and weight.dtype == torch.float32
+            and bias.dtype == torch.float32
+        ):
+            from unilab.rl.algos.flash_sac.kernels import fused_ensemble_bn_bwd  # noqa: PLC0415
+
+            dx, dw, db = fused_ensemble_bn_bwd(
+                x,
+                grad_out,
+                mean,
+                rstd,
+                weight,
+                bias,
+                apply_relu=ctx.apply_relu,
+                need_dx=need_dx,
+                need_dw=need_dw,
+            )
+            return (
+                dx if need_dx else None,
+                dw if ctx.needs_input_grad[1] else None,
+                db if ctx.needs_input_grad[2] else None,
+                None,
+                None,
+                None,
+            )
+        xhat = (x.float() - mean.unsqueeze(1)) * rstd.unsqueeze(1)
+        dy = grad_out.float()
+        if ctx.apply_relu:
+            pre_relu = xhat * weight.unsqueeze(1) + bias.unsqueeze(1)
+            dy = torch.where(pre_relu > 0.0, dy, 0.0)
+        db = dy.sum(dim=1)
+        dw = (dy * xhat).sum(dim=1)
+        dx_out: torch.Tensor | None = None
+        if need_dx:
+            inv_b = 1.0 / float(x.shape[1])
+            dx_out = (
+                (weight * rstd).unsqueeze(1)
+                * (dy - db.unsqueeze(1) * inv_b - xhat * (dw.unsqueeze(1) * inv_b))
+            ).to(x.dtype)
+        return (
+            dx_out,
+            dw if ctx.needs_input_grad[1] else None,
+            db if ctx.needs_input_grad[2] else None,
+            None,
+            None,
+            None,
+        )
+
+
 class EnsembleUnitBatchNorm(nn.Module):
     running_mean: torch.Tensor
     running_var: torch.Tensor
@@ -230,21 +319,42 @@ class EnsembleUnitBatchNorm(nn.Module):
         self.momentum = momentum
         self.eps = eps
 
-    def forward(self, x: torch.Tensor, training: bool) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, training: bool, *, apply_relu: bool = False) -> torch.Tensor:
         if training:
-            mean = x.mean(dim=1, keepdim=True)
-            var = x.var(dim=1, correction=0, keepdim=True)
             with torch.no_grad():
+                xf = x.float()
+                mean = xf.mean(dim=1)
+                var = xf.var(dim=1, correction=0)
+                rstd = torch.rsqrt(var + self.eps)
                 batch_size = max(x.shape[1], 1)
                 correction = batch_size / max(batch_size - 1, 1)
-                self.running_mean.lerp_(mean.squeeze(1).float(), self.momentum)
-                self.running_var.lerp_((var.squeeze(1) * correction).float(), self.momentum)
-            normed = (x - mean) * torch.rsqrt(var + self.eps)
-        else:
-            normed = (x - self.running_mean.unsqueeze(1)) * torch.rsqrt(
-                self.running_var.unsqueeze(1) + self.eps
-            )
-        return normed * self.weight.unsqueeze(1) + self.bias.unsqueeze(1)
+                self.running_mean.lerp_(mean, self.momentum)
+                self.running_var.lerp_(var * correction, self.momentum)
+            if torch.is_grad_enabled():
+                return cast(
+                    torch.Tensor,
+                    _HybridEnsembleBN.apply(
+                        x,
+                        self.weight,
+                        self.bias,
+                        mean,
+                        rstd,
+                        apply_relu,
+                    ),
+                )
+            y = (x.float() - mean.unsqueeze(1)) * rstd.unsqueeze(1) * self.weight.unsqueeze(
+                1
+            ) + self.bias.unsqueeze(1)
+            if apply_relu:
+                y = F.relu(y)
+            return y.to(x.dtype)
+        normed = (x.float() - self.running_mean.unsqueeze(1)) * torch.rsqrt(
+            self.running_var.unsqueeze(1) + self.eps
+        )
+        out = normed * self.weight.unsqueeze(1) + self.bias.unsqueeze(1)
+        if apply_relu:
+            out = F.relu(out)
+        return out.to(x.dtype)
 
     def normalize_parameters(self) -> None:
         with torch.no_grad():
@@ -294,11 +404,9 @@ class EnsembleBlock(nn.Module):
     def forward(self, x: torch.Tensor, training: bool) -> torch.Tensor:
         residual = x
         x = self.w1(x)
-        x = self.norm1(x, training=training)
-        x = F.relu(x)
+        x = self.norm1(x, training=training, apply_relu=True)
         x = self.w2(x)
-        x = self.norm2(x, training=training)
-        x = F.relu(x)
+        x = self.norm2(x, training=training, apply_relu=True)
         return x + residual
 
 

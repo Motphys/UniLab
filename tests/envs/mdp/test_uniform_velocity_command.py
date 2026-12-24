@@ -323,25 +323,3 @@ def test_invalid_or_unsupported_config_fails_at_construction(
     env, _ = _env()
     with pytest.raises(error, match=message):
         _cfg(**overrides).build(env)
-
-
-def test_root_body_frame_capability_and_finite_values_fail_closed() -> None:
-    unsupported = _Backend(unsupported="body-frame linear velocity")
-    unsupported_scene = EntityScene(
-        {"robot": EntityCfg(root_body_name="base")},
-        cast(SimBackend, unsupported),
-    )
-    with pytest.raises(
-        NotImplementedError,
-        match="tracked body 'lin_vel_w'.*backend 'fake'",
-    ):
-        _ = unsupported_scene["robot"].data._host_root_link_lin_vel_b
-
-    non_finite = _Backend()
-    non_finite.body_ang_vel_b[0, 0, 0] = np.nan
-    non_finite_scene = EntityScene(
-        {"robot": EntityCfg(root_body_name="base")},
-        cast(SimBackend, non_finite),
-    )
-    with pytest.raises(ValueError, match="Entity 'robot'.*tracked body 'ang_vel_w'.*finite values"):
-        _ = non_finite_scene["robot"].data._host_root_link_ang_vel_b

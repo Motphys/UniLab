@@ -44,22 +44,10 @@ RewardOverrideField = Literal["rewards"]
 _SUPPORTED_SIM_BACKENDS = (
     "mujoco",
     "mjwarp",
-    "genesis",
-    "newton",
     "motrix",
     "mtxwarp",
-    "superdex",
-    "drake",
-    "isaacsim",
-    "isaacgym",
 )
-# Drake and external-worker Isaac backends are explicit owner selections; never
-# use them as implicit fallback backends.
-_DEFAULT_SIM_BACKEND_ORDER: tuple[str, ...] = tuple(
-    backend
-    for backend in _SUPPORTED_SIM_BACKENDS
-    if backend not in {"drake", "isaacgym", "isaacsim"}
-)
+_DEFAULT_SIM_BACKEND_ORDER: tuple[str, ...] = _SUPPORTED_SIM_BACKENDS
 _REGISTRY_MODULES_ATTR = "__unilab_registry_modules__"
 _DEFAULT_REGISTRY_PACKAGES = ("unilab.tasks",)
 # Environment variable used to extend ensure_registries() with extra packages.
@@ -241,7 +229,7 @@ def make(
     Args:
         name: Environment name
         sim_backend: Simulation backend. If None, uses the
-            explicit tensor-manager backend order: "mujoco", "mjwarp", "genesis", "newton".
+            explicit tensor-manager backend order: "mujoco", "mjwarp", "motrix", "mtxwarp".
         num_envs: Number of environments to create
 
     Returns:

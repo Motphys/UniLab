@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import is_dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +12,24 @@ from unisim.backend.mujoco.xml import materialize_scene_visual_override
 from unilab.base import registry
 from unilab.base.scene import SceneCfg
 from unilab.utils.reward import resolve_reward_dict
+
+
+def disable_compile_for_playback(override: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Disable MDP compilation and step CUDA graphs during playback/eval."""
+    if override is None or "compile" not in override:
+        return override
+    out = dict(override)
+    compile_val = out.get("compile")
+    if isinstance(compile_val, dict):
+        updated = dict(compile_val)
+        updated["mode"] = "eager"
+        updated["whole_step_cuda_graph"] = False
+        out["compile"] = updated
+    elif is_dataclass(compile_val) and not isinstance(compile_val, type):
+        out["compile"] = replace(compile_val, mode="eager", whole_step_cuda_graph=False)
+    else:
+        out["compile"] = {"mode": "eager", "whole_step_cuda_graph": False}
+    return out
 
 
 class EnvConfigAdapter:
@@ -47,29 +65,13 @@ class EnvConfigAdapter:
     def build_play_env_cfg_override(self) -> dict[str, Any]:
         """Build play-mode overrides from an optional backend-agnostic play profile."""
         env_cfg_override = self.build_task_env_cfg_override()
-        # IsaacSim must know the render intent before its Python 3.11 worker
-        # launches Kit.  Keep this routing in the config adapter (the owner
-        # layer) so training env construction remains headless and the
-        # renderer never leaks into runners/learners.  SuperDex likewise keys
-        # its executor choice off the interactive render intent; the remaining
-        # backends retain their existing play contracts.
-        sim_backend = str(OmegaConf.select(self.cfg, "training.sim_backend", default=""))
-        play_render_mode = OmegaConf.select(self.cfg, "training.play_render_mode", default="auto")
-        play_render_mode = "auto" if play_render_mode is None else str(play_render_mode)
-        if sim_backend == "isaacsim":
-            env_cfg_override["isaacsim_render_mode"] = play_render_mode
-        if sim_backend == "superdex" and play_render_mode.strip().lower() == "interactive":
-            # Interactive superdex play renders through the native Polyscope
-            # viewer, which shares the scene's thread with stepping: force the
-            # serial executor (unilabsim/unisim#55).
-            env_cfg_override["superdex_execution_mode"] = "serial"
         play_profile = getattr(self.cfg, "play_profile", None)
         if (
             play_profile is None
             or not getattr(play_profile, "enabled", False)
             or not self.cfg.training.play_only
         ):
-            return env_cfg_override
+            return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
         env_profile = getattr(play_profile, "env", None)
         if env_profile is not None:
@@ -77,7 +79,7 @@ class EnvConfigAdapter:
 
         scene_override = getattr(play_profile, "scene", None)
         if scene_override is None or not getattr(scene_override, "enabled", False):
-            return env_cfg_override
+            return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
         source_model_file = getattr(scene_override, "source_model_file", None)
         if not source_model_file:
@@ -113,7 +115,7 @@ class EnvConfigAdapter:
                 "play_profile.scene can only override a missing, SceneCfg, or mapping scene; "
                 f"got {type(scene).__name__}"
             )
-        return env_cfg_override
+        return disable_compile_for_playback(env_cfg_override) or env_cfg_override
 
     def _apply_env_profile(self, env_cfg_override: dict[str, Any], env_profile: Any) -> None:
         self._merge_mappings(env_cfg_override, self._to_plain_dict(env_profile))

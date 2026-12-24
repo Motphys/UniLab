@@ -443,7 +443,26 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         )
 
         self._lr_schedule_fn = scheduler_fn
-        self._lr_peak = lr_peak
+        self._lr_peak = float(lr_peak)
+        self._lr_init_ratio = float(learning_rate_init / lr_peak) if lr_peak > 0 else 1.0
+        self._lr_end_ratio = float(learning_rate_end / lr_peak) if lr_peak > 0 else 1.0
+        self._lr_warmup_steps = max(int(learning_rate_warmup_steps), 0)
+        self._lr_decay_steps = max(int(learning_rate_decay_steps), self._lr_warmup_steps + 1)
+        self._device_lr_epochs: dict[int, torch.Tensor] = {
+            id(opt): torch.zeros(1, device=self.device, dtype=torch.int64)
+            for opt in (self.critic_optimizer, self.actor_optimizer, self.temperature_optimizer)
+        }
+        self._device_lr_tensors: dict[int, torch.Tensor] = {
+            id(opt): torch.empty((), device=self.device, dtype=torch.float32)
+            for opt in (self.critic_optimizer, self.actor_optimizer, self.temperature_optimizer)
+        }
+        self._zero_lr_tensor = torch.zeros((), device=self.device, dtype=torch.float32)
+        self._lr_scale_tensor = torch.ones((), device=self.device, dtype=torch.float32)
+        self._temp_loss_buf = torch.empty((), device=self.device, dtype=torch.float32)
+        self._post_temp_buf = torch.empty((), device=self.device, dtype=torch.float32)
+        self._warmup_zero_lr = False
+        self._critic_fused_step: Any | None = None
+        self._actor_fused_step: Any | None = None
         self._pending_cycle_critic_metric_values: torch.Tensor | None = None
         self._pending_cycle_metric_values: torch.Tensor | None = None
         self._critic_update_finite = torch.ones((), device=self.device)
@@ -452,10 +471,14 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         self._update_cycle_graph_cache_key: tuple[object, ...] | None = None
         self._update_cycle_static_batch: dict[str, torch.Tensor] | None = None
         self._update_cycle_graph_metric_values: torch.Tensor | None = None
+        self._direct_cycle_graph: torch.cuda.CUDAGraph | None = None
+        self._direct_cycle_batch: dict[str, torch.Tensor] | None = None
+        self._direct_cycle_metric_values: torch.Tensor | None = None
         self._update_cycle_lr_specs: list[
             tuple[optim.Optimizer, optim.lr_scheduler.LambdaLR, torch.Tensor, int]
         ] = []
         self._update_cycle_lr_cursors: dict[int, int] = {}
+        self._update_cycle_scheduler_counts: list[tuple[optim.lr_scheduler.LambdaLR, int]] = []
         self._capture_update_cycle = False
         self._update_cycle_capture_failed = False
         self._target_polyak: Callable[[torch.Tensor], None] | None = None
@@ -511,7 +534,10 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         """
         # Triton is only guaranteed on the CUDA tiers that reach this method.
         from unilab.rl.algos.common.kernels import build_polyak_update  # noqa: PLC0415
-        from unilab.rl.algos.flash_sac.kernels import RowRenormalizer  # noqa: PLC0415
+        from unilab.rl.algos.flash_sac.kernels import (  # noqa: PLC0415
+            FusedAdamRenormPolyak,
+            RowRenormalizer,
+        )
 
         for module, normalize in (
             (self.actor, self.actor_normalize_parameters),
@@ -525,6 +551,18 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         if self._device_type == "cuda":
             target, source = self._whole_cycle_target_modules()
             self._target_polyak = build_polyak_update(target, source)
+            self._critic_fused_step = FusedAdamRenormPolyak.build(
+                module=self.critic,
+                optimizer=self.critic_optimizer,
+                normalize=self.critic_normalize_parameters,
+                target_module=self.target_critic,
+            )
+            self._actor_fused_step = FusedAdamRenormPolyak.build(
+                module=self.actor,
+                optimizer=self.actor_optimizer,
+                normalize=self.actor_normalize_parameters,
+                target_module=None,
+            )
 
     def _zero_optimizer_gradients(self, optimizer: optim.Optimizer) -> None:
         """Drop gradients on the fused path so autograd hands its fresh tensors to ``.grad``.
@@ -552,11 +590,6 @@ class FlashSACLearner(WholeCycleLearnerMixin):
 
     def set_gradient_sync(self, sync: Callable[[Iterable[torch.Tensor]], None] | None) -> None:
         """Attach DP reduction; graph collectives require explicit opt-in hooks."""
-        if sync is not None and self._fuse_learner_steps:
-            raise ValueError(
-                "FlashSAC fuse_learner_steps is not validated on the data-parallel path; "
-                "set algo.algo_params.fuse_learner_steps=false"
-            )
         if sync != self._gradient_sync:
             self._reset_update_cycle_graph()
             self._gradient_graph_hooks = None
@@ -641,8 +674,27 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         setattr(optimizer, "found_inf", found_inf)
 
     def _stage_update_cycle_lr(self, optimizer: optim.Optimizer) -> None:
-        """Bind the next preallocated LR tensor while capturing a cycle."""
+        """Compute and bind the per-step device LR tensor inside the captured cycle."""
         if not self._capture_update_cycle:
+            return
+        if self._device_type == "cuda":
+            if self._warmup_zero_lr:
+                optimizer.param_groups[0]["lr"] = self._zero_lr_tensor
+                return
+            from unilab.rl.algos.common.kernels import launch_cosine_lr_step  # noqa: PLC0415
+
+            opt_id = id(optimizer)
+            lr_tensor = self._device_lr_tensors[opt_id]
+            launch_cosine_lr_step(
+                epoch=self._device_lr_epochs[opt_id],
+                lr_out=lr_tensor,
+                peak_lr=self._lr_peak,
+                init_ratio=self._lr_init_ratio,
+                end_ratio=self._lr_end_ratio,
+                warmup_steps=self._lr_warmup_steps,
+                decay_steps=self._lr_decay_steps,
+            )
+            optimizer.param_groups[0]["lr"] = lr_tensor
             return
         cursor = self._update_cycle_lr_cursors.get(id(optimizer), 0)
         specs = [spec for spec in self._update_cycle_lr_specs if spec[0] is optimizer]
@@ -721,6 +773,9 @@ class FlashSACLearner(WholeCycleLearnerMixin):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Full critic forward/target/projection/loss objective."""
         gamma = self.gamma**self.n_step
+        batch_size = int(critic_obs.shape[0])
+        if self.reward_normalizer is not None:
+            rewards = self.reward_normalizer.normalize(rewards)
         obs_all = torch.cat([critic_obs, critic_next_obs], dim=0)
 
         with torch.no_grad():
@@ -728,14 +783,26 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                 next_actions, actor_info = self.actor(next_obs, training=False)
                 actor_entropy = self.temperature().detach() * actor_info["log_prob"]
                 act_all = torch.cat([actions, next_actions], dim=0)
-                qs_all, q_info_all = self.target_critic(obs_all, act_all, training=True)
-                next_q_values = qs_all.chunk(2, dim=1)[1]
-                next_q_log_probs_full = q_info_all["log_prob"].chunk(2, dim=1)[1]
+                next_q_values, next_q_log_probs_full = self.target_critic.forward_slice(
+                    obs_all,
+                    act_all,
+                    training=True,
+                    start_row=batch_size,
+                    end_row=2 * batch_size,
+                    return_values=True,
+                )
+                assert next_q_values is not None
                 support = cast(torch.Tensor, self.target_critic.predictor.support)
 
         with self._autocast():
-            _, pred_info_all = self.critic(obs_all, act_all, training=True)
-            pred_log_probs = pred_info_all["log_prob"].chunk(2, dim=1)[0]
+            _, pred_log_probs = self.critic.forward_slice(
+                obs_all,
+                act_all,
+                training=True,
+                start_row=0,
+                end_row=batch_size,
+                return_values=False,
+            )
             critic_loss = self._critic_objective(
                 next_q_values,
                 next_q_log_probs_full,
@@ -767,12 +834,19 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         (empty for the built-in actor); they are already included in
         ``actor_loss`` and are returned separately only for diagnostics.
         """
+        batch_size = int(obs.shape[0])
         obs_all = torch.cat([obs, next_obs], dim=0)
         with self._autocast():
-            actions_all, actor_info_all = self.actor(obs_all, training=True)
-            actions = actions_all.chunk(2, dim=0)[0]
-            log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
-            q_values, _ = self.critic(critic_obs, actions, training=False)
+            if self._actor_spec is None and isinstance(self.actor, FlashSACActor):
+                actions, actor_info_all = self.actor.forward_prefix(
+                    obs_all, training=True, output_rows=batch_size
+                )
+                log_probs = actor_info_all["log_prob"]
+            else:
+                actions_all, actor_info_all = self.actor(obs_all, training=True)
+                actions = actions_all.chunk(2, dim=0)[0]
+                log_probs = actor_info_all["log_prob"].chunk(2, dim=0)[0]
+            q_values = self.critic.forward_values_only(critic_obs, actions, training=False)
             actor_loss, entropy = self._actor_objective(
                 log_probs, q_values, actions, expert_actions, self.temperature()
             )
@@ -788,6 +862,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         batch: dict[str, torch.Tensor],
         *,
         read_metrics: bool = True,
+        fuse_target_polyak: bool = False,
     ) -> dict[str, float]:
         obs = batch["obs"].to(self.device)
         actions = batch["actions"].to(self.device)
@@ -801,30 +876,63 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         obs = self._maybe_normalize_obs(obs, update=True)
         next_obs = self._maybe_normalize_obs(next_obs, update=False)
 
-        if self.reward_normalizer is not None:
-            rewards = self.reward_normalizer.normalize(rewards)
-
         critic_loss, reward_scale_std = self._full_critic_objective(
             actions, rewards, next_obs, dones, truncated, critic_obs, critic_next_obs
         )
 
         self._zero_optimizer_gradients(self.critic_optimizer)
-        if self._finite_check_ok(critic_loss, read_metrics):
-            if self.scaler is not None:
-                self.scaler.scale(critic_loss).backward()
-                self._sync_loss_gradients(self.critic.parameters(), critic_loss)
-                self.scaler.unscale_(self.critic_optimizer)
-                self.scaler.step(self.critic_optimizer)
-                self.scaler.update()
-            else:
-                critic_loss.backward()
+        critic_fused_step = (
+            self._critic_fused_step if self.scaler is None and not read_metrics else None
+        )
+        if critic_fused_step is not None:
+            critic_loss.backward()
+            has_dp = self._gradient_sync is not None
+            if has_dp:
                 self._sync_loss_gradients(self.critic.parameters(), critic_loss)
                 self._arm_optimizer_finite_gate(self.critic_optimizer, critic_loss)
-                self._stage_update_cycle_lr(self.critic_optimizer)
-                self.critic_optimizer.step()
-        if not self._capture_update_cycle:
-            self.critic_scheduler.step()
-        self.critic.normalize_parameters()
+            opt_id = id(self.critic_optimizer)
+            lr_tensor = self._device_lr_tensors[opt_id]
+            if not self._capture_update_cycle:
+                lr_val = self.critic_optimizer.param_groups[0]["lr"]
+                lr_tensor.fill_(float(lr_val.item() if torch.is_tensor(lr_val) else lr_val))
+            critic_fused_step.step(
+                loss=critic_loss,
+                dp_found_inf=self._optimizer_found_inf,
+                check_dp_found_inf=has_dp,
+                grad_scale=self._optimizer_grad_scale,
+                epoch=self._device_lr_epochs[opt_id],
+                lr_in=lr_tensor,
+                lr_scale=self._lr_scale_tensor,
+                advance_cosine_lr=self._capture_update_cycle,
+                finite_out=self._critic_update_finite,
+                write_finite_flag=True,
+                tau=self.tau,
+                apply_polyak=fuse_target_polyak,
+                peak_lr=self._lr_peak,
+                init_ratio=self._lr_init_ratio,
+                end_ratio=self._lr_end_ratio,
+                warmup_steps=self._lr_warmup_steps,
+                decay_steps=self._lr_decay_steps,
+            )
+            if not self._capture_update_cycle:
+                self.critic_scheduler.step()
+        else:
+            if self._finite_check_ok(critic_loss, read_metrics):
+                if self.scaler is not None:
+                    self.scaler.scale(critic_loss).backward()
+                    self._sync_loss_gradients(self.critic.parameters(), critic_loss)
+                    self.scaler.unscale_(self.critic_optimizer)
+                    self.scaler.step(self.critic_optimizer)
+                    self.scaler.update()
+                else:
+                    critic_loss.backward()
+                    self._sync_loss_gradients(self.critic.parameters(), critic_loss)
+                    self._arm_optimizer_finite_gate(self.critic_optimizer, critic_loss)
+                    self._stage_update_cycle_lr(self.critic_optimizer)
+                    self.critic_optimizer.step()
+            if not self._capture_update_cycle:
+                self.critic_scheduler.step()
+            self.critic.normalize_parameters()
 
         if not read_metrics:
             critic_tensors: tuple[torch.Tensor, ...] = (critic_loss,)
@@ -898,36 +1006,110 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             )
 
         self._zero_optimizer_gradients(self.actor_optimizer)
-        if self._finite_check_ok(actor_loss, read_metrics):
-            if self.scaler is not None:
-                self.scaler.scale(actor_loss).backward()
-                self._sync_loss_gradients(self.actor.parameters(), actor_loss)
-                self.scaler.unscale_(self.actor_optimizer)
-                self.scaler.step(self.actor_optimizer)
-                self.scaler.update()
-            else:
-                actor_loss.backward(inputs=list(self.actor.parameters()))
+        actor_fused_step = (
+            self._actor_fused_step if self.scaler is None and not read_metrics else None
+        )
+        if actor_fused_step is not None:
+            actor_loss.backward(inputs=list(self.actor.parameters()))
+            has_dp = self._gradient_sync is not None
+            if has_dp:
                 self._sync_loss_gradients(self.actor.parameters(), actor_loss)
                 self._arm_optimizer_finite_gate(self.actor_optimizer, actor_loss)
-                self._stage_update_cycle_lr(self.actor_optimizer)
-                self.actor_optimizer.step()
-        if not self._capture_update_cycle:
-            self.actor_scheduler.step()
-        cast(Any, self.actor).normalize_parameters()
+            opt_id = id(self.actor_optimizer)
+            lr_tensor = self._device_lr_tensors[opt_id]
+            if not self._capture_update_cycle:
+                lr_val = self.actor_optimizer.param_groups[0]["lr"]
+                lr_tensor.fill_(float(lr_val.item() if torch.is_tensor(lr_val) else lr_val))
+            actor_fused_step.step(
+                loss=actor_loss,
+                dp_found_inf=self._optimizer_found_inf,
+                check_dp_found_inf=has_dp,
+                grad_scale=self._optimizer_grad_scale,
+                epoch=self._device_lr_epochs[opt_id],
+                lr_in=lr_tensor,
+                lr_scale=self._lr_scale_tensor,
+                advance_cosine_lr=self._capture_update_cycle,
+                finite_out=self._optimizer_found_inf,
+                write_finite_flag=False,
+                tau=0.0,
+                apply_polyak=False,
+                peak_lr=self._lr_peak,
+                init_ratio=self._lr_init_ratio,
+                end_ratio=self._lr_end_ratio,
+                warmup_steps=self._lr_warmup_steps,
+                decay_steps=self._lr_decay_steps,
+            )
+            if not self._capture_update_cycle:
+                self.actor_scheduler.step()
+        else:
+            if self._finite_check_ok(actor_loss, read_metrics):
+                if self.scaler is not None:
+                    self.scaler.scale(actor_loss).backward()
+                    self._sync_loss_gradients(self.actor.parameters(), actor_loss)
+                    self.scaler.unscale_(self.actor_optimizer)
+                    self.scaler.step(self.actor_optimizer)
+                    self.scaler.update()
+                else:
+                    actor_loss.backward(inputs=list(self.actor.parameters()))
+                    self._sync_loss_gradients(self.actor.parameters(), actor_loss)
+                    self._arm_optimizer_finite_gate(self.actor_optimizer, actor_loss)
+                    self._stage_update_cycle_lr(self.actor_optimizer)
+                    self.actor_optimizer.step()
+            if not self._capture_update_cycle:
+                self.actor_scheduler.step()
+            cast(Any, self.actor).normalize_parameters()
 
-        temp_value = self.temperature()
-        temp_loss = temp_value * (entropy - self.target_entropy)
-        self._zero_optimizer_gradients(self.temperature_optimizer)
-        if self._finite_check_ok(temp_loss, read_metrics):
-            temp_loss.backward(inputs=list(self.temperature.parameters()))
-            self._sync_loss_gradients(self.temperature.parameters(), temp_loss)
-            self._arm_optimizer_finite_gate(self.temperature_optimizer, temp_loss)
-            self._stage_update_cycle_lr(self.temperature_optimizer)
-            self.temperature_optimizer.step()
-        if not self._capture_update_cycle:
-            self.temperature_scheduler.step()
+        use_fused_temp = (
+            self._fuse_learner_steps
+            and self._gradient_sync is None
+            and self.scaler is None
+            and not read_metrics
+            and isinstance(self.temperature_optimizer, FlatAdam)
+        )
+        if use_fused_temp:
+            from unilab.rl.algos.flash_sac.kernels import (  # noqa: PLC0415
+                launch_fused_temp_adam_step,
+            )
 
-        post_update_temperature = self.temperature()
+            temp_opt_id = id(self.temperature_optimizer)
+            temp_lr_tensor = self._device_lr_tensors[temp_opt_id]
+            if not self._capture_update_cycle:
+                lr_val = self.temperature_optimizer.param_groups[0]["lr"]
+                temp_lr_tensor.fill_(float(lr_val.item() if torch.is_tensor(lr_val) else lr_val))
+            launch_fused_temp_adam_step(
+                flat_adam=self.temperature_optimizer,
+                epoch=self._device_lr_epochs[temp_opt_id],
+                lr_in=temp_lr_tensor,
+                lr_scale=self._lr_scale_tensor,
+                entropy=entropy,
+                temp_loss_out=self._temp_loss_buf,
+                post_temp_out=self._post_temp_buf,
+                target_entropy=self.target_entropy,
+                peak_lr=self._lr_peak,
+                init_ratio=self._lr_init_ratio,
+                end_ratio=self._lr_end_ratio,
+                warmup_steps=self._lr_warmup_steps,
+                decay_steps=self._lr_decay_steps,
+                advance_cosine_lr=self._capture_update_cycle,
+            )
+            if not self._capture_update_cycle:
+                self.temperature_scheduler.step()
+            temp_loss = self._temp_loss_buf
+            post_update_temperature = self._post_temp_buf
+        else:
+            temp_value = self.temperature()
+            temp_loss = temp_value * (entropy - self.target_entropy)
+            self._zero_optimizer_gradients(self.temperature_optimizer)
+            if self._finite_check_ok(temp_loss, read_metrics):
+                temp_loss.backward(inputs=list(self.temperature.parameters()))
+                self._sync_loss_gradients(self.temperature.parameters(), temp_loss)
+                self._arm_optimizer_finite_gate(self.temperature_optimizer, temp_loss)
+                self._stage_update_cycle_lr(self.temperature_optimizer)
+                self.temperature_optimizer.step()
+            if not self._capture_update_cycle:
+                self.temperature_scheduler.step()
+
+            post_update_temperature = self.temperature()
         actor_metric_tensors = (actor_loss, entropy, post_update_temperature, temp_loss)
         if not read_metrics:
             # Keep a private device-side snapshot.  The cycle-end drain below
@@ -1030,6 +1212,35 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         policy_frequency: int,
     ) -> None:
         actor_updates = len(range(0, updates_per_step, policy_frequency))
+        self._update_cycle_scheduler_counts = [
+            (self.critic_scheduler, updates_per_step),
+            (self.actor_scheduler, actor_updates),
+            (self.temperature_scheduler, actor_updates),
+        ]
+        if self._device_type == "cuda":
+            from unilab.rl.algos.common.kernels import launch_cosine_lr_step  # noqa: PLC0415
+
+            for opt, sched in (
+                (self.critic_optimizer, self.critic_scheduler),
+                (self.actor_optimizer, self.actor_scheduler),
+                (self.temperature_optimizer, self.temperature_scheduler),
+            ):
+                opt_id = id(opt)
+                self._device_lr_epochs[opt_id].fill_(int(sched.last_epoch))
+                # Pre-compile the 1-thread Triton cosine LR kernel outside capture, then restore.
+                launch_cosine_lr_step(
+                    epoch=self._device_lr_epochs[opt_id],
+                    lr_out=self._device_lr_tensors[opt_id],
+                    peak_lr=self._lr_peak,
+                    init_ratio=self._lr_init_ratio,
+                    end_ratio=self._lr_end_ratio,
+                    warmup_steps=self._lr_warmup_steps,
+                    decay_steps=self._lr_decay_steps,
+                )
+                self._device_lr_epochs[opt_id].fill_(int(sched.last_epoch))
+            self._update_cycle_lr_specs = []
+            return
+
         self._update_cycle_lr_specs = []
         for scheduler, optimizer, count in (
             (self.critic_scheduler, self.critic_optimizer, updates_per_step),
@@ -1040,7 +1251,46 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                 tensor = torch.empty((), device=self.device, dtype=torch.float32)
                 self._update_cycle_lr_specs.append((optimizer, scheduler, tensor, offset))
 
+    def _run_update_cycle_core(
+        self,
+        large_batch: dict[str, torch.Tensor],
+        *,
+        updates_per_step: int,
+        policy_frequency: int,
+        target_frequency: int,
+        policy_before_critic: bool,
+    ) -> None:
+        self._begin_update_cycle_metrics()
+        batch_size = int(next(iter(large_batch.values())).shape[0]) // updates_per_step
+        can_fuse_polyak = self._critic_fused_step is not None and self.scaler is None
+        for update_idx in range(updates_per_step):
+            start = update_idx * batch_size
+            end = start + batch_size
+            batch = {key: value[start:end] for key, value in large_batch.items()}
+            do_actor_update = update_idx % policy_frequency == 0
+            do_target_update = update_idx % target_frequency == 0
+            fuse_polyak = bool(do_target_update and can_fuse_polyak)
+            if policy_before_critic and do_actor_update:
+                self.update_actor(batch, read_metrics=False)
+            self.update_critic(batch, read_metrics=False, fuse_target_polyak=fuse_polyak)
+            if not policy_before_critic and do_actor_update:
+                self.update_actor(batch, read_metrics=False)
+            if do_target_update and not fuse_polyak:
+                self.soft_update_target()
+
+        critic_values = self._pending_cycle_critic_metric_values
+        actor_values = self._pending_actor_metric_values
+        if critic_values is None:
+            return
+        self._pending_cycle_metric_values = (
+            torch.cat((critic_values, actor_values)) if actor_values is not None else critic_values
+        )
+
     def _fill_update_cycle_lr_specs(self, *, zero: bool) -> None:
+        if self._device_type == "cuda":
+            self._warmup_zero_lr = bool(zero)
+            self._lr_scale_tensor.fill_(0.0 if zero else 1.0)
+            return
         for _optimizer, scheduler, tensor, offset in self._update_cycle_lr_specs:
             if zero:
                 tensor.zero_()
@@ -1049,12 +1299,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             tensor.fill_(float(lr))
 
     def _advance_update_cycle_schedulers(self) -> None:
-        counts: dict[int, tuple[optim.lr_scheduler.LambdaLR, int]] = {}
-        for _optimizer, scheduler, _tensor, offset in self._update_cycle_lr_specs:
-            key = id(scheduler)
-            _scheduler, current = counts.get(key, (scheduler, 0))
-            counts[key] = (scheduler, max(current, offset + 1))
-        for scheduler, count in counts.values():
+        for scheduler, count in self._update_cycle_scheduler_counts:
             for _ in range(count):
                 scheduler.step()
 
@@ -1086,11 +1331,135 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         self._fill_update_cycle_lr_specs(zero=False)
 
     def _finish_update_cycle_capture(self, saved_groups: Sequence[dict[str, Any]]) -> None:
+        self._warmup_zero_lr = False
         try:
             self._restore_optimizer_groups(self._whole_cycle_optimizers(), saved_groups)
         finally:
             if self._gradient_graph_hooks is not None:
                 self._gradient_graph_hooks[1]()
+
+    def prepare_direct_update_cycle(
+        self,
+        direct_replay: Any,
+        *,
+        batch_size: int,
+        updates_per_step: int,
+        policy_frequency: int,
+        target_frequency: int,
+        policy_before_critic: bool,
+        stream: torch.cuda.Stream | None = None,
+    ) -> None:
+        """Capture one learner CUDA graph combining GPU replay sampling and full update cycle."""
+        self.release_cuda_graphs()
+        sample_count = int(batch_size) * int(updates_per_step)
+        static_batch = direct_replay.allocate_batch_buffers(sample_count)
+        self._direct_cycle_batch = static_batch
+        if not self.use_update_cycle:
+            return
+
+        optimizers = self._whole_cycle_optimizers()
+        modules = self._whole_cycle_modules()
+        schedulers = self._whole_cycle_schedulers()
+        saved_groups = self._snapshot_optimizer_groups(optimizers)
+        capture_state = self._before_update_cycle_capture(
+            saved_groups,
+            updates_per_step=updates_per_step,
+            policy_frequency=policy_frequency,
+        )
+        capture_stream = stream if stream is not None else torch.cuda.Stream(device=self.device)
+        saved_models = [copy.deepcopy(m.state_dict()) for m in modules]
+        saved_optimizers = [copy.deepcopy(o.state_dict()) for o in optimizers]
+        saved_schedulers = [copy.deepcopy(s.state_dict()) for s in schedulers]
+        saved_obs = (
+            copy.deepcopy(self.obs_normalizer.state_dict())
+            if not isinstance(self.obs_normalizer, nn.Identity)
+            else None
+        )
+        saved_sample_step = direct_replay.sample_step_counter.detach().clone()
+        cpu_rng = torch.random.get_rng_state()
+        cuda_rng = torch.cuda.get_rng_state(self.device)
+        try:
+            try:
+                self._prepare_update_cycle_warmup(
+                    updates_per_step=updates_per_step,
+                    policy_frequency=policy_frequency,
+                )
+                self._capture_update_cycle = True
+                capture_stream.wait_stream(torch.cuda.current_stream(self.device))
+                with torch.cuda.device(self.device), torch.cuda.stream(capture_stream):
+                    direct_replay.sample_into(static_batch)
+                    self._run_update_cycle_core(
+                        static_batch,
+                        updates_per_step=updates_per_step,
+                        policy_frequency=policy_frequency,
+                        target_frequency=target_frequency,
+                        policy_before_critic=policy_before_critic,
+                    )
+                torch.cuda.current_stream(self.device).wait_stream(capture_stream)
+                torch.cuda.synchronize(self.device)
+            finally:
+                self._capture_update_cycle = False
+                self._warmup_zero_lr = False
+                self._restore_optimizer_groups(optimizers, saved_groups)
+                for m, sd in zip(modules, saved_models, strict=True):
+                    m.load_state_dict(sd)
+                for o, sd in zip(optimizers, saved_optimizers, strict=True):
+                    o.load_state_dict(sd)
+                for s, sd in zip(schedulers, saved_schedulers, strict=True):
+                    s.load_state_dict(sd)
+                if saved_obs is not None:
+                    self.obs_normalizer.load_state_dict(saved_obs)
+                direct_replay.sample_step_counter.copy_(saved_sample_step)
+                torch.random.set_rng_state(cpu_rng)
+                torch.cuda.set_rng_state(cuda_rng, self.device)
+                for o in optimizers:
+                    self._zero_optimizer_gradients(o)
+                torch.cuda.synchronize(self.device)
+
+            graph = torch.cuda.CUDAGraph()
+            self._prepare_update_cycle_capture(*capture_state)
+            self._capture_update_cycle = True
+            with (
+                torch.cuda.device(self.device),
+                torch.cuda.graph(
+                    graph,
+                    stream=capture_stream,
+                    capture_error_mode=self._update_cycle_capture_error_mode,
+                ),
+            ):
+                direct_replay.sample_into(static_batch)
+                self._run_update_cycle_core(
+                    static_batch,
+                    updates_per_step=updates_per_step,
+                    policy_frequency=policy_frequency,
+                    target_frequency=target_frequency,
+                    policy_before_critic=policy_before_critic,
+                )
+            self._direct_cycle_graph = graph
+            self._direct_cycle_metric_values = self._pending_cycle_metric_values
+        except BaseException:
+            self._direct_cycle_graph = None
+            self._direct_cycle_metric_values = None
+            raise
+        finally:
+            self._capture_update_cycle = False
+            self._finish_update_cycle_capture(saved_groups)
+
+    def replay_direct_update_cycle(self) -> None:
+        """Replay the captured direct-replay learner graph with zero host copies or syncs."""
+        assert self._direct_cycle_graph is not None
+        if self._gradient_graph_hooks is not None:
+            self._gradient_graph_hooks[2]()
+        self._direct_cycle_graph.replay()
+        self._advance_update_cycle_schedulers()
+        self._pending_cycle_metric_values = self._direct_cycle_metric_values
+
+    def release_cuda_graphs(self) -> None:
+        """Release all captured CUDA graphs (must run before closing DP process groups)."""
+        self._direct_cycle_graph = None
+        self._direct_cycle_batch = None
+        self._direct_cycle_metric_values = None
+        self._reset_update_cycle_graph()
 
     @property
     def _update_cycle_capture_error_mode(self) -> str:
@@ -1156,8 +1525,12 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         """Invalidate captured storage after checkpoint or DP state changes."""
         self._update_cycle_capture_failed = False
         super()._reset_update_cycle_graph()
+        self._direct_cycle_graph = None
+        self._direct_cycle_batch = None
+        self._direct_cycle_metric_values = None
         self._update_cycle_lr_specs = []
         self._update_cycle_lr_cursors = {}
+        self._update_cycle_scheduler_counts = []
 
     def dp_initial_sync(self) -> dict[str, torch.Tensor]:
         """Model state broadcast once from rank 0 before collection starts.

@@ -60,10 +60,17 @@ def _clock_kernels(device_index: int) -> tuple[Any, Any] | None:
 
 
 class ResetDoneDiagnostics:
-    """Accumulate reset counters and phase timings without hot-path host reads."""
+    """Accumulate reset counters and phase timings without hot-path host reads.
 
-    def __init__(self, device: torch.device) -> None:
+    ``TorchEnv`` passes ``enabled=self._enable_diagnostics`` (``False`` by
+    default) so hot autoresets and captured CUDA graphs do not launch 33+
+    ``record_clock`` / ``accumulate_clock`` GPU kernels per step unless
+    ``env.enable_diagnostics=True``. Direct callers default to ``enabled=True``.
+    """
+
+    def __init__(self, device: torch.device, *, enabled: bool = True) -> None:
         self._device = device
+        self._enabled = bool(enabled)
         self._keys = (*RESET_DONE_DETAIL_TIMING_KEYS, _TOTAL_KEY)
         self._indices = {key: index for index, key in enumerate(self._keys)}
         self._totals = torch.zeros(len(self._keys), dtype=torch.float64, device=device)
@@ -72,18 +79,30 @@ class ResetDoneDiagnostics:
         self._cpu_starts = [0] * len(self._keys)
         self._instrumented: set[str] = set()
 
+    @property
+    def enabled(self) -> bool:
+        """Whether reset-phase clock instrumentation is active."""
+        return self._enabled
+
     def begin(self) -> None:
         """Start one reset invocation without clearing the interval totals."""
+        if not self._enabled:
+            return
         self._instrumented.clear()
 
-    @contextmanager
-    def measure(self, *keys: str) -> Iterator[None]:
+    def measure(self, *keys: str) -> AbstractContextManager[None]:
         """Accumulate one wall/device span into each named timing key.
 
         On CUDA, if the device clock kernels cannot be compiled (for example a driver
         rejecting PyTorch's NVRTC PTX), warns once per device and leaves those timing
         keys at zero while still running the measured block.
         """
+        if not self._enabled:
+            return nullcontext()
+        return self._measure_enabled(*keys)
+
+    @contextmanager
+    def _measure_enabled(self, *keys: str) -> Iterator[None]:
         if not keys:
             raise ValueError("reset timing measurement requires at least one key")
         primary = keys[0]
@@ -120,6 +139,8 @@ class ResetDoneDiagnostics:
 
     def add_count(self, key: str, value: int | float | torch.Tensor) -> None:
         """Add a count whose value is already known without a device read."""
+        if not self._enabled:
+            return
         if not key.endswith("_count"):
             raise ValueError(f"reset diagnostic {key!r} is not a count")
         self._instrumented.add(key)
@@ -127,6 +148,8 @@ class ResetDoneDiagnostics:
 
     def add_host_timings(self, timing: Mapping[str, float]) -> None:
         """Add current eager host timings, excluding explicitly measured phases."""
+        if not self._enabled:
+            return
         for key, value in timing.items():
             if key in self._instrumented or key not in self._indices:
                 continue
@@ -134,6 +157,8 @@ class ResetDoneDiagnostics:
 
     def record_internal_gap(self, attributed: tuple[str, ...]) -> None:
         """Record the total-span residual after the attributed reset phases."""
+        if not self._enabled:
+            return
         index = self._indices["reset_done_internal_gap_ms"]
         elapsed = self._latest[index]
         elapsed.copy_(self._latest[self._indices[_TOTAL_KEY]])
@@ -144,6 +169,8 @@ class ResetDoneDiagnostics:
 
     def publish(self) -> dict[str, float]:
         """Drain the completed interval at the environment's host poll boundary."""
+        if not self._enabled:
+            return {}
         values = self._totals.detach().cpu().tolist()
         self._totals.zero_()
         return {

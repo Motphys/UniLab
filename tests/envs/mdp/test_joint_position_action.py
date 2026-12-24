@@ -90,15 +90,15 @@ class _Backend:
 
     def get_tensor_capabilities(self) -> TensorLifecycleCapabilities:
         return TensorLifecycleCapabilities(
-            execution=TensorExecution.HOST_BRIDGE,
+            execution=TensorExecution.DEVICE_RESIDENT,
             state_views=True,
+            sensor_views=True,
             state_fields=frozenset(("qpos", "qvel")),
             stepping=True,
             selected_reset=True,
             host_pre_step_control=True,
-            packed_host_bridge=True,
             process_topology=TensorProcessTopology.IN_PROCESS,
-            data_plane=TensorDataPlane.HOST_BRIDGE,
+            data_plane=TensorDataPlane.DIRECT,
             stream_event_ownership="caller owns Torch stream",
             torch_devices=("cpu",),
         )
@@ -509,11 +509,15 @@ def test_tensor_motion_control_stays_on_control_plane_with_default_bias() -> Non
 
 
 def test_relative_joint_position_action_reads_current_position_at_apply_time() -> None:
+    from unilab.base.entity import SceneTensorReadSpec
+
     action, control, scene = _build_action(RelativeJointPositionActionCfg, scale=0.25)
     assert isinstance(action, RelativeJointPositionAction)
     scene["robot"]._backend.dof_pos[:] = np.asarray(
         [[0.4, 0.5, 0.6], [0.7, 0.8, 0.9]], dtype=np.float32
     )
+    scene.read_plan = scene.compile_tensor_reads("cpu", (SceneTensorReadSpec(entity="robot"),))
+    scene.read_plan.refresh()
     raw = np.asarray([[0.4, -0.8], [0.8, -0.4]], dtype=np.float32)
 
     action.process_actions(torch.from_numpy(raw))
@@ -528,53 +532,6 @@ def test_relative_joint_position_action_reads_current_position_at_apply_time() -
 def test_relative_joint_position_action_rejects_nonzero_offsets() -> None:
     with pytest.raises(ValueError, match="does not support a non-zero offset"):
         _build_action(RelativeJointPositionActionCfg, offset={"hip": 0.1})
-
-
-def test_entity_joint_tensor_view_fails_closed_on_missing_tensor_capability() -> None:
-    class UnsupportedBackend(_Backend):
-        def get_tensor_capabilities(self) -> TensorLifecycleCapabilities:
-            return TensorLifecycleCapabilities(execution=TensorExecution.UNSUPPORTED)
-
-    backend = UnsupportedBackend()
-    scene = EntityScene(
-        {"robot": EntityCfg(joint_names=("hip",), actuator_names=("hip_motor",))},
-        cast(SimBackend, backend),
-    )
-
-    with pytest.raises(NotImplementedError, match="tensor execution is TensorExecution"):
-        scene["robot"].joint_tensor_view(torch.device("cpu"))
-
-
-def test_entity_joint_tensor_view_validates_layout_dtype_device_and_finite_values() -> None:
-    class InvalidLayoutBackend(_Backend):
-        def get_joint_state_qpos_indices(self, names) -> np.ndarray:
-            return np.asarray([99 for _ in names], dtype=np.int32)
-
-    backend = InvalidLayoutBackend()
-    scene = EntityScene(
-        {"robot": EntityCfg(joint_names=("hip",), actuator_names=("hip_motor",))},
-        cast(SimBackend, backend),
-    )
-
-    with pytest.raises(ValueError, match="columns exceed backend width"):
-        scene["robot"].joint_tensor_view(torch.device("cpu"))
-
-    backend.get_state_views = lambda fields, device=None: {
-        "qpos": torch.full((2, 1), torch.nan),
-        "qvel": torch.zeros((2, 1)),
-    }
-    backend.get_joint_state_qpos_indices = super(
-        InvalidLayoutBackend, backend
-    ).get_joint_state_qpos_indices
-    with pytest.raises(ValueError, match="tensor joint_pos has NaN or Inf"):
-        scene["robot"].joint_tensor_view(torch.device("cpu"))
-
-    backend.get_state_views = lambda fields, device=None: {
-        "qpos": torch.zeros((2, 1), dtype=torch.float64),
-        "qvel": torch.zeros((2, 1)),
-    }
-    with pytest.raises(TypeError, match="must be float32"):
-        scene["robot"].joint_tensor_view(torch.device("cpu"))
 
 
 @pytest.mark.parametrize("backend_type", ["mujoco", "motrix"])

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import torch
 from unisim.backend.base import SimBackend
 
+from unilab.base.reset_selection import ResetSelection
 from unilab.base.reset_selectors import ResetMaskBuffer
 from unilab.managers.rng import ManagerRng
 
@@ -347,7 +348,7 @@ class ManagerActionManager(Protocol):
         """Return the action term registered under ``name``."""
         ...
 
-    def clear_action_state(self, env_ids: torch.Tensor | None = None) -> None:
+    def clear_action_state(self, env_ids: torch.Tensor | ResetSelection | None = None) -> None:
         """Clear buffered action state for the selected rows."""
         ...
 

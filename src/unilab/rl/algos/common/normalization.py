@@ -58,19 +58,23 @@ class EmpiricalNormalization(nn.Module):
             self._mean
         )
         batch_var = batch_var.to(device=self._var.device, dtype=self._var.dtype).view_as(self._var)
-        batch_count_t = torch.as_tensor(batch_count, device=self.count.device).to(
-            dtype=self.count.dtype
-        )
+        count_val: int | torch.Tensor
+        if isinstance(batch_count, torch.Tensor):
+            count_val = batch_count.to(device=self.count.device, dtype=self.count.dtype)
+        else:
+            # Keep Python int scalars off the CPU->CUDA copy path so Welford updates
+            # remain safe inside CUDA graph capture.
+            count_val = int(batch_count)
 
-        new_count = self.count + batch_count_t
+        new_count = self.count + count_val
 
         # Welford's online algorithm
         delta = batch_mean - self._mean
-        self._mean.copy_(self._mean + delta * (batch_count_t / new_count))
+        self._mean.copy_(self._mean + delta * (count_val / new_count))
         delta2 = batch_mean - self._mean
         m_a = self._var * self.count
-        m_b = batch_var * batch_count_t
-        M2 = m_a + m_b + delta * delta2 * batch_count_t
+        m_b = batch_var * count_val
+        M2 = m_a + m_b + delta * delta2 * count_val
         self._var.copy_(M2 / new_count)
         self._std.copy_(self._var.sqrt())
         self.count.copy_(new_count)

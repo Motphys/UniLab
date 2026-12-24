@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,7 +22,6 @@ from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
     apply_backend_env_device_override,
     configure_backend_process_device,
-    pin_genesis_device_before_cuda_init,
     resolve_backend_env_device_id,
     resolve_backend_process_device,
 )
@@ -199,24 +198,6 @@ def build_failure_summary(exc: BaseException, run_summary: Any | None = None) ->
     return summary
 
 
-@contextmanager
-def _genesis_probe_para_level(sim_backend: str):
-    """Keep the one-env Genesis probe on the collector's kernel cache lane."""
-    if sim_backend != "genesis":
-        yield
-        return
-
-    previous_value = os.environ.get("GS_PARA_LEVEL")
-    os.environ["GS_PARA_LEVEL"] = "2"
-    try:
-        yield
-    finally:
-        if previous_value is None:
-            os.environ.pop("GS_PARA_LEVEL", None)
-        else:
-            os.environ["GS_PARA_LEVEL"] = previous_value
-
-
 def build_offpolicy_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[str, Any] | None:
     base = _build_offpolicy_env_cfg_override(algo_name, cfg, root_dir=Path.cwd())
     base = dict(base or {})
@@ -228,8 +209,17 @@ def build_offpolicy_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[st
     return apply_env_device_overrides(cfg, base, learner_device=rank_device)
 
 
+def _disable_play_compile(override: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Disable MDP compilation and step CUDA graphs during playback/eval."""
+    from unilab.base.config_adapter import disable_compile_for_playback
+
+    return disable_compile_for_playback(override)
+
+
 def build_offpolicy_play_env_cfg_override(algo_name: str, cfg: DictConfig) -> dict[str, Any] | None:
-    base = _build_offpolicy_play_env_cfg_override(algo_name, cfg, root_dir=Path.cwd())
+    base = _disable_play_compile(
+        _build_offpolicy_play_env_cfg_override(algo_name, cfg, root_dir=Path.cwd())
+    )
     rank = current_dp_rank()
     from unilab.utils.device import get_default_device
 
@@ -256,11 +246,9 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
 
     rank_device = rank_local_cuda_device(rank=dp_rank) or get_default_device()
     # Bind backend-global device state before algorithm builders materialize
-    # their probe envs. The spawned collector repeats this binding in its own
-    # process using the same rank-local device.  A non-zero Genesis request
-    # pins CUDA_VISIBLE_DEVICES for the whole rank process (Quadrants only
-    # honors the first visible device), so the bound in-process device
-    # replaces rank_device for the learner, the probe, and the override below.
+    # their probe envs. A spawned collector repeats this binding in its own
+    # process using the same rank-local device; when a backend rebinds the
+    # in-process device, the bound device replaces rank_device below.
     bound_device = configure_backend_process_device(
         str(cfg.training.sim_backend),
         rank_device,
@@ -394,45 +382,67 @@ def build_runner(algo_name: str, cfg: DictConfig, log_dir: str | None = None):
         algo_name=algo_label,
         num_envs=int(cfg.algo.num_envs),
     )
-    with _genesis_probe_para_level(str(cfg.training.sim_backend)):
-        import torch
+    # Validate collector tensor placement before constructing any runner or env
+    # so ADR-0018/ADR-0019 invalid placements (e.g. CUDA learner + cpu carrier)
+    # fail closed on both colocated and double-buffer paths.
+    placement = resolve_collector_tensor_placement(
+        cfg,
+        device=replay_device,
+        algo_name=algo_label,
+    )
+    use_colocated_flashsac = algo_name == "flashsac" and bool(
+        OmegaConf.select(cfg, "training.colocated_runner", default=True)
+    )
+    if use_colocated_flashsac:
+        from unilab.rl.algos.flash_sac.double_buffer import build_colocated_runner
 
-        placement = resolve_collector_tensor_placement(
+        runner = build_colocated_runner(
             cfg,
+            env_factory=env_factory,
+            env_cfg_override=env_cfg_override,
             device=replay_device,
-            algo_name=algo_label,
+            nan_guard_cfg=_nan_guard_cfg,
+            nan_guard_factory=nan_guard_factory,
+            collector_cpu_ids=collector_cpu_ids,
+            dp_sync=dp_sync,
+            runtime_settings=runtime_settings,
         )
-        probe_env = env_factory(1, env_cfg_override)
-        try:
-            probe_state = probe_env.init_state()
-            probe_observation = probe_state.obs.get("obs")
-            probe_tensor_native = isinstance(probe_observation, torch.Tensor) and str(
-                probe_observation.device
-            ).startswith("cuda")
-        finally:
-            probe_env.close()
-        if probe_tensor_native != placement.collector_tensor_native:
-            raise ValueError(
-                f"{algo_label} probe env produced "
-                f"{'CUDA' if probe_tensor_native else 'CPU'} observations, but "
-                f"training.collector_tensor_device resolved to "
-                f"{'cuda' if placement.collector_tensor_native else 'cpu'}; "
-                "the env did not honor the routed collector tensor device"
-            )
-        builder_kwargs["inference_placement"] = placement
-        builder_kwargs["runtime_settings"] = runtime_settings
-        if algo_name == "sac":
-            from unilab.rl.algos.sac.double_buffer import (
-                build_double_buffer_runner,
-            )
+        _attach_cuda_process_sharing_manifest(runner, cuda_process_sharing)
+        return runner
 
-            runner = build_double_buffer_runner(cfg, **builder_kwargs)
-        else:
-            from unilab.rl.algos.flash_sac.double_buffer import (
-                build_double_buffer_runner,
-            )
+    import torch
 
-            runner = build_double_buffer_runner(cfg, **builder_kwargs)
+    probe_env = env_factory(1, env_cfg_override)
+    try:
+        probe_state = probe_env.init_state()
+        probe_observation = probe_state.obs.get("obs")
+        probe_tensor_native = isinstance(probe_observation, torch.Tensor) and str(
+            probe_observation.device
+        ).startswith("cuda")
+    finally:
+        probe_env.close()
+    if probe_tensor_native != placement.collector_tensor_native:
+        raise ValueError(
+            f"{algo_label} probe env produced "
+            f"{'CUDA' if probe_tensor_native else 'CPU'} observations, but "
+            f"training.collector_tensor_device resolved to "
+            f"{'cuda' if placement.collector_tensor_native else 'cpu'}; "
+            "the env did not honor the routed collector tensor device"
+        )
+    builder_kwargs["inference_placement"] = placement
+    builder_kwargs["runtime_settings"] = runtime_settings
+    if algo_name == "sac":
+        from unilab.rl.algos.sac.double_buffer import (
+            build_double_buffer_runner,
+        )
+
+        runner = build_double_buffer_runner(cfg, **builder_kwargs)
+    else:
+        from unilab.rl.algos.flash_sac.double_buffer import (
+            build_double_buffer_runner,
+        )
+
+        runner = build_double_buffer_runner(cfg, **builder_kwargs)
 
     _attach_cuda_process_sharing_manifest(runner, cuda_process_sharing)
     return runner
@@ -570,9 +580,8 @@ def play_offpolicy(
 
     dp_rank = current_dp_rank()
     device = default_device(torch, rank_local_cuda_device(rank=dp_rank))
-    # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request; adopt the bound
-    # in-process device for the policy and the env override.  CUDA-only
-    # backends also reject a CPU/MPS learner here, before playback constructs.
+    # Bind backend process device before playback construction; CUDA-only
+    # backends reject a CPU/MPS learner here before playback constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
@@ -685,27 +694,14 @@ def main(cfg: DictConfig) -> None:
                 )
         _export_inferred_dp_world_size(world_size)
     _prepare_rank_zero_dp_visibility(world_size)
-    # Genesis/Quadrants binds the first CUDA_VISIBLE_DEVICES entry, and even
-    # torch.cuda.is_available() latches the variable in the CUDA runtime, so
-    # the pin must precede registry bootstrap and device auto-detection
-    # (issue #1508).  Pure config topology resolves without touching torch.
-    pinned_device = pin_genesis_device_before_cuda_init(
-        str(cfg.training.sim_backend),
-        learner_device=OmegaConf.select(cfg, "training.device", default=None),
-    )
 
     ensure_registries()
 
     rank_device = apply_dp_rank_config(cfg, rank)
-    if pinned_device is not None:
-        # The process was pinned to its rank GPU; use the in-process index.
-        rank_device = pinned_device
 
     # Bind before seed initialization and before any rank-local env/probe is
     # materialized.  ``build_runner`` repeats the binding defensively because
-    # it is also a public assembly seam used by tests and custom callers.  A
-    # non-zero Genesis request pins CUDA_VISIBLE_DEVICES here; the bound
-    # in-process device replaces rank_device for the tracker and runner.
+    # it is also a public assembly seam used by tests and custom callers.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), rank_device)
     if bound_device is not None:
         rank_device = bound_device

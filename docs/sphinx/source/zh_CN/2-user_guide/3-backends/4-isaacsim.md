@@ -1,4 +1,11 @@
+---
+orphan: true
+---
+
 # IsaacSim 后端
+
+> **已退役后端。** IsaacSim 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 > **IsaacSim 是显式 external-worker owner。** 它需要隔离的 Python 3.11
 > IsaacSim/IsaacLab runtime、mapped entity scene 以及同 GPU CUDA IPC。首个

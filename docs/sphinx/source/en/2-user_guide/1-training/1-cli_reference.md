@@ -131,8 +131,8 @@ and always rolls out one environment.
 
 For backends that declare physics-state playback, `--render-mode viser` serves
 the rollout through the browser-based viser viewer: no local display is
-required, and macOS runs it without `mjpython`. The CLI rejects Genesis for
-this mode; other backends are checked against the runtime playback capability.
+required, and macOS runs it without `mjpython`. Backends are checked against the
+runtime playback capability.
 Eval routes to the standalone `play_viser.py` viewer; train runs the same
 viewer as its post-training playback. viser is a required dependency; the
 `viser.*` config group (`viser.port`, `viser.max_envs`,
@@ -178,6 +178,21 @@ algo.max_iterations=10
 algo.num_envs=128
 algo.load_run=-1
 training.logger=wandb
+```
+
+### MDP Compiler & Colocated Off-Policy Overrides
+
+```bash
+# Select MDP compilation backend: eager | inductor | triton | warp | agent_cuda
+env.compile.mode=agent_cuda
+# Capture the full step (action -> physics -> MDP -> masked autoreset) in one CUDA graph
+env.compile.whole_step_cuda_graph=true
+# Run eager-vs-graph capture verification once before freezing the standalone graph
+env.compile.verify_capture=true
+# Enable opt-in reset/step phase timing diagnostics (off by default on hot path)
+env.enable_diagnostics=true
+# Single-process dual-stream colocated FlashSAC runner (true by default; set false for legacy subprocess IPC)
+training.colocated_runner=true
 ```
 
 Use `uv run eval ... --load-run ...` for playback and `--render-mode record`

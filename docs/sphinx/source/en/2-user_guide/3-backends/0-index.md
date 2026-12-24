@@ -1,9 +1,8 @@
 # Simulation Backends
 
-The tensor-only Manager runtime exposes `mujoco`, `mjwarp`, `genesis`, `newton`,
-`motrix`, `mtxwarp`, `superdex`, the scoped Drake owner, and the explicit external-worker
-Isaac owners described below. User commands select one with `--sim`, which routes
-to the matching task owner YAML; do not switch a run by overriding
+The tensor-only Manager runtime exposes four supported backends: `mujoco`,
+`mjwarp`, `motrix`, and `mtxwarp`. User commands select one with `--sim`, which
+routes to the matching task owner YAML; do not switch a run by overriding
 `training.sim_backend` alone.
 
 ## Runtime Prerequisites
@@ -13,11 +12,6 @@ to the matching task owner YAML; do not switch a run by overriding
   runtime.
 - MJWarp requires Python 3.11–3.13, the `mjwarp` extra, NVIDIA CUDA, and on
   multi-GPU hosts an explicit process-device topology.
-- Genesis requires the `genesis` extra and a supported Linux GPU runtime:
-  NVIDIA CUDA with `gs.cuda`, or ROCm/HIP with `gs.amdgpu`.
-- Newton requires the `newton` extra and an NVIDIA CUDA device; the current
-  tensor-native support scope is SAC `g1_walk_flat` and FlashSAC
-  `g1_motion_tracking`.
 - Motrix requires the `motrix` extra and provides a CPU-authoritative packed
   HOST_BRIDGE. Configured owners cover `go2_joystick_flat` (PPO/APPO),
   `g1_walk_flat` (PPO/SAC/FlashSAC), and `g1_motion_tracking`
@@ -25,16 +19,6 @@ to the matching task owner YAML; do not switch a run by overriding
 - Motrix Warp requires the `mtxwarp` extra and runs physics and Manager tensors
   on NVIDIA CUDA; the current canonical support scope is FlashSAC
   `g1_motion_tracking`.
-- SuperDex requires the `superdex` extra on CPython 3.12/3.13 Linux x86_64 and
-  provides a CPU-authoritative packed HOST_BRIDGE; the current scope is the
-  configured Go2 research owner.
-- Drake requires the locally built DrakeUni batch extension. Its scoped PPO
-  `go2_joystick_flat` owner uses CPU physics and the packed HOST_BRIDGE
-  lifecycle; floating-root and reset-randomization events remain disabled until
-  the backend contract supports them.
-- IsaacGym and IsaacSim require isolated Python 3.8 and Python 3.11 workers,
-  respectively, plus same-GPU CUDA IPC. They are explicit owner selections and
-  never implicit fallback backends.
 
 ## OS and GPU Support
 
@@ -42,14 +26,8 @@ to the matching task owner YAML; do not switch a run by overriding
 | --- | --- | --- |
 | MuJoCo | Linux / macOS / Windows (Windows is not CI-validated) | Not required: CPU physics; offline playback can render on CPU |
 | MJWarp | Linux (validated path) | Required: NVIDIA CUDA; a single-GPU host uses the current CUDA device by default |
-| Genesis | Linux | Required: NVIDIA CUDA with `gs.cuda`, or ROCm/HIP with `gs.amdgpu`; CPU, MPS, and Metal are unsupported |
-| Newton | Linux | Required: NVIDIA CUDA; the selected-reset lane is device-resident |
 | Motrix | Linux / macOS / Windows | CPU-authoritative physics; Torch CUDA buffers are optional |
 | Motrix Warp | Linux x86_64 | Required: NVIDIA CUDA; device-resident state and reset |
-| SuperDex | Linux x86_64 (CPython 3.12/3.13) | CPU-authoritative physics; Torch CUDA buffers are optional |
-| Drake | Linux x86_64 / Apple Silicon macOS | CPU-authoritative physics; Torch CUDA buffers are optional |
-| IsaacGym | Linux | Required: external Python 3.8 worker and NVIDIA CUDA |
-| IsaacSim | Linux | Required: external Python 3.11 IsaacLab worker and NVIDIA CUDA |
 
 Backend device requirements are independent of the learner device: MuJoCo can
 still train with its learner on CUDA, ROCm, MPS, or XPU. See the platform
@@ -67,8 +45,8 @@ the algorithm in `--algo`, not in `--task`.
 | --- | --- |
 | Default path or broadest owner coverage | MuJoCo |
 | MuJoCo-only tools such as `scripts/play_viser.py` | MuJoCo |
-| Device-resident tensor owner | MJWarp, Genesis, Newton, or Motrix Warp, as listed in the task support matrix |
-| CPU-authoritative packed HOST_BRIDGE | Motrix; SuperDex or scoped Drake for their configured research owners |
+| Device-resident tensor owner | MJWarp or Motrix Warp, as listed in the task support matrix |
+| CPU-authoritative packed HOST_BRIDGE | Motrix |
 
 The support matrix is generated from registry, owner YAML, and tests; use it as
 the current evidence source: {doc}`../../5-reference/5-support_matrix`.
@@ -130,10 +108,4 @@ another engine.
 
 1-mujoco
 2-motrix
-3-isaacgym
-4-isaacsim
-5-genesis
-6-drake
-7-newton
-8-superdex
 ```
