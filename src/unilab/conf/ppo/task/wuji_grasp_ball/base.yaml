@@ -19,33 +19,74 @@ algo:
 
 env:
   scene:
-    model_file: cache/enjade/wuji.npz
+    # The vendor Wuji right hand (MJCF, unmodified) mounted on a vertical rail;
+    # the rail is the task's lift joint. The soft ball is a DeformableMesh.
+    entity_assets:
+      - name: robot
+        source: {model_file: src/unilab/assets/robots/wuji/mjcf/right.xml}
+        root_mode: prismatic
+        root_axis: [-1.0, 0.0, 0.0]
+        root_range: [-0.03, 0.15]
     entities:
       robot:
-        root_body_name: right_palm_link
+        root_body_name: robot/lift
         joint_names: &joints
-          - right_finger1_joint1
-          - right_finger1_joint2
-          - right_finger1_joint3
-          - right_finger1_joint4
-          - right_finger2_joint1
-          - right_finger2_joint2
-          - right_finger2_joint3
-          - right_finger2_joint4
-          - right_finger3_joint1
-          - right_finger3_joint2
-          - right_finger3_joint3
-          - right_finger3_joint4
-          - right_finger4_joint1
-          - right_finger4_joint2
-          - right_finger4_joint3
-          - right_finger4_joint4
-          - right_finger5_joint1
-          - right_finger5_joint2
-          - right_finger5_joint3
-          - right_finger5_joint4
-          - lift
-        actuator_names: *joints
+          - robot/lift
+          - robot/right_finger1_joint1
+          - robot/right_finger1_joint2
+          - robot/right_finger1_joint3
+          - robot/right_finger1_joint4
+          - robot/right_finger2_joint1
+          - robot/right_finger2_joint2
+          - robot/right_finger2_joint3
+          - robot/right_finger2_joint4
+          - robot/right_finger3_joint1
+          - robot/right_finger3_joint2
+          - robot/right_finger3_joint3
+          - robot/right_finger3_joint4
+          - robot/right_finger4_joint1
+          - robot/right_finger4_joint2
+          - robot/right_finger4_joint3
+          - robot/right_finger4_joint4
+          - robot/right_finger5_joint1
+          - robot/right_finger5_joint2
+          - robot/right_finger5_joint3
+          - robot/right_finger5_joint4
+        actuator_names:
+          - robot/lift
+          - robot/right_finger1_joint1_actuator
+          - robot/right_finger1_joint2_actuator
+          - robot/right_finger1_joint3_actuator
+          - robot/right_finger1_joint4_actuator
+          - robot/right_finger2_joint1_actuator
+          - robot/right_finger2_joint2_actuator
+          - robot/right_finger2_joint3_actuator
+          - robot/right_finger2_joint4_actuator
+          - robot/right_finger3_joint1_actuator
+          - robot/right_finger3_joint2_actuator
+          - robot/right_finger3_joint3_actuator
+          - robot/right_finger3_joint4_actuator
+          - robot/right_finger4_joint1_actuator
+          - robot/right_finger4_joint2_actuator
+          - robot/right_finger4_joint3_actuator
+          - robot/right_finger4_joint4_actuator
+          - robot/right_finger5_joint1_actuator
+          - robot/right_finger5_joint2_actuator
+          - robot/right_finger5_joint3_actuator
+          - robot/right_finger5_joint4_actuator
+        # Fingertip bodies are tracked so their world positions reach the
+        # policy and the reward through the backend-neutral tracked-body sensors.
+        body_names: [robot/right_finger1_link4, robot/right_finger3_link4]
+    # Two staggered shells plus the centre: the 158-node ball the EnJade
+    # prepared scene used, Delaunay-tetrahedralized.
+    deformable_meshes:
+      - _target_: unilab.base.deformables.delaunay_ball
+        name: ball
+        radius: 0.032
+        position: [0.103, 0.002, 0.0325]
+        youngs_modulus: 1.0e5
+        poisson_ratio: 0.3
+        density: 300.0
   sim_dt: 0.005
   ctrl_dt: 0.025
   max_episode_seconds: 2.45
@@ -66,10 +107,10 @@ env:
           params: {sensor_name: "deformable:ball", entity_name: robot}
         first:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: first, entity_name: robot}
+          params: {sensor_name: track_pos_w_robot/right_finger1_link4, entity_name: robot}
         second:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: second, entity_name: robot}
+          params: {sensor_name: track_pos_w_robot/right_finger3_link4, entity_name: robot}
   actions:
     joints:
       _target_: unilab.tasks.manipulation.deformable_grasp.GraspActionCfg
@@ -77,14 +118,14 @@ env:
       actuator_names: [".*"]
       use_default_offset: true
       max_increment: 0.025
-      scale: {"right_finger.*": 1.25, lift: 0.12}
+      scale: {"robot/right_finger.*": 1.25, "robot/lift": 0.12}
       clip:
-        lift: [-0.03, 0.15]
-        right_finger1_joint1: [0.048, 1.60]
-        right_finger1_joint2: [-0.13, 0.93]
-        "right_finger[2-5]_joint1": [-0.15, 1.5]
-        "right_finger[2-5]_joint2": [-0.35, 0.35]
-        "right_finger.*_joint[34]": [-0.45, 1.5]
+        "robot/lift": [-0.03, 0.15]
+        "robot/right_finger1_joint1": [0.048, 1.60]
+        "robot/right_finger1_joint2": [-0.13, 0.93]
+        "robot/right_finger[2-5]_joint1": [-0.15, 1.5]
+        "robot/right_finger[2-5]_joint2": [-0.35, 0.35]
+        "robot/right_finger.*_joint[34]": [-0.45, 1.5]
   events:
     reset_scene:
       func: unilab.envs.mdp.reset_scene_to_default
@@ -97,7 +138,7 @@ env:
     success:
       func: unilab.tasks.manipulation.deformable_grasp.GraspSuccess
       reduce: last
-      params: &goal {mesh_name: ball, radius: 0.032, height: 0.04}
+      params: &goal {mesh_name: ball, radius: 0.032, height: 0.04, first_sensor: track_pos_w_robot/right_finger1_link4, second_sensor: track_pos_w_robot/right_finger3_link4}
 
 reward:
   grasp:

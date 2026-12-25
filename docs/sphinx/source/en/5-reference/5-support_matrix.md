@@ -110,6 +110,7 @@ Pairing contract (issue #2483, ADR-0019): with a CUDA learner on a non-ROCm Torc
 | PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_grasp_cloth` (Franka grasp cloth) | - | - | - | Configured | Configured | Configured |
+| PPO (torch) | `wuji_grasp_ball` (WujiHand grasp ball) | - | - | - | Configured | Configured | Configured |
 | APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered | - | - |
 | APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered | - | - |
 | APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered | - | - |

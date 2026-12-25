@@ -36,6 +36,7 @@ def lift_reward(env: ManagerBasedRlEnv, mesh_name: str, target_height: float) ->
 
 
 registry.register_env_config("SoftGripperLift", ManagerBasedRlEnvCfg)
+registry.register_env("SoftGripperLift", make_manager_based_rl_env, sim_backend="mjwarp")
 registry.register_env("SoftGripperLift", make_manager_based_rl_env, sim_backend="newton")
 registry.register_env("SoftGripperLift", make_manager_based_rl_env, sim_backend="isaacsim")
 registry.register_env("SoftGripperLift", make_manager_based_rl_env, sim_backend="libuipc")

@@ -56,3 +56,56 @@ def cloth_grid(
         density=density,
         thickness=thickness,
     )
+
+
+def delaunay_ball(
+    name: str,
+    *,
+    radius: float = 0.032,
+    position: tuple[float, float, float] = (0.103, 0.002, 0.0325),
+    youngs_modulus: float = 1.0e5,
+    poisson_ratio: float = 0.3,
+    density: float = 300.0,
+):
+    """Return a tetrahedral ball: two staggered spherical shells plus the centre, Delaunay-tetrahedralized.
+
+    Mirrors the EnJade grasp ball: a 41-node outer shell with a pole, an
+    11-node inner shell rotated by 60 degrees so no tetrahedron is coplanar,
+    and the centre point, giving 158 nodes with threefold symmetry so a level
+    triangle supports the centre of mass at rest. ``density`` is the EnJade
+    prepared mass scale; ``DeformableMesh`` lumps it over the tetrahedra.
+    """
+    from scipy.spatial import Delaunay
+
+    from unilab.base.scene import SceneCfg
+
+    mesh_type = SceneCfg.require_fem()
+
+    def shell(count: int, *, phase: float = 0.0, pole: bool = False) -> np.ndarray:
+        i = np.arange(count)
+        z = (3 * i + 1.5) * 2 / (3 * count + int(pole)) - 1
+        r = np.sqrt(1 - z**2)
+        angle = np.pi * (3 - np.sqrt(5)) * i / 3 + phase
+        rings = [
+            np.column_stack((r * np.cos(angle + a), r * np.sin(angle + a), z))
+            for a in np.arange(3) * (2 * np.pi / 3)
+        ]
+        if pole:
+            rings.append(np.array([[0.0, 0.0, 1.0]]))
+        return np.vstack(rings)
+
+    outer = shell(41, pole=True)
+    inner = 0.56 * shell(11, phase=np.pi / 3)
+    vertices = np.vstack((outer, inner, np.zeros(3))) * radius + np.asarray(position)
+    cells = Delaunay(vertices).simplices.copy()
+    corners = vertices[cells]
+    volume = np.linalg.det(corners[:, 1:] - corners[:, :1]) / 6
+    cells[volume < 0] = cells[volume < 0][:, [0, 1, 3, 2]]
+    return mesh_type(
+        name,
+        vertices.astype(np.float32),
+        cells.astype(np.int32),
+        youngs_modulus=youngs_modulus,
+        poisson_ratio=poisson_ratio,
+        density=density,
+    )

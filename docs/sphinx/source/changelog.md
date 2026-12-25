@@ -17,6 +17,13 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Added / 新增
 
+- The FEM task scenes now follow the existing Franka MJCF interaction pattern. `FrankaGraspCloth` uses `scene_grasp_cloth.xml`, programmatic `cloth_grid` `DeformableMesh` construction, framepos fingertip sites and the same base YAML on MJWarp, EnJade, Newton, libuipc and Isaac Sim owners. `WujiGraspBall` vendors the MIT Wuji Hand MJCF unchanged, mounts it through UniSim's new `root_mode="prismatic"` rail contract, and generates the 158-node/517-tet ball as a `DeformableMesh`.
+  FEM 任务场景现在遵循已有的 Franka MJCF 交互模式。`FrankaGraspCloth` 使用
+  `scene_grasp_cloth.xml`、程序化 `cloth_grid` `DeformableMesh`、framepos 指尖 site，
+  并在 MJWarp、EnJade、Newton、libuipc 和 Isaac Sim owner 中复用同一 base YAML。
+  `WujiGraspBall` 原样 vendored MIT Wuji Hand MJCF，通过 UniSim 新增的
+  `root_mode="prismatic"` 滑轨契约挂载，并将 158 节点 / 517 四面体球生成为 `DeformableMesh`。
+
 - Added headless EnJade PPO for G1 walking, Franka cloth grasping and Wuji
   ball grasping with the matching UniSim development build.
   配套使用 UniSim 开发版时，可通过 EnJade 进行 G1 行走、Franka 抓布和 Wuji 抓球的无渲染 PPO 训练。
