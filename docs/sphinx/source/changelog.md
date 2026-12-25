@@ -28,6 +28,17 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   `_active_graph_capture` 使 `record_host_transition()` 记录回调，并在
   `on_graph_replay()` 中重放这些回调、同步 `step_counter_tensor`；同时新增受保护
   的 `_step_in_place_graph_capture` 子类开关。 ([#2769](https://github.com/Motphys/UniLab/issues/2769))
+- Rebind FlashSAC whole-cycle device LR buffers, `RowRenormalizer`,
+  `TableLerp` Polyak tables, and `FusedAdamRenormPolyak` fused-step caches
+  independently per optimizer after optimizer replacement (pruning stale keys,
+  invalidating stale captured graphs, and materializing empty capturable
+  optimizer state before capture) instead of raising `KeyError` on
+  `id(optimizer)` or executing stale parameter/optimizer kernel tables; skip
+  cache refresh during CUDA graph capture. 优化器被替换后按优化器独立重新绑定
+  FlashSAC 整周期设备端 LR 缓冲、`RowRenormalizer`、`TableLerp` Polyak 表与
+  `FusedAdamRenormPolyak` 融合步缓存（清理过期键、失效旧图并在捕获前物化空优化器
+  状态），避免按 `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器/旧参数地址的
+  kernel 表；在 CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
 
 ## 1.8.0 (2026-12-25)
 
