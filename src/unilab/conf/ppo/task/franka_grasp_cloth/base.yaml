@@ -32,25 +32,43 @@ algo:
 
 env:
   scene:
-    model_file: src/unilab/assets/robots/franka/scene_grasp_cloth.xml
+    primary_entity: robot
+    entity_assets:
+      - name: robot
+        source: {model_file: src/unilab/assets/robots/franka/franka_fem.xml}
+        root_mode: fixed
+      - name: floor
+        source: {model_file: src/unilab/assets/scenes/soft_gripper_floor.xml}
+        kind: rigid
+        root_mode: fixed
     default_keyframe_name: home
     entities:
       robot:
-        root_body_name: link0
+        physical_entity: robot
+        root_body_name: robot/link0
         joint_names: &joints
-          - joint1
-          - joint2
-          - joint3
-          - joint4
-          - joint5
-          - joint6
-          - joint7
-          - finger_joint1
-          - finger_joint2
+          - robot/joint1
+          - robot/joint2
+          - robot/joint3
+          - robot/joint4
+          - robot/joint5
+          - robot/joint6
+          - robot/joint7
+          - robot/finger_joint1
+          - robot/finger_joint2
         # One actuator per joint, named after its joint: every backend resolves
         # the same nine control units under the same names.
-        actuator_names: *joints
-        site_names: [left_tip, right_tip]
+        actuator_names:
+          - robot/joint1
+          - robot/joint2
+          - robot/joint3
+          - robot/joint4
+          - robot/joint5
+          - robot/joint6
+          - robot/joint7
+          - robot/finger_joint1
+          - robot/finger_joint2
+        site_names: [robot/left_tip, robot/right_tip]
     # The cloth EnJade's prepared scene used: 19 nodes per side over a
     # 0.1665 m square, resting just above the floor in front of the hand.
     deformable_meshes:
@@ -84,10 +102,10 @@ env:
         # Fingertip grasp points as ordinary site sensors.
         first:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: left_tip, entity_name: robot}
+          params: {sensor_name: robot/left_tip, entity_name: robot}
         second:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: right_tip, entity_name: robot}
+          params: {sensor_name: robot/right_tip, entity_name: robot}
         edge:
           func: unilab.envs.mdp.builtin_sensor
           params: {sensor_name: "vertex:cloth:2", entity_name: robot}
@@ -101,11 +119,11 @@ env:
       # Action scaling by MJCF joint name: the same per-joint envelope the
       # EnJade task tuned (fingers small, wrist joints larger).
       scale:
-        "joint[26]": 1.15
-        "joint[1357]": 0.4
-        joint4: 0.25
-        "finger_joint.*": 0.04
-      clip: {"finger_joint.*": [0.0003, 0.04]}
+        "robot/joint[26]": 1.15
+        "robot/joint[1357]": 0.4
+        "robot/joint4": 0.25
+        "robot/finger_joint.*": 0.04
+      clip: {"robot/finger_joint.*": [0.0003, 0.04]}
   events:
     reset_scene:
       func: unilab.envs.mdp.reset_scene_to_default
@@ -118,7 +136,7 @@ env:
     success:
       func: unilab.tasks.manipulation.deformable_grasp.GraspSuccess
       reduce: last
-      params: &goal {edge: true, mesh_name: cloth, edge_vertex: 2, first_sensor: left_tip, second_sensor: right_tip, radius: 0.004, height: 0.04}
+      params: &goal {edge: true, mesh_name: cloth, edge_vertex: 2, first_sensor: robot/left_tip, second_sensor: robot/right_tip, radius: 0.004, height: 0.04}
 
 reward:
   grasp:

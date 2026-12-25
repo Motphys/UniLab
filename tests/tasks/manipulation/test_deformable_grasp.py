@@ -56,12 +56,13 @@ def test_task_configs_reference_derived_deformable_sensors():
     # Franka runs the standard MJCF pattern: site sensors for the fingertips,
     # a programmatically generated cloth, and no EnJade-private sensors at all.
     base = yaml.safe_load((conf / "franka_grasp_cloth/base.yaml").read_text())
-    assert base["env"]["scene"]["model_file"].endswith("scene_grasp_cloth.xml")
+    assets = base["env"]["scene"]["entity_assets"]
+    assert assets[0]["source"]["model_file"].endswith("franka_fem.xml")
     assert "deformable_meshes" in base["env"]["scene"]
     mesh = base["env"]["scene"]["deformable_meshes"][0]
     assert mesh["_target_"] == "unilab.base.deformables.cloth_grid"
     params = base["reward"]["grasp"]["params"]
-    assert (params["first_sensor"], params["second_sensor"]) == ("left_tip", "right_tip")
+    assert (params["first_sensor"], params["second_sensor"]) == ("robot/left_tip", "robot/right_tip")
     assert yaml.safe_load((conf / "franka_grasp_cloth/enjade.yaml").read_text())["env"].get(
         "enjade_sensors"
     ) is None
