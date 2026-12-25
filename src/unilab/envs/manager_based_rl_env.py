@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+import gc
 import math
 import re
 import secrets
 import time
-from collections.abc import Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -601,6 +602,15 @@ class ManagerBasedRlEnv(TorchEnv):
     durable NumPy fallback: unsupported tensor capabilities fail closed.
     """
 
+    # Protected subclass opt-in for CompiledRolloutEnv when _compiled_runtime is None:
+    # subclasses setting this True must provide a CUDA-graph-capturable step_in_place()
+    # (fixed addresses, no host syncs) that also advances eager counters on non-capturing
+    # calls; host transitions recorded through record_host_transition() and the Python
+    # step counters are handled by bind_step_capture() and on_graph_replay().
+    _step_in_place_graph_capture: bool = False
+    _external_rollout_capture: ExternalGraphCapture | None = None
+    _external_rollout_captures: list[ExternalGraphCapture]
+
     is_vector_env = True
     _cfg: ManagerBasedRlEnvCfg
     event_manager: EventManager
@@ -747,6 +757,8 @@ class ManagerBasedRlEnv(TorchEnv):
             self.command_manager.bind_read_phase()
             self._validate_manager_tensor_runtime()
             self._rollout_buffers: RolloutTensorBuffers = self._allocate_rollout_buffers()
+            self._external_rollout_capture = None
+            self._external_rollout_captures = []
             self._compiled_runtime: CompiledTaskRuntime | None = None
             if cfg.compile.mode != "eager":
                 from unilab.compiler.runtime import CompiledTaskRuntime
@@ -1792,7 +1804,15 @@ class ManagerBasedRlEnv(TorchEnv):
         """Whether ``step_in_place()`` can be captured into an external CUDA graph."""
         if self._compiled_runtime is not None:
             return self._compiled_runtime.supports_device_graph_capture
-        return False
+        if not self._step_in_place_graph_capture or self.device.type != "cuda":
+            return False
+        recorder_manager = getattr(self, "recorder_manager", None)
+        if recorder_manager is not None and bool(getattr(recorder_manager, "active_terms", ())):
+            return False
+        caps = self._backend.get_tensor_capabilities()
+        return caps.execution is TensorExecution.DEVICE_RESIDENT and bool(
+            getattr(caps, "external_graph_capture", False)
+        )
 
     def graph_generators(self) -> tuple[torch.Generator, ...]:
         """Return CUDA random generators that must be registered before CUDA graph capture."""
@@ -1801,13 +1821,17 @@ class ManagerBasedRlEnv(TorchEnv):
         return tuple(self._graph_generators())
 
     def on_graph_replay(self) -> None:
-        """Advance host-side counters and capture transitions after an external graph replay."""
+        """Replay capture-time host transitions and advance host counters after a graph replay."""
         if self._compiled_runtime is not None:
             self._compiled_runtime.on_graph_replay()
             return
+        capture = self._external_rollout_capture
+        if capture is not None:
+            capture.replay_host_transitions()
         self.step_counter += 1
         self.common_step_counter += 1
         self._sim_step_counter += self._cfg.sim_substeps
+        self._step_counter_tensor.fill_(self.step_counter)
 
     def bind_step_capture(self, stream: torch.cuda.Stream) -> AbstractContextManager[None]:
         """Bind backend & scene stream state for whole-step CUDA graph capture."""
@@ -1818,7 +1842,38 @@ class ManagerBasedRlEnv(TorchEnv):
                 f"Backend '{self._backend.backend_type}' on {self.device} "
                 "does not support device CUDA graph capture"
             )
-        return cast(AbstractContextManager[None], self._backend.torch_graph_capture_scope(stream))
+        return self._bind_external_rollout_capture(stream)
+
+    @contextmanager
+    def _bind_external_rollout_capture(self, stream: torch.cuda.Stream) -> Iterator[None]:
+        # ``thread_local`` matches ColocatedOffPolicyRunner's torch.cuda.graph mode
+        # and the CompiledRolloutEnv contract; binding _active_graph_capture makes
+        # record_host_transition() record callbacks instead of running them now.
+        gc_enabled = gc.isenabled()
+        gc.disable()
+        previous_capture = self._active_graph_capture
+        try:
+            with self._backend.torch_graph_capture_scope(
+                stream, capture_error_mode="thread_local"
+            ) as capture:
+                self._bind_graph_capture(capture)
+                try:
+                    yield
+                except BaseException:
+                    self._external_rollout_capture = None
+                    raise
+                else:
+                    self._external_rollout_capture = capture
+                    captures = getattr(self, "_external_rollout_captures", None)
+                    if captures is None:
+                        captures = []
+                        self._external_rollout_captures = captures
+                    captures.append(capture)
+                finally:
+                    self._bind_graph_capture(previous_capture)
+        finally:
+            if gc_enabled:
+                gc.enable()
 
     def reset_in_place(self) -> None:
         """Reset all environments and populate ``rollout_buffers`` in place."""
@@ -1850,6 +1905,14 @@ class ManagerBasedRlEnv(TorchEnv):
                 self._compiled_runtime.reset_in_place()
             self._compiled_runtime.step_in_place()
             return
+        if self._step_in_place_graph_capture and (
+            self._active_graph_capture is not None
+            or (self.device.type == "cuda" and torch.cuda.is_current_stream_capturing())
+        ):
+            raise NotImplementedError(
+                f"{type(self).__name__} enabled _step_in_place_graph_capture without "
+                "overriding step_in_place() with a CUDA-graph-capturable implementation"
+            )
         # Eager Tier 0 fallback populating RolloutTensorBuffers in place
         buf = self._rollout_buffers
         state = self.step(buf.action)
@@ -2612,6 +2675,10 @@ class ManagerBasedRlEnv(TorchEnv):
     def close(self) -> None:
         if self._compiled_runtime is not None:
             self._compiled_runtime.release_graphs()
+        self._external_rollout_capture = None
+        captures = getattr(self, "_external_rollout_captures", None)
+        if captures is not None:
+            captures.clear()
         self.observation_manager.close()
         read_plan = self.scene.read_plan
         if read_plan is not None:
