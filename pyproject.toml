@@ -15,7 +15,7 @@ source-exclude = [
 
 [project]
 name = "unilab"
-version = "1.8.0"
+version = "1.8.1"
 description = "Configurable, contract-driven robot learning across physics backends"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
