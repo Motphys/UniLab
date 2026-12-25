@@ -13,6 +13,22 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
+  `ManagerBasedRlEnv`: pass `capture_error_mode="thread_local"` to the backend
+  scope, bind `_active_graph_capture` so `record_host_transition()` records
+  callbacks, and replay them while syncing `step_counter_tensor` in
+  `on_graph_replay()`. Add the protected `_step_in_place_graph_capture` opt-in
+  for subclasses supplying their own fixed-shape `step_in_place()`. 修复
+  `ManagerBasedRlEnv` 非 `CompiledTaskRuntime` 分支的外部图捕获生命周期：向
+  backend scope 传入 `capture_error_mode="thread_local"`，绑定
+  `_active_graph_capture` 使 `record_host_transition()` 记录回调，并在
+  `on_graph_replay()` 中重放这些回调、同步 `step_counter_tensor`；同时新增受保护
+  的 `_step_in_place_graph_capture` 子类开关。 ([#2769](https://github.com/Motphys/UniLab/issues/2769))
+
 ## 1.8.0 (2026-12-25)
 
 ### Breaking Changes / 破坏性变更

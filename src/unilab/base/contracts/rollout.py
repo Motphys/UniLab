@@ -91,7 +91,11 @@ class CompiledRolloutEnv(Protocol):
         ...
 
     def step_in_place(self) -> None:
-        """Advance all environments using ``rollout_buffers.action`` in place."""
+        """Advance all environments using ``rollout_buffers.action`` in place.
+
+        When ``supports_device_graph_capture`` is true, the captured execution
+        must perform no host synchronization and must keep tensor addresses fixed.
+        """
         ...
 
     def graph_generators(self) -> tuple[torch.Generator, ...]:
@@ -108,7 +112,9 @@ class CompiledRolloutEnv(Protocol):
         """Run zero-sync host-side bookkeeping immediately after each graph replay.
 
         Advances host step counters and replays any backend-recorded host
-        transitions without introducing device synchronization.
+        transitions without introducing device synchronization. ``step_in_place``
+        eager warmup calls are not followed by ``on_graph_replay``; implementations
+        advance eager host counters on non-capturing ``step_in_place`` calls.
         """
         ...
 
