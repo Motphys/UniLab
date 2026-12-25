@@ -116,6 +116,13 @@ class CompiledTaskRuntime:
     ) -> None:
         """Trace, optimize, and lower ``env`` into the configured backend."""
         cfg.validate()
+        if cfg.mode not in ("inductor", "triton", "warp", "agent_cuda"):
+            raise ValueError(
+                "CompiledTaskRuntime supports built-in modes "
+                "('inductor', 'triton', 'warp', 'agent_cuda'); "
+                f"got {cfg.mode!r}. For mode='custom', override "
+                "ManagerBasedRlEnv._build_compiled_runtime()."
+            )
         self._env = env
         self._cfg = cfg
         self._buffers = rollout_buffers

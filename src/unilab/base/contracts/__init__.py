@@ -27,10 +27,15 @@ from unilab.base.contracts.observations import (
     split_obs_dict,
 )
 from unilab.base.contracts.probe import EnvContractProbe, probe_env_contract
-from unilab.base.contracts.rollout import CompiledRolloutEnv, RolloutTensorBuffers
+from unilab.base.contracts.rollout import (
+    CompiledRolloutEnv,
+    CompiledStepRuntime,
+    RolloutTensorBuffers,
+)
 
 __all__ = [
     "CompiledRolloutEnv",
+    "CompiledStepRuntime",
     "EnvAlgoCapabilities",
     "EnvAlgoCapabilitiesProtocol",
     "EnvContractProbe",

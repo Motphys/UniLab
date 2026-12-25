@@ -95,6 +95,8 @@ class CompiledRolloutEnv(Protocol):
 
         When ``supports_device_graph_capture`` is true, the captured execution
         must perform no host synchronization and must keep tensor addresses fixed.
+        Eager fallback implementations (such as ``ManagerBasedRlEnv.step_in_place``
+        in eager mode) are not capture-safe.
         """
         ...
 
@@ -111,15 +113,41 @@ class CompiledRolloutEnv(Protocol):
     def on_graph_replay(self) -> None:
         """Run zero-sync host-side bookkeeping immediately after each graph replay.
 
-        Advances host step counters and replays any backend-recorded host
-        transitions without introducing device synchronization. ``step_in_place``
-        eager warmup calls are not followed by ``on_graph_replay``; implementations
-        advance eager host counters on non-capturing ``step_in_place`` calls.
+        Advances host step counters (and any device counter mirror) and replays
+        any backend- or env-recorded host transitions without introducing device
+        synchronization. ``step_in_place`` eager warmup calls are not followed
+        by ``on_graph_replay``; implementations advance eager host counters on
+        non-capturing ``step_in_place`` calls and skip them while capturing.
         """
+        ...
+
+
+@runtime_checkable
+class CompiledStepRuntime(CompiledRolloutEnv, Protocol):
+    """Protocol for compiled step runtimes plugged into ``ManagerBasedRlEnv``.
+
+    Extends :class:`CompiledRolloutEnv` with the standalone-step and
+    graph-teardown lifecycle hooks delegated by ``ManagerBasedRlEnv.step()``
+    and ``ManagerBasedRlEnv.close()``. Both the built-in single-entity
+    ``CompiledTaskRuntime`` and task-owned custom compiled runtimes returned by
+    ``ManagerBasedRlEnv._build_compiled_runtime()`` satisfy this protocol.
+    """
+
+    def step_with_standalone_graph(self) -> None:
+        """Advance all environments from ``rollout_buffers.action`` for ``env.step()``.
+
+        Executes either eagerly or through a runtime-owned standalone CUDA graph
+        according to the runtime's configuration.
+        """
+        ...
+
+    def release_graphs(self) -> None:
+        """Release any captured standalone graphs and external capture handles."""
         ...
 
 
 __all__ = [
     "CompiledRolloutEnv",
+    "CompiledStepRuntime",
     "RolloutTensorBuffers",
 ]

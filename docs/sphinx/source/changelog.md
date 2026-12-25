@@ -15,6 +15,34 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ## Unreleased
 
+### Added / 新增
+
+- Added the `CompiledStepRuntime` protocol (`unilab.base.contracts.rollout`),
+  `CompileCfg.mode="custom"`, and the protected
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)` hook
+  (along with protected external-capture helpers) so multi-entity and custom
+  `ManagerBasedRlEnv` subclasses can supply a task-owned compiled runtime under
+  `cfg.compile` without patching `CompiledTaskRuntime` or private attributes
+  (ADR-0025). 新增 `CompiledStepRuntime` 协议（`unilab.base.contracts.rollout`）、
+  `CompileCfg.mode="custom"` 与受保护钩子
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)`
+  （及受保护外部图捕获辅助方法），使多实体与自定义 `ManagerBasedRlEnv` 子类可
+  通过 `cfg.compile` 注入任务自有编译运行时，无需修改 `CompiledTaskRuntime` 或
+  猴子补丁私有属性（ADR-0025）。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
+
+### Changed / 变更
+
+- Aligned `ColocatedOffPolicyRunner` admission with the full 7-member
+  `CompiledRolloutEnv` protocol (removing the partial 5-attribute duck-type
+  fallback); environments setting `supports_device_graph_capture=True` without
+  implementing `graph_generators` and `on_graph_replay` now fail closed with
+  `TypeError` instead of silently skipping RNG generator registration or
+  post-replay host-transition replay. 将 `ColocatedOffPolicyRunner` 的环境准入与
+  完整的 7 成员 `CompiledRolloutEnv` 协议对齐（移除仅检查 5 个属性的部分鸭子类型
+  回退）；声明 `supports_device_graph_capture=True` 但未实现 `graph_generators`
+  与 `on_graph_replay` 的环境现会 fail-closed 抛出 `TypeError`，不再静默跳过 RNG
+  生成器注册或重放后 host transition 重放。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
+
 ### Fixed / 修复
 
 - Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
