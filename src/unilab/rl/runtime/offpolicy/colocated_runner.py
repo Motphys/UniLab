@@ -294,19 +294,26 @@ class ColocatedOffPolicyRunner:
         # dp_whole_cycle_cuda_graph=False cleanly disables dual-stream capture.
         self._attach_dp_gradient_sync()
 
-        has_rollout_contract = isinstance(env, CompiledRolloutEnv) or all(
-            hasattr(env, attr)
-            for attr in (
-                "rollout_buffers",
-                "supports_device_graph_capture",
-                "bind_step_capture",
-                "reset_in_place",
-                "step_in_place",
-            )
-        )
-        self._compiled_env: CompiledRolloutEnv | None = (
-            cast(CompiledRolloutEnv, env) if has_rollout_contract else None
-        )
+        if isinstance(env, CompiledRolloutEnv):
+            self._compiled_env: CompiledRolloutEnv | None = env
+        else:
+            if bool(getattr(env, "supports_device_graph_capture", False)):
+                required_members = (
+                    "rollout_buffers",
+                    "supports_device_graph_capture",
+                    "bind_step_capture",
+                    "reset_in_place",
+                    "step_in_place",
+                    "graph_generators",
+                    "on_graph_replay",
+                )
+                missing = [name for name in required_members if not hasattr(env, name)]
+                raise TypeError(
+                    f"{type(env).__name__} sets supports_device_graph_capture=True but does "
+                    "not satisfy the full CompiledRolloutEnv protocol; missing: "
+                    f"{', '.join(missing)}"
+                )
+            self._compiled_env = None
         self._use_dual_stream_graph = bool(
             self._compiled_env is not None
             and self._compiled_env.supports_device_graph_capture
@@ -786,14 +793,8 @@ class ColocatedOffPolicyRunner:
         # so backend scopes (e.g. mjwarp) observe an active capture on ``rollout_stream``.
         gc.collect()
         rollout_graph = torch.cuda.CUDAGraph()
-        get_generators: Callable[[], tuple[torch.Generator, ...]] | None = getattr(
-            env, "graph_generators", None
-        )
-        if callable(get_generators):
-            for gen in get_generators():
-                rollout_graph.register_generator_state(gen)
-        on_replay: Callable[[], None] | None = getattr(env, "on_graph_replay", None)
-        replay_hook = on_replay if callable(on_replay) else None
+        for gen in env.graph_generators():
+            rollout_graph.register_generator_state(gen)
         with (
             _suspend_gc(),
             torch.cuda.device(self.device),
@@ -839,8 +840,7 @@ class ColocatedOffPolicyRunner:
         with torch.cuda.device(self.device), torch.cuda.stream(rollout_stream):
             for _ in range(required_chunks):
                 rollout_graph.replay()
-                if replay_hook is not None:
-                    replay_hook()
+                env.on_graph_replay()
             if rollout_rn is not None and learner_rn is not None:
                 rollout_rn.sync_to_learner(learner_rn)
             direct_replay.snapshot_cursors_for_learner()
@@ -895,8 +895,7 @@ class ColocatedOffPolicyRunner:
                 sync_bridge_done[slot].record(rollout_stream)
                 for _ in range(self.env_steps_per_sync):
                     rollout_graph.replay()
-                    if replay_hook is not None:
-                        replay_hook()
+                    env.on_graph_replay()
                 rollout_done[slot].record(rollout_stream)
 
             # 2) learner_stream: runs 100% concurrently with rollout_graph!

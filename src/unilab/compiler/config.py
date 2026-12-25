@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-CompileMode = Literal["eager", "inductor", "triton", "warp", "agent_cuda"]
-_VALID_COMPILE_MODES = frozenset({"eager", "inductor", "triton", "warp", "agent_cuda"})
+CompileMode = Literal["eager", "inductor", "triton", "warp", "agent_cuda", "custom"]
+_VALID_COMPILE_MODES = frozenset({"eager", "inductor", "triton", "warp", "agent_cuda", "custom"})
 
 
 @dataclass
@@ -16,11 +16,18 @@ class CompileCfg:
 
     Attributes:
         mode: Compilation backend to execute MDP stages.
-            - ``"eager"``: Tier 0 Python/Torch Manager reference runtime.
+            - ``"eager"``: Tier 0 Python/Torch Manager reference runtime
+              (``ManagerBasedRlEnv._build_compiled_runtime`` is not called).
             - ``"inductor"``: Route A whole-stage ``torch.compile(fullgraph=True)``.
             - ``"triton"``: Route B1 deterministic disk-cached ``@triton.jit`` megakernels.
             - ``"warp"``: Route B2 deterministic disk-cached ``@wp.kernel`` megakernels.
             - ``"agent_cuda"``: Route C agent-synthesized custom CUDA kernels.
+            - ``"custom"``: Reserved for task-owned compiled runtimes supplied by
+              overriding ``ManagerBasedRlEnv._build_compiled_runtime()`` (for example,
+              multi-entity scenes that single-entity ``CompiledTaskRuntime`` does not
+              lower). The default ``CompiledTaskRuntime`` fails closed on ``"custom"``.
+              Subclasses overriding ``_build_compiled_runtime()`` also receive any other
+              non-``"eager"`` mode and may delegate built-in modes to ``super()``.
         whole_step_cuda_graph: Capture the entire ``step_in_place()`` (action +
             physics + compiled MDP + masked autoreset + post-reset refresh) into
             one standalone CUDA graph when calling ``env.step(action)`` on a

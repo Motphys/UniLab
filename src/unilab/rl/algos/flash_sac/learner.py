@@ -456,6 +456,9 @@ class FlashSACLearner(WholeCycleLearnerMixin):
             id(opt): torch.empty((), device=self.device, dtype=torch.float32)
             for opt in (self.critic_optimizer, self.actor_optimizer, self.temperature_optimizer)
         }
+        self._bound_critic_optimizer: optim.Optimizer = self.critic_optimizer
+        self._bound_actor_optimizer: optim.Optimizer = self.actor_optimizer
+        self._bound_temperature_optimizer: optim.Optimizer = self.temperature_optimizer
         self._zero_lr_tensor = torch.zeros((), device=self.device, dtype=torch.float32)
         self._lr_scale_tensor = torch.ones((), device=self.device, dtype=torch.float32)
         self._temp_loss_buf = torch.empty((), device=self.device, dtype=torch.float32)
@@ -525,44 +528,182 @@ class FlashSACLearner(WholeCycleLearnerMixin):
     def _whole_cycle_target_modules(self) -> tuple[nn.Module, nn.Module]:
         return self.target_critic, self.critic
 
-    def _install_fused_learner_steps(self) -> None:
-        """Bind the one-kernel parameter normalization and Polyak update (#2689).
+    @staticmethod
+    def _clear_module_row_renormalizer(module: nn.Module) -> None:
+        """Drop an instance-level ``RowRenormalizer`` while keeping ``_noop_normalize_parameters``."""
+        override = module.__dict__.get("normalize_parameters")
+        if override is not None and override is not _noop_normalize_parameters:
+            module.__dict__.pop("normalize_parameters", None)
 
-        Both bake parameter addresses into device tables, so they are built after the flat
-        optimizers re-laid the parameters out.  A module whose layers the normalization kernel
-        does not cover keeps the eager walk; so does a non-CUDA device.
-        """
-        # Triton is only guaranteed on the CUDA tiers that reach this method.
-        from unilab.rl.algos.common.kernels import build_polyak_update  # noqa: PLC0415
-        from unilab.rl.algos.flash_sac.kernels import (  # noqa: PLC0415
-            FusedAdamRenormPolyak,
-            RowRenormalizer,
-        )
+    def _rebind_module_row_renormalizer(self, module: nn.Module, *, normalize: bool) -> None:
+        """Bind or clear the Triton row renormalizer against ``module``'s current parameters."""
+        if not normalize:
+            return
+        self._clear_module_row_renormalizer(module)
+        if not (self._device_type == "cuda" and self._fuse_learner_steps):
+            return
+        from unilab.rl.algos.flash_sac.kernels import RowRenormalizer  # noqa: PLC0415
 
-        for module, normalize in (
-            (self.actor, self.actor_normalize_parameters),
-            (self.critic, self.critic_normalize_parameters),
-        ):
-            if not normalize:
-                continue
+        try:
             renormalizer = RowRenormalizer.build(module)
-            if renormalizer is not None:
-                cast(Any, module).normalize_parameters = renormalizer
-        if self._device_type == "cuda":
-            target, source = self._whole_cycle_target_modules()
-            self._target_polyak = build_polyak_update(target, source)
-            self._critic_fused_step = FusedAdamRenormPolyak.build(
+        except TypeError:
+            renormalizer = None
+        if renormalizer is not None:
+            cast(Any, module).normalize_parameters = renormalizer
+
+    def _rebind_critic_fused_steps(self) -> None:
+        """Bind or clear critic ``RowRenormalizer``, Polyak table, and ``FusedAdamRenormPolyak``."""
+        self._rebind_module_row_renormalizer(
+            self.critic, normalize=self.critic_normalize_parameters
+        )
+        if not (self._device_type == "cuda" and self._fuse_learner_steps):
+            self._target_polyak = None
+            self._critic_fused_step = None
+            return
+        from unilab.rl.algos.common.kernels import build_polyak_update  # noqa: PLC0415
+        from unilab.rl.algos.flash_sac.kernels import FusedAdamRenormPolyak  # noqa: PLC0415
+
+        target, source = self._whole_cycle_target_modules()
+        self._target_polyak = build_polyak_update(target, source)
+        self._critic_fused_step = (
+            FusedAdamRenormPolyak.build(
                 module=self.critic,
                 optimizer=self.critic_optimizer,
                 normalize=self.critic_normalize_parameters,
                 target_module=self.target_critic,
             )
-            self._actor_fused_step = FusedAdamRenormPolyak.build(
+            if isinstance(self.critic_optimizer, FlatAdam)
+            else None
+        )
+
+    def _rebind_actor_fused_steps(self) -> None:
+        """Bind or clear actor ``RowRenormalizer`` and ``FusedAdamRenormPolyak``."""
+        self._rebind_module_row_renormalizer(self.actor, normalize=self.actor_normalize_parameters)
+        if not (self._device_type == "cuda" and self._fuse_learner_steps):
+            self._actor_fused_step = None
+            return
+        from unilab.rl.algos.flash_sac.kernels import FusedAdamRenormPolyak  # noqa: PLC0415
+
+        self._actor_fused_step = (
+            FusedAdamRenormPolyak.build(
                 module=self.actor,
                 optimizer=self.actor_optimizer,
                 normalize=self.actor_normalize_parameters,
                 target_module=None,
             )
+            if isinstance(self.actor_optimizer, FlatAdam)
+            else None
+        )
+
+    def _install_fused_learner_steps(self) -> None:
+        """Bind the one-kernel parameter normalization, Polyak, and fused Adam tables (#2689).
+
+        All bake parameter addresses into device tables, so they are built after the flat
+        optimizers re-lay the parameters out.  A module whose layers the normalization kernel
+        does not cover keeps the eager walk; so does a non-CUDA device.
+        """
+        self._rebind_actor_fused_steps()
+        self._rebind_critic_fused_steps()
+
+    def _ensure_step_optimizer_caches(self) -> None:
+        """Rebind whole-cycle LR buffers and fused steps after optimizer replacement.
+
+        ``_device_lr_*`` maps key by ``id(optimizer)``, ``RowRenormalizer`` and
+        ``TableLerp`` bake parameter addresses, and ``FusedAdamRenormPolyak``
+        bakes ``FlatAdam`` segment pointers at build time; all are bound to the
+        initial optimizers in ``__init__``.  Skips CUDA graph capture so refresh
+        never allocates inside an active capture.
+        """
+        if self._capture_update_cycle:
+            return
+        critic_opt = self.critic_optimizer
+        actor_opt = self.actor_optimizer
+        temp_opt = self.temperature_optimizer
+        optimizers = (critic_opt, actor_opt, temp_opt)
+
+        critic_replaced = self._bound_critic_optimizer is not critic_opt
+        actor_replaced = self._bound_actor_optimizer is not actor_opt
+        temp_replaced = self._bound_temperature_optimizer is not temp_opt
+        stale_critic = (
+            self._critic_fused_step is not None
+            and getattr(self._critic_fused_step, "_optimizer", None) is not critic_opt
+        )
+        stale_actor = (
+            self._actor_fused_step is not None
+            and getattr(self._actor_fused_step, "_optimizer", None) is not actor_opt
+        )
+        missing_lr = any(
+            id(opt) not in self._device_lr_tensors or id(opt) not in self._device_lr_epochs
+            for opt in optimizers
+        )
+        if not (
+            critic_replaced
+            or actor_replaced
+            or temp_replaced
+            or stale_critic
+            or stale_actor
+            or missing_lr
+        ):
+            return
+
+        current_ids = {id(opt) for opt in optimizers}
+        for stale_id in list(self._device_lr_epochs):
+            if stale_id not in current_ids:
+                self._device_lr_epochs.pop(stale_id, None)
+        for stale_id in list(self._device_lr_tensors):
+            if stale_id not in current_ids:
+                self._device_lr_tensors.pop(stale_id, None)
+        for opt in optimizers:
+            opt_id = id(opt)
+            if opt_id not in self._device_lr_epochs:
+                self._device_lr_epochs[opt_id] = torch.zeros(
+                    1, device=self.device, dtype=torch.int64
+                )
+            if opt_id not in self._device_lr_tensors:
+                self._device_lr_tensors[opt_id] = torch.empty(
+                    (), device=self.device, dtype=torch.float32
+                )
+
+        if critic_replaced or stale_critic:
+            self._rebind_critic_fused_steps()
+        if actor_replaced or stale_actor:
+            self._rebind_actor_fused_steps()
+        if (critic_replaced or actor_replaced or temp_replaced) and (
+            self._update_cycle_graph is not None or self._direct_cycle_graph is not None
+        ):
+            self._reset_update_cycle_graph()
+
+        self._bound_critic_optimizer = critic_opt
+        self._bound_actor_optimizer = actor_opt
+        self._bound_temperature_optimizer = temp_opt
+
+    def _materialize_missing_optimizer_state(self) -> None:
+        """Materialize Adam state for replaced capturable optimizers before graph capture."""
+        if not (self._compile_full_update_cycle and self._device_type == "cuda"):
+            return
+        empty = tuple(opt for opt in self._whole_cycle_optimizers() if not opt.state)
+        if not empty:
+            return
+        saved_groups = self._snapshot_optimizer_groups(empty)
+        try:
+            for optimizer in empty:
+                for group in optimizer.param_groups:
+                    for name in self._materialize_optimizer_hyperparameters():
+                        group[name] = 0.0
+                    for parameter in group["params"]:
+                        parameter.grad = torch.zeros_like(parameter)
+                optimizer.step()
+        finally:
+            self._restore_optimizer_groups(empty, saved_groups)
+            for optimizer in empty:
+                for group in optimizer.param_groups:
+                    for parameter in group["params"]:
+                        if parameter.grad is not None:
+                            parameter.grad.zero_()
+                for state in optimizer.state.values():
+                    for value in state.values():
+                        if isinstance(value, torch.Tensor):
+                            value.zero_()
 
     def _zero_optimizer_gradients(self, optimizer: optim.Optimizer) -> None:
         """Drop gradients on the fused path so autograd hands its fresh tensors to ``.grad``.
@@ -572,7 +713,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         engine add every parameter's gradient onto a zero buffer (12 instead of 8 bytes per
         critic element, plus a kernel per parameter).
         """
-        if not self._fuse_learner_steps:
+        if not (self._fuse_learner_steps and isinstance(optimizer, FlatAdam)):
             super()._zero_optimizer_gradients(optimizer)
             return
         for group in optimizer.param_groups:
@@ -581,6 +722,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
 
     def soft_update_target(self) -> None:
         """Polyak-average the target critic, gated by critic-update finiteness."""
+        self._ensure_step_optimizer_caches()
         if self._target_polyak is None:
             super().soft_update_target()
             return
@@ -872,6 +1014,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         truncated = batch["truncated"].to(self.device)
         critic_obs = batch["critic"].to(self.device)
         critic_next_obs = batch["next_critic"].to(self.device)
+        self._ensure_step_optimizer_caches()
 
         obs = self._maybe_normalize_obs(obs, update=True)
         next_obs = self._maybe_normalize_obs(next_obs, update=False)
@@ -984,6 +1127,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         next_obs = batch["next_obs"].to(self.device)
         expert_actions = batch["actions"].to(self.device)
         critic_obs = batch["critic"].to(self.device)
+        self._ensure_step_optimizer_caches()
 
         obs = self._maybe_normalize_obs(obs, update=False)
         next_obs = self._maybe_normalize_obs(next_obs, update=False)
@@ -1211,6 +1355,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         updates_per_step: int,
         policy_frequency: int,
     ) -> None:
+        self._ensure_step_optimizer_caches()
         actor_updates = len(range(0, updates_per_step, policy_frequency))
         self._update_cycle_scheduler_counts = [
             (self.critic_scheduler, updates_per_step),
@@ -1318,6 +1463,8 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         policy_frequency: int,
     ) -> tuple[int, ...]:
         del saved_groups
+        self._ensure_step_optimizer_caches()
+        self._materialize_missing_optimizer_state()
         if self._gradient_graph_hooks is not None:
             self._gradient_graph_hooks[0]()
         return (updates_per_step, policy_frequency)
@@ -1351,6 +1498,8 @@ class FlashSACLearner(WholeCycleLearnerMixin):
     ) -> None:
         """Capture one learner CUDA graph combining GPU replay sampling and full update cycle."""
         self.release_cuda_graphs()
+        self._ensure_step_optimizer_caches()
+        self._materialize_missing_optimizer_state()
         sample_count = int(batch_size) * int(updates_per_step)
         static_batch = direct_replay.allocate_batch_buffers(sample_count)
         self._direct_cycle_batch = static_batch
@@ -1493,6 +1642,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                 "FlashSAC update_cycle() requires the NVIDIA CUDA whole-cycle path; "
                 "use the per-update methods on the compatibility performance tiers"
             )
+        self._ensure_step_optimizer_caches()
         if not self._update_cycle_capture_failed:
             self._ensure_update_cycle_graph(
                 large_batch,
