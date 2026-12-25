@@ -564,6 +564,59 @@ class FlashSACLearner(WholeCycleLearnerMixin):
                 target_module=None,
             )
 
+    def _ensure_step_optimizer_caches(self) -> None:
+        """Rebind whole-cycle LR buffers and fused steps after optimizer replacement.
+
+        ``_device_lr_*`` maps key by ``id(optimizer)`` and ``FusedAdamRenormPolyak``
+        bakes ``FlatAdam`` segment pointers at build time; both are bound to the
+        initial optimizers in ``__init__``.  Skips CUDA graph capture so refresh
+        never allocates inside an active capture.
+        """
+        if self._capture_update_cycle:
+            return
+        optimizers = (
+            self.critic_optimizer,
+            self.actor_optimizer,
+            self.temperature_optimizer,
+        )
+        missing_lr = any(
+            id(opt) not in self._device_lr_tensors or id(opt) not in self._device_lr_epochs
+            for opt in optimizers
+        )
+        stale_critic = (
+            self._critic_fused_step is not None
+            and getattr(self._critic_fused_step, "_optimizer", None) is not self.critic_optimizer
+        )
+        stale_actor = (
+            self._actor_fused_step is not None
+            and getattr(self._actor_fused_step, "_optimizer", None) is not self.actor_optimizer
+        )
+        if not (missing_lr or stale_critic or stale_actor):
+            return
+        for opt in optimizers:
+            opt_id = id(opt)
+            if opt_id not in self._device_lr_epochs:
+                self._device_lr_epochs[opt_id] = torch.zeros(
+                    1, device=self.device, dtype=torch.int64
+                )
+            if opt_id not in self._device_lr_tensors:
+                self._device_lr_tensors[opt_id] = torch.empty(
+                    (), device=self.device, dtype=torch.float32
+                )
+        if stale_critic or stale_actor:
+            if (
+                self._device_type == "cuda"
+                and self._fuse_learner_steps
+                and isinstance(self.critic_optimizer, FlatAdam)
+                and isinstance(self.actor_optimizer, FlatAdam)
+            ):
+                self._install_fused_learner_steps()
+            else:
+                if stale_critic:
+                    self._critic_fused_step = None
+                if stale_actor:
+                    self._actor_fused_step = None
+
     def _zero_optimizer_gradients(self, optimizer: optim.Optimizer) -> None:
         """Drop gradients on the fused path so autograd hands its fresh tensors to ``.grad``.
 
@@ -872,6 +925,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         truncated = batch["truncated"].to(self.device)
         critic_obs = batch["critic"].to(self.device)
         critic_next_obs = batch["next_critic"].to(self.device)
+        self._ensure_step_optimizer_caches()
 
         obs = self._maybe_normalize_obs(obs, update=True)
         next_obs = self._maybe_normalize_obs(next_obs, update=False)
@@ -984,6 +1038,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         next_obs = batch["next_obs"].to(self.device)
         expert_actions = batch["actions"].to(self.device)
         critic_obs = batch["critic"].to(self.device)
+        self._ensure_step_optimizer_caches()
 
         obs = self._maybe_normalize_obs(obs, update=False)
         next_obs = self._maybe_normalize_obs(next_obs, update=False)
@@ -1211,6 +1266,7 @@ class FlashSACLearner(WholeCycleLearnerMixin):
         updates_per_step: int,
         policy_frequency: int,
     ) -> None:
+        self._ensure_step_optimizer_caches()
         actor_updates = len(range(0, updates_per_step, policy_frequency))
         self._update_cycle_scheduler_counts = [
             (self.critic_scheduler, updates_per_step),

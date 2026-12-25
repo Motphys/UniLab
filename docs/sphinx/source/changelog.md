@@ -13,6 +13,18 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- Rebind FlashSAC whole-cycle device LR buffers and `FusedAdamRenormPolyak`
+  fused-step caches after optimizer replacement instead of raising `KeyError`
+  on `id(optimizer)` or executing a stale optimizer's kernel tables; skip
+  cache refresh during CUDA graph capture. 优化器被替换后重新绑定 FlashSAC
+  整周期设备端 LR 缓冲与 `FusedAdamRenormPolyak` 融合步缓存，避免按
+  `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器的 kernel 表；在
+  CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
+
 ## 1.8.0 (2026-12-25)
 
 ### Breaking Changes / 破坏性变更
