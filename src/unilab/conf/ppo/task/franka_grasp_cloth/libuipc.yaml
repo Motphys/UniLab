@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - /task/franka_grasp_cloth/base
+  - _self_
+
+training:
+  task_name: FrankaGraspCloth
+  sim_backend: libuipc
+  device: cuda:0
+  no_play: true
+
+env:
+  libuipc_device_id: 0
+  libuipc_device_io: false
+  collector_tensor_device: cuda:0

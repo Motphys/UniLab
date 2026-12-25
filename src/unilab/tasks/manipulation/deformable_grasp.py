@@ -102,6 +102,8 @@ class GraspReward(ManagerTermBase):
             bool(cfg.params.get("edge", False)),
             cfg.params.get("mesh_name", "object"),
             int(cfg.params.get("edge_vertex", 2)),
+            cfg.params.get("first_sensor", "first"),
+            cfg.params.get("second_sensor", "second"),
         )
         self.tensor_sensor_names = self._sensor_names
         self.entity_name = "robot"
@@ -117,12 +119,14 @@ class GraspReward(ManagerTermBase):
         edge: bool = False,
         mesh_name: str = "object",
         edge_vertex: int = 2,
+        first_sensor: str = "first",
+        second_sensor: str = "second",
     ) -> torch.Tensor:
         """Evaluate one task step from the shared scene read plan."""
         plan = env.scene.read_plan
         if plan is None:
             raise RuntimeError("Grasp rewards require the scene tensor read plan")
-        names = self._resolve_names(edge, mesh_name, edge_vertex)
+        names = self._resolve_names(edge, mesh_name, edge_vertex, first_sensor, second_sensor)
         if names != self._sensor_names:
             raise ValueError(
                 "GraspReward call parameters must match the configured reward params; "
@@ -133,18 +137,27 @@ class GraspReward(ManagerTermBase):
         reward, success = grasp_score(
             state,
             views[f"vertex:{mesh_name}:{edge_vertex}"] if edge else state[:, :3],
-            views["first"],
-            views["second"],
+            views[first_sensor],
+            views[second_sensor],
             radius,
             height,
         )
         return success.float() if self.report_success else reward
 
     @staticmethod
-    def _resolve_names(edge: bool, mesh_name: str, edge_vertex: int) -> tuple[str, ...]:
+    def _resolve_names(
+        edge: bool,
+        mesh_name: str,
+        edge_vertex: int,
+        first_sensor: str = "first",
+        second_sensor: str = "second",
+    ) -> tuple[str, ...]:
+        for label, sensor in (("first_sensor", first_sensor), ("second_sensor", second_sensor)):
+            if not isinstance(sensor, str) or not sensor or ":" in sensor:
+                raise ValueError(f"GraspReward {label} must be a non-empty sensor name")
         if not isinstance(mesh_name, str) or not mesh_name or ":" in mesh_name:
             raise ValueError("GraspReward mesh_name must be a non-empty mesh name without ':'")
-        names = (f"deformable:{mesh_name}", "first", "second")
+        names = (f"deformable:{mesh_name}", first_sensor, second_sensor)
         return (*names, f"vertex:{mesh_name}:{int(edge_vertex)}") if edge else names
 
 

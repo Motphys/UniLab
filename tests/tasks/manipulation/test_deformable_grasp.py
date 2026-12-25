@@ -38,7 +38,7 @@ def test_grasp_reward_rejects_malformed_mesh_names(mesh):
 
 
 def test_task_configs_reference_derived_deformable_sensors():
-    """Both grasp tasks read `deformable:<mesh>` and keep EnJade sensors for fingertips only."""
+    """Both grasp tasks read `deformable:<mesh>`; Franka follows the MJCF site pattern."""
     import yaml
 
     conf = ROOT / "src/unilab/conf/ppo/task"
@@ -47,9 +47,44 @@ def test_task_configs_reference_derived_deformable_sensors():
         terms = base["env"]["observations"]["policy"]["terms"]
         assert terms["object"]["params"]["sensor_name"] == f"deformable:{mesh}"
         assert base["reward"]["grasp"]["params"]["mesh_name"] == mesh
-        sensors = yaml.safe_load((conf / slug / "enjade.yaml").read_text())["env"]["enjade_sensors"]
-        assert set(sensors) == {"first", "second"}, "object/edge must come from the derived namespace"
-        assert all(spec["kind"] == "position" for spec in sensors.values())
+        sensors = yaml.safe_load((conf / slug / "enjade.yaml").read_text())["env"].get(
+            "enjade_sensors", {}
+        )
+        assert "object" not in sensors and "edge" not in sensors, (
+            "object/edge must come from the derived namespace"
+        )
+    # Franka runs the standard MJCF pattern: site sensors for the fingertips,
+    # a programmatically generated cloth, and no EnJade-private sensors at all.
+    base = yaml.safe_load((conf / "franka_grasp_cloth/base.yaml").read_text())
+    assert base["env"]["scene"]["model_file"].endswith("scene_grasp_cloth.xml")
+    assert "deformable_meshes" in base["env"]["scene"]
+    mesh = base["env"]["scene"]["deformable_meshes"][0]
+    assert mesh["_target_"] == "unilab.base.deformables.cloth_grid"
+    params = base["reward"]["grasp"]["params"]
+    assert (params["first_sensor"], params["second_sensor"]) == ("left_tip", "right_tip")
+    assert yaml.safe_load((conf / "franka_grasp_cloth/enjade.yaml").read_text())["env"].get(
+        "enjade_sensors"
+    ) is None
+
+
+def test_cloth_grid_matches_the_enjade_prepared_cloth():
+    """The programmatic cloth reproduces the 19x19 grid EnJade's .npz carried."""
+    pytest.importorskip("unisim")
+    from unilab.base.deformables import cloth_grid
+
+    mesh = cloth_grid("cloth", size=0.1665, vertices_per_side=19, position=(0.28325, -0.09675, 0.0005))
+    assert mesh.vertices.shape == (361, 3) and mesh.elements.shape == (648, 3)
+    assert mesh.thickness == 0.001 and mesh.youngs_modulus == 1.0e4
+
+
+def test_grasp_reward_fingertip_sensors_are_configurable():
+    assert GraspReward._resolve_names(False, "cloth", 2, "left_tip", "right_tip") == (
+        "deformable:cloth",
+        "left_tip",
+        "right_tip",
+    )
+    with pytest.raises(ValueError, match="first_sensor"):
+        GraspReward._resolve_names(False, "cloth", 2, "", "right_tip")
 
 
 @pytest.mark.slow

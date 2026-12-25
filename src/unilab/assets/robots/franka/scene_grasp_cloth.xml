@@ -1,0 +1,53 @@
+<!--
+  Franka Panda cloth-grasp scene for the FEM task.
+  Same skeleton as scene_pick_cube.xml (robot include, floor, keyframe) so the
+  task follows the standard UniLab MJCF pattern. The fingertip grasp sites
+  live in franka.xml next to the existing gripper site; this fragment binds
+  them as framepos sensors. The deformable cloth is not authored here because
+  MuJoCo 4.2 has no <flex> element: the task yaml declares it as
+  SceneCfg.deformable_meshes and the UniSim adapter injects it into whichever
+  backend runs the task (MuJoCo flex, EnJade ClothCfg, Newton VBD, ...).
+
+  Copyright 2026 UniLab. Apache-2.0.
+-->
+<mujoco model="franka grasp cloth scene">
+  <include file="franka_fem.xml"/>
+
+  <statistic center="0.3 0 0.2" extent="0.8"/>
+
+  <option timestep="0.005" iterations="5" ls_iterations="8" integrator="implicitfast">
+    <flag eulerdamp="disable"/>
+  </option>
+
+  <visual>
+    <headlight ambient="0.4 0.4 0.4" diffuse="0.8 0.8 0.8"/>
+    <map znear="0.01"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="8" height="8"/>
+    <texture name="groundplane" type="2d" builtin="flat" rgb1="0.9 0.9 0.9" rgb2="0.9 0.9 0.9"
+     width="8" height="8"/>
+    <material name="groundplane" texture="groundplane" texrepeat="1 1" reflectance="0.0"/>
+  </asset>
+
+  <worldbody>
+    <light name="top" pos="6 -5 7" dir="-0.45 0.42 -1" cutoff="80" exponent="0" diffuse="0.4 0.4 0.4"/>
+    <light name="fill" pos="-3 8 6" dir="0.45 -0.75 -1" cutoff="85" exponent="0" diffuse="0.25 0.25 0.25"/>
+
+    <geom name="floor" size="2 2 0.05" type="plane" material="groundplane" contype="1"/>
+
+  </worldbody>
+
+  <sensor>
+    <framepos name="left_tip" objtype="site" objname="left_tip"/>
+    <framepos name="right_tip" objtype="site" objname="right_tip"/>
+  </sensor>
+
+  <keyframe>
+    <!-- Arm above the grasp site with the fingers open; matches the EnJade
+         prepared scene's initial joint positions. -->
+    <key name="home"
+      qpos="-0.5871 0.2449 -0.1600 -3.0032 -0.2623 3.2508 0.3030 0.025 0.025"
+      ctrl="-0.5871 0.2449 -0.1600 -3.0032 -0.2623 3.2508 0.3030 0.025 0.025"/>
+  </keyframe>
+</mujoco>

@@ -28,6 +28,7 @@ _PRODUCTION_NUMPY_IMPORT_ALLOWLIST = {
     # Base-owner adapter/reset-host boundary. These modules negotiate CPU
     # backend host formats and legacy play APIs; they are not Manager runtime.
     "src/unilab/base/base.py",
+    "src/unilab/base/deformables.py",  # cold programmatic mesh generator
     "src/unilab/base/entity.py",
     "src/unilab/base/reset_state.py",
     "src/unilab/base/scene.py",

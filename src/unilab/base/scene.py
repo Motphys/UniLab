@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
+from hydra.utils import instantiate
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
 from unisim.scene import (
     SceneCfg as _UniSimSceneCfg,
@@ -73,7 +74,20 @@ class SceneCfg(_UniSimSceneCfg):
                 if isinstance(raw_mesh, mesh_type):
                     deformables.append(raw_mesh)
                 elif isinstance(raw_mesh, Mapping):
-                    deformables.append(mesh_type(**raw_mesh))
+                    if "_target_" in raw_mesh:
+                        # A programmatically generated mesh (for example a cloth
+                        # grid) is declared with a Hydra _target_ so the yaml
+                        # does not carry hundreds of vertices inline.
+                        mesh = instantiate(raw_mesh)
+                        if not isinstance(mesh, mesh_type):
+                            target = raw_mesh["_target_"]
+                            raise TypeError(
+                                f"deformable_meshes _target_ {target!r} must return "
+                                f"{mesh_type.__name__}, got {type(mesh).__name__}"
+                            )
+                        deformables.append(mesh)
+                    else:
+                        deformables.append(mesh_type(**raw_mesh))
                 else:
                     raise TypeError("deformable_meshes entries must be DeformableMesh or mappings")
             self.deformable_meshes = tuple(deformables)

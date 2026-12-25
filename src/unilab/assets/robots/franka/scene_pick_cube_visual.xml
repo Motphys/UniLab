@@ -262,6 +262,7 @@
                           <geom class="fingertip_pad_collision_2"/>
                           <geom class="fingertip_pad_collision_3"/>
                           <geom name="left_finger_pad" class="fingertip_pad_collision_4"/>
+                          <site name="left_tip" pos="0 0 0.045"/>
                         </body>
                         <body name="right_finger" pos="0 0 0.0584" quat="0 0 0 1">
                           <inertial mass="0.015" pos="0 0 0" diaginertia="2.375e-6 2.375e-6 7.5e-7"/>
@@ -273,6 +274,7 @@
                           <geom class="fingertip_pad_collision_2"/>
                           <geom class="fingertip_pad_collision_3"/>
                           <geom name="right_finger_pad" class="fingertip_pad_collision_4"/>
+                          <site name="right_tip" pos="0 0 0.045"/>
                         </body>
                       </body>
                     </body>
