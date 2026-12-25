@@ -13,9 +13,43 @@ from hydra import compose, initialize_config_dir
 
 from unilab.base import registry
 from unilab.base.config_adapter import EnvConfigAdapter
-from unilab.tasks.manipulation.deformable_grasp import grasp_score
+from unilab.tasks.manipulation.deformable_grasp import GraspReward, grasp_score
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize(
+    ("edge", "mesh", "vertex", "expected"),
+    [
+        (False, "cloth", 2, ("deformable:cloth", "first", "second")),
+        (True, "cloth", 2, ("deformable:cloth", "first", "second", "vertex:cloth:2")),
+        (True, "ball", 7, ("deformable:ball", "first", "second", "vertex:ball:7")),
+    ],
+)
+def test_grasp_reward_resolves_backend_neutral_deformable_sensors(edge, mesh, vertex, expected):
+    """The reward reads the derived deformable namespace, never a private EnJade kind."""
+    assert GraspReward._resolve_names(edge, mesh, vertex) == expected
+
+
+@pytest.mark.parametrize("mesh", ["", "a:b", 3])
+def test_grasp_reward_rejects_malformed_mesh_names(mesh):
+    with pytest.raises(ValueError, match="mesh_name"):
+        GraspReward._resolve_names(False, mesh, 2)
+
+
+def test_task_configs_reference_derived_deformable_sensors():
+    """Both grasp tasks read `deformable:<mesh>` and keep EnJade sensors for fingertips only."""
+    import yaml
+
+    conf = ROOT / "src/unilab/conf/ppo/task"
+    for slug, mesh in (("franka_grasp_cloth", "cloth"), ("wuji_grasp_ball", "ball")):
+        base = yaml.safe_load((conf / slug / "base.yaml").read_text())
+        terms = base["env"]["observations"]["policy"]["terms"]
+        assert terms["object"]["params"]["sensor_name"] == f"deformable:{mesh}"
+        assert base["reward"]["grasp"]["params"]["mesh_name"] == mesh
+        sensors = yaml.safe_load((conf / slug / "enjade.yaml").read_text())["env"]["enjade_sensors"]
+        assert set(sensors) == {"first", "second"}, "object/edge must come from the derived namespace"
+        assert all(spec["kind"] == "position" for spec in sensors.values())
 
 
 @pytest.mark.slow
@@ -99,7 +133,8 @@ def test_grasp_owner_rollout_and_selected_reset(slug, asset, actions, width) -> 
         assert env.action_manager.total_action_dim == actions
 
         def read_object():
-            return env.scene.read_plan.sensor_tensor_views("robot", ("object",)).values["object"]
+            name = f"deformable:{cfg.env.reward.grasp.params.mesh_name}"
+            return env.scene.read_plan.sensor_tensor_views("robot", (name,)).values[name]
 
         initial = read_object().clone()
         if asset == "wuji":

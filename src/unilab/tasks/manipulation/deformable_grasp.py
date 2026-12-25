@@ -84,38 +84,68 @@ def grasp_score(
 
 
 class GraspReward(ManagerTermBase):
-    """Use the two fingers and the measured cloth edge or solid centroid."""
+    """Use the two fingers and the measured cloth edge or solid centroid.
+
+    The deformable readings come from the backend-neutral derived sensor
+    namespace served by every UniSim coupled adapter: ``deformable:<mesh>``
+    publishes the 12-value summary (centroid, mean velocity, min, max) and
+    ``vertex:<mesh>:<i>`` one node position. ``mesh_name`` selects the mesh and
+    ``edge_vertex`` the node used as the grasp target when ``edge`` is set.
+    """
 
     supports_reset_selection = True
     report_success: ClassVar[bool] = False
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
         super().__init__(env)
-        edge = cfg.params.get("edge", False)
-        self.tensor_sensor_names = ("object", "first", "second") + (("edge",) if edge else ())
+        self._sensor_names = self._resolve_names(
+            bool(cfg.params.get("edge", False)),
+            cfg.params.get("mesh_name", "object"),
+            int(cfg.params.get("edge_vertex", 2)),
+        )
+        self.tensor_sensor_names = self._sensor_names
         self.entity_name = "robot"
 
     def reset(self, env_ids=None) -> None:
         """No per-episode history is retained."""
 
     def __call__(
-        self, env: ManagerBasedRlEnv, radius: float, height: float, edge: bool = False
+        self,
+        env: ManagerBasedRlEnv,
+        radius: float,
+        height: float,
+        edge: bool = False,
+        mesh_name: str = "object",
+        edge_vertex: int = 2,
     ) -> torch.Tensor:
         """Evaluate one task step from the shared scene read plan."""
         plan = env.scene.read_plan
         if plan is None:
             raise RuntimeError("Grasp rewards require the scene tensor read plan")
-        views = plan.sensor_tensor_views(env.scene["robot"], self.tensor_sensor_names).values
-        state = views["object"]
+        names = self._resolve_names(edge, mesh_name, edge_vertex)
+        if names != self._sensor_names:
+            raise ValueError(
+                "GraspReward call parameters must match the configured reward params; "
+                f"configured {self._sensor_names}, called {names}"
+            )
+        views = plan.sensor_tensor_views(env.scene["robot"], names).values
+        state = views[f"deformable:{mesh_name}"]
         reward, success = grasp_score(
             state,
-            views["edge"] if edge else state[:, :3],
+            views[f"vertex:{mesh_name}:{edge_vertex}"] if edge else state[:, :3],
             views["first"],
             views["second"],
             radius,
             height,
         )
         return success.float() if self.report_success else reward
+
+    @staticmethod
+    def _resolve_names(edge: bool, mesh_name: str, edge_vertex: int) -> tuple[str, ...]:
+        if not isinstance(mesh_name, str) or not mesh_name or ":" in mesh_name:
+            raise ValueError("GraspReward mesh_name must be a non-empty mesh name without ':'")
+        names = (f"deformable:{mesh_name}", "first", "second")
+        return (*names, f"vertex:{mesh_name}:{int(edge_vertex)}") if edge else names
 
 
 class GraspSuccess(GraspReward):

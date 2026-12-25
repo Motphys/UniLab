@@ -13,7 +13,8 @@ env:
   # Refresh contact constraints often enough to keep the resting ball stable.
   enjade_sweeps: 8
   enjade_solver_inner: 5
+  # The ball summary is served by the backend-neutral `deformable:ball`
+  # derived sensor; only the fingertips need EnJade link sensors here.
   enjade_sensors:
-    object: {kind: deformable, object: ball}
     first: {kind: position, link: right_finger1_tip_link}
     second: {kind: position, link: right_finger3_tip_link}

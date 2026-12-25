@@ -62,7 +62,8 @@ env:
           params: {action_name: joints}
         object:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: object, entity_name: robot}
+          # Backend-neutral derived sensor: 12-value nodal summary of the mesh.
+          params: {sensor_name: "deformable:ball", entity_name: robot}
         first:
           func: unilab.envs.mdp.builtin_sensor
           params: {sensor_name: first, entity_name: robot}
@@ -96,7 +97,7 @@ env:
     success:
       func: unilab.tasks.manipulation.deformable_grasp.GraspSuccess
       reduce: last
-      params: &goal {radius: 0.032, height: 0.04}
+      params: &goal {mesh_name: ball, radius: 0.032, height: 0.04}
 
 reward:
   grasp:

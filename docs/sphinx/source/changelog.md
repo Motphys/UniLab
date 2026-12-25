@@ -27,6 +27,15 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Changed / 变更
 
+- `FrankaGraspCloth` and `WujiGraspBall` now read the cloth and ball through
+  the backend-neutral `deformable:<mesh>` and `vertex:<mesh>:<i>` derived named
+  sensors served by every coupled UniSim adapter, so the deformable observation
+  path no longer depends on EnJade-private sensor kinds. Only the fingertip
+  offsets still use EnJade link sensors.
+  `FrankaGraspCloth` 和 `WujiGraspBall` 改为通过所有 UniSim 刚柔耦合适配器提供的
+  `deformable:<mesh>` / `vertex:<mesh>:<i>` 派生命名传感器读取布料和球，
+  软体观测路径不再依赖 EnJade 私有传感器类型；仅指尖偏移仍使用 EnJade 连杆传感器。
+
 - EnJade training now terminates only the affected rows on recoverable simulation
   errors. These rows receive zero reward and report `simulation_error` and
   `failed_frame` in step info. Fatal errors still stop the run.

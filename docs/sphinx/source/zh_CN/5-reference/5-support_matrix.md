@@ -10,7 +10,7 @@
 
 ## Backend 选择规则
 
-下表对应已发布的依赖。配套开发版另支持 EnJade 的 FEM 布料和四面体球任务，以及 Newton、Isaac Sim 和 libuipc 的四面体 `soft_gripper_lift` 任务。参见 {doc}`../4-developer_guide/4-contributing`。
+下表对应已发布的依赖。配套开发版另支持 EnJade 的 FEM 布料和四面体球任务，以及 Newton、Isaac Sim 和 libuipc 的四面体 `soft_gripper_lift` 任务，均通过后端无关的派生软体传感器读取。UniLab 1.8.0 未将 Genesis 注册为训练后端，因此配套 UniSim 的 Genesis FEM 配置在该接入恢复前没有 UniLab 任务入口。参见 {doc}`../4-developer_guide/4-contributing`。
 
 - 当前 tensor-only Manager runtime 支持 `mujoco`、`mjwarp`、`genesis`、
   `newton`、`motrix`、scoped Drake owner，以及下方显式 external-worker

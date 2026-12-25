@@ -7,7 +7,7 @@ support beyond the evidence grade shown below.
 
 ## Backend Selection Rules
 
-The tables cover the published dependency set. The paired development build additionally supports FEM cloth and tetrahedral ball tasks on EnJade, and tetrahedral `soft_gripper_lift` on Newton, Isaac Sim and libuipc. See {doc}`../4-developer_guide/4-contributing`.
+The tables cover the published dependency set. The paired development build additionally supports FEM cloth and tetrahedral ball tasks on EnJade, and tetrahedral `soft_gripper_lift` on Newton, Isaac Sim and libuipc, all through the backend-neutral derived deformable sensors. UniLab 1.8.0 does not register Genesis as a training backend, so the paired UniSim Genesis FEM profile has no UniLab task entry until that wiring is restored. See {doc}`../4-developer_guide/4-contributing`.
 
 - The tensor-only Manager runtime supports `mujoco`, `mjwarp`, `genesis`,
   `newton`, `motrix`, the scoped Drake owner, and the explicit external-worker

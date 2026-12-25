@@ -12,8 +12,9 @@ training:
 env:
   enjade_sweeps: 20
   enjade_solver_inner: 5
+  # The cloth summary and edge node are served by the backend-neutral
+  # `deformable:cloth` / `vertex:cloth:2` derived sensors; only the fingertip
+  # offsets need EnJade link sensors here.
   enjade_sensors:
-    object: {kind: deformable, object: cloth}
-    edge: {kind: vertex_position, object: cloth, vertex: 2}
     first: {kind: position, link: panda_leftfinger, offset: [0, 0, 0.045]}
     second: {kind: position, link: panda_rightfinger, offset: [0, 0, 0.045]}
