@@ -809,12 +809,15 @@ class ManagerBasedRlEnv(TorchEnv):
             next_obs_groups["critic"] = next_obs_critic
 
         reward = self.reward_buf
-        terminated = self.reset_terminated
-        truncated = self.reset_time_outs
-        done = self.reset_buf
-        self.termination_manager._terminated_buf = terminated
-        self.termination_manager._truncated_buf = truncated
-        self.termination_manager._dones_buf = done
+        # Keep rollout_buffers.{terminated, truncated, done} distinct from
+        # env.{reset_terminated, reset_time_outs, reset_buf}: the latter are
+        # pending-reset flags cleared in place by _reset() (including during
+        # autoreset so subsequent explicit resets do not re-count episodes in
+        # curriculum terms), whereas rollout_buffers must preserve the completed
+        # transition's done flags across autoreset for ColocatedOffPolicyRunner.
+        terminated = torch.zeros((num_envs,), dtype=torch.bool, device=device)
+        truncated = torch.zeros((num_envs,), dtype=torch.bool, device=device)
+        done = torch.zeros((num_envs,), dtype=torch.bool, device=device)
 
         finite_ok = torch.ones((1,), dtype=torch.bool, device=device)
         return RolloutTensorBuffers(
@@ -2626,6 +2629,9 @@ class ManagerBasedRlEnv(TorchEnv):
                     buf.next_obs_critic,
                     out=buf.next_obs_critic,
                 )
+            buf.terminated.masked_fill_(reset_mask, False)
+            buf.truncated.masked_fill_(reset_mask, False)
+            buf.done.masked_fill_(reset_mask, False)
             buf.finite_ok.fill_(True)
         if self.obs_buf is not self._state.obs:
             for name, values in mapped_obs.items():

@@ -49,10 +49,11 @@ def _suspend_gc() -> Iterator[None]:
 def allocate_rollout_buffers(env: ManagerBasedRlEnv) -> RolloutTensorBuffers:
     """Allocate persistent fixed-address ``RolloutTensorBuffers`` for ``env``.
 
-    Scalar transition outputs (``reward``, ``terminated``, ``truncated``,
-    ``done``) alias ``env``'s persistent full-width carriers directly so
-    compiled kernels update both the rollout contract and manager carriers in
-    a single store with zero extra ``copy_`` kernels.
+    ``reward`` aliases ``env.reward_buf`` directly, while ``terminated``,
+    ``truncated``, and ``done`` are dedicated fixed-address tensors distinct
+    from ``env.{reset_terminated, reset_time_outs, reset_buf}`` so autoreset
+    clearing pending-reset flags never overwrites the completed transition's
+    done outputs.
     """
     device = env.device
     num_envs = env.num_envs
@@ -78,15 +79,10 @@ def allocate_rollout_buffers(env: ManagerBasedRlEnv) -> RolloutTensorBuffers:
         obs_groups["critic"] = obs_critic
         next_obs_groups["critic"] = next_obs_critic
 
-    # Alias env's fixed-address carriers directly to avoid redundant copies
     reward = env.reward_buf
-    terminated = env.reset_terminated
-    truncated = env.reset_time_outs
-    done = env.reset_buf
-    # Keep TerminationManager buffers aliased to the same fixed-address carriers
-    env.termination_manager._terminated_buf = terminated
-    env.termination_manager._truncated_buf = truncated
-    env.termination_manager._dones_buf = done
+    terminated = torch.zeros((num_envs,), dtype=torch.bool, device=device)
+    truncated = torch.zeros((num_envs,), dtype=torch.bool, device=device)
+    done = torch.zeros((num_envs,), dtype=torch.bool, device=device)
 
     finite_ok = torch.ones((1,), dtype=torch.bool, device=device)
     return RolloutTensorBuffers(
@@ -602,6 +598,15 @@ class CompiledTaskRuntime:
                 env.observation_manager.reset(selection)
             if reset_owner is not None:
                 cast(Any, reset_owner).reset_committed(selection)
+
+        # Clear pending-reset flags after curriculum/reset consumption while
+        # preserving buf.{terminated, truncated, done} for the completed step.
+        if env.reset_buf.data_ptr() != buf.done.data_ptr():
+            env.reset_buf.masked_fill_(reset_mask, False)
+        if env.reset_terminated.data_ptr() != buf.terminated.data_ptr():
+            env.reset_terminated.masked_fill_(reset_mask, False)
+        if env.reset_time_outs.data_ptr() != buf.truncated.data_ptr():
+            env.reset_time_outs.masked_fill_(reset_mask, False)
 
         # Publish post-reset state views and run early-exit masked obs refresh (~95.5% skip!)
         self._publish_reads()
