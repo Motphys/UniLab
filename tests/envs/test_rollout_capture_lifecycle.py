@@ -30,6 +30,18 @@ class _FakeCapture:
             transition()
 
 
+class _FakeReadPlan:
+    def __init__(self) -> None:
+        self.bound_captures: list[Any] = []
+        self.closed = False
+
+    def bind_graph_capture(self, capture: Any) -> None:
+        self.bound_captures.append(capture)
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class _FakeBackend:
     backend_type = "fake"
 
@@ -37,6 +49,8 @@ class _FakeBackend:
         self._capture = capture
         self._caps = caps
         self.scope_modes: list[str] = []
+        self.captures_created: list[_FakeCapture] = []
+        self.cleanup_order: list[str] = []
 
     def get_tensor_capabilities(self) -> Any:
         return self._caps
@@ -45,12 +59,17 @@ class _FakeBackend:
         self, stream: Any, *, capture_error_mode: str = "global"
     ) -> Iterator[_FakeCapture]:
         self.scope_modes.append(capture_error_mode)
+        capture = self._capture if not self.captures_created else _FakeCapture()
+        self.captures_created.append(capture)
 
         @contextmanager
         def _cm() -> Iterator[_FakeCapture]:
-            yield self._capture
+            yield capture
 
         return _cm()
+
+    def cleanup_scene_assets(self) -> None:
+        self.cleanup_order.append("backend.cleanup_scene_assets")
 
 
 def _shell(
@@ -65,10 +84,13 @@ def _shell(
     env._compiled_runtime = None
     env._step_in_place_graph_capture = True
     env._external_rollout_capture = None
+    env._external_rollout_captures = []
     env._backend = _FakeBackend(capture, caps)
-    env.recorder_manager = SimpleNamespace(active_terms=recorder_terms)
+    env.observation_manager = SimpleNamespace(close=lambda: None)  # type: ignore[assignment]
+    env.recorder_manager = SimpleNamespace(active_terms=recorder_terms, close=lambda: None)
     env._active_graph_capture = None
-    env.scene = SimpleNamespace(read_plan=None)  # type: ignore[assignment]
+    env._defer_finite_validation = False
+    env.scene = SimpleNamespace(read_plan=_FakeReadPlan())  # type: ignore[assignment]
     env._device = torch.device("cuda", 0)
     env.step_counter = 10
     env.common_step_counter = 10
@@ -123,7 +145,9 @@ def test_non_compiled_bind_and_replay_run_recorded_host_transitions_and_sync_cou
             gc.enable() if gc_was_enabled else gc.disable()
 
     assert backend.scope_modes == ["thread_local"]
+    assert env.scene.read_plan.bound_captures == [capture, None]  # type: ignore[union-attr]
     assert ran == [1]
+    counter_ptr = env._step_counter_tensor.data_ptr()
     env.on_graph_replay()
     assert capture.replay_calls == 1
     assert ran == [1, 1]
@@ -131,9 +155,80 @@ def test_non_compiled_bind_and_replay_run_recorded_host_transitions_and_sync_cou
     assert env.common_step_counter == 11
     assert env._sim_step_counter == 44
     assert int(env._step_counter_tensor.item()) == 11
+    assert env._step_counter_tensor.data_ptr() == counter_ptr
 
     env.on_graph_replay()
     assert capture.replay_calls == 2
     assert ran == [1, 1, 1]
     assert env.step_counter == 12
     assert int(env._step_counter_tensor.item()) == 12
+
+
+def test_bind_step_capture_failure_restores_state_and_drops_failed_capture() -> None:
+    env = _shell()
+    backend = env._backend
+    assert isinstance(backend, _FakeBackend)
+    ran: list[int] = []
+
+    gc_was_enabled = gc.isenabled()
+    try:
+        gc.enable()
+        stream = torch.empty(0, device="meta")
+        with pytest.raises(RuntimeError, match="capture boom"):
+            with env.bind_step_capture(stream):  # type: ignore[arg-type]
+                env.record_host_transition("partial", lambda: ran.append(1))
+                raise RuntimeError("capture boom")
+        assert env._active_graph_capture is None
+        assert env._external_rollout_capture is None
+        assert env._external_rollout_captures == []
+        assert gc.isenabled() is True
+    finally:
+        if gc.isenabled() != gc_was_enabled:
+            gc.enable() if gc_was_enabled else gc.disable()
+
+    assert env.scene.read_plan.bound_captures == [backend._capture, None]  # type: ignore[union-attr]
+    # Failed capture must not replay partial host transitions on subsequent replay calls.
+    env.on_graph_replay()
+    assert ran == [1]
+    assert backend._capture.replay_calls == 0
+
+
+def test_multiple_captures_retained_until_close_releases_before_backend_cleanup() -> None:
+    env = _shell()
+    backend = env._backend
+    assert isinstance(backend, _FakeBackend)
+    stream = torch.empty(0, device="meta")
+
+    with env.bind_step_capture(stream):  # type: ignore[arg-type]
+        pass
+    with env.bind_step_capture(stream):  # type: ignore[arg-type]
+        pass
+
+    assert len(backend.captures_created) == 2
+    assert env._external_rollout_captures == backend.captures_created
+    assert env._external_rollout_capture is backend.captures_created[-1]
+
+    seen_during_cleanup: list[tuple[Any, int]] = []
+    orig_cleanup = backend.cleanup_scene_assets
+
+    def _spy_cleanup() -> None:
+        seen_during_cleanup.append(
+            (env._external_rollout_capture, len(env._external_rollout_captures))
+        )
+        orig_cleanup()
+
+    backend.cleanup_scene_assets = _spy_cleanup  # type: ignore[method-assign]
+    env.close()
+
+    assert seen_during_cleanup == [(None, 0)]
+    assert env._external_rollout_capture is None
+    assert env._external_rollout_captures == []
+    assert env.scene.read_plan is None
+
+
+def test_opt_in_without_step_in_place_override_fails_closed_during_capture() -> None:
+    env = _shell()
+    stream = torch.empty(0, device="meta")
+    with pytest.raises(NotImplementedError, match="_step_in_place_graph_capture.*step_in_place"):
+        with env.bind_step_capture(stream):  # type: ignore[arg-type]
+            env.step_in_place()

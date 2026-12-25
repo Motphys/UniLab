@@ -609,6 +609,7 @@ class ManagerBasedRlEnv(TorchEnv):
     # step counters are handled by bind_step_capture() and on_graph_replay().
     _step_in_place_graph_capture: bool = False
     _external_rollout_capture: ExternalGraphCapture | None = None
+    _external_rollout_captures: list[ExternalGraphCapture]
 
     is_vector_env = True
     _cfg: ManagerBasedRlEnvCfg
@@ -756,6 +757,8 @@ class ManagerBasedRlEnv(TorchEnv):
             self.command_manager.bind_read_phase()
             self._validate_manager_tensor_runtime()
             self._rollout_buffers: RolloutTensorBuffers = self._allocate_rollout_buffers()
+            self._external_rollout_capture = None
+            self._external_rollout_captures = []
             self._compiled_runtime: CompiledTaskRuntime | None = None
             if cfg.compile.mode != "eager":
                 from unilab.compiler.runtime import CompiledTaskRuntime
@@ -1848,16 +1851,26 @@ class ManagerBasedRlEnv(TorchEnv):
         # record_host_transition() record callbacks instead of running them now.
         gc_enabled = gc.isenabled()
         gc.disable()
+        previous_capture = self._active_graph_capture
         try:
             with self._backend.torch_graph_capture_scope(
                 stream, capture_error_mode="thread_local"
             ) as capture:
-                self._external_rollout_capture = capture
                 self._bind_graph_capture(capture)
                 try:
                     yield
+                except BaseException:
+                    self._external_rollout_capture = None
+                    raise
+                else:
+                    self._external_rollout_capture = capture
+                    captures = getattr(self, "_external_rollout_captures", None)
+                    if captures is None:
+                        captures = []
+                        self._external_rollout_captures = captures
+                    captures.append(capture)
                 finally:
-                    self._bind_graph_capture(None)
+                    self._bind_graph_capture(previous_capture)
         finally:
             if gc_enabled:
                 gc.enable()
@@ -1892,6 +1905,14 @@ class ManagerBasedRlEnv(TorchEnv):
                 self._compiled_runtime.reset_in_place()
             self._compiled_runtime.step_in_place()
             return
+        if self._step_in_place_graph_capture and (
+            self._active_graph_capture is not None
+            or (self.device.type == "cuda" and torch.cuda.is_current_stream_capturing())
+        ):
+            raise NotImplementedError(
+                f"{type(self).__name__} enabled _step_in_place_graph_capture without "
+                "overriding step_in_place() with a CUDA-graph-capturable implementation"
+            )
         # Eager Tier 0 fallback populating RolloutTensorBuffers in place
         buf = self._rollout_buffers
         state = self.step(buf.action)
@@ -2654,6 +2675,10 @@ class ManagerBasedRlEnv(TorchEnv):
     def close(self) -> None:
         if self._compiled_runtime is not None:
             self._compiled_runtime.release_graphs()
+        self._external_rollout_capture = None
+        captures = getattr(self, "_external_rollout_captures", None)
+        if captures is not None:
+            captures.clear()
         self.observation_manager.close()
         read_plan = self.scene.read_plan
         if read_plan is not None:
