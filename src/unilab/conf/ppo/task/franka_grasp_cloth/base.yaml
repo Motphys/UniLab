@@ -68,7 +68,7 @@ env:
           - robot/joint7
           - robot/finger_joint1
           - robot/finger_joint2
-        site_names: [robot/left_tip, robot/right_tip]
+        body_names: [robot/left_finger, robot/right_finger]
     # The cloth EnJade's prepared scene used: 19 nodes per side over a
     # 0.1665 m square, resting just above the floor in front of the hand.
     deformable_meshes:
