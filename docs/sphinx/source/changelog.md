@@ -17,13 +17,28 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
-- Rebind FlashSAC whole-cycle device LR buffers and `FusedAdamRenormPolyak`
-  fused-step caches after optimizer replacement instead of raising `KeyError`
-  on `id(optimizer)` or executing a stale optimizer's kernel tables; skip
-  cache refresh during CUDA graph capture. 优化器被替换后重新绑定 FlashSAC
-  整周期设备端 LR 缓冲与 `FusedAdamRenormPolyak` 融合步缓存，避免按
-  `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器的 kernel 表；在
-  CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
+- Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
+  `ManagerBasedRlEnv`: pass `capture_error_mode="thread_local"` to the backend
+  scope, bind `_active_graph_capture` so `record_host_transition()` records
+  callbacks, and replay them while syncing `step_counter_tensor` in
+  `on_graph_replay()`. Add the protected `_step_in_place_graph_capture` opt-in
+  for subclasses supplying their own fixed-shape `step_in_place()`. 修复
+  `ManagerBasedRlEnv` 非 `CompiledTaskRuntime` 分支的外部图捕获生命周期：向
+  backend scope 传入 `capture_error_mode="thread_local"`，绑定
+  `_active_graph_capture` 使 `record_host_transition()` 记录回调，并在
+  `on_graph_replay()` 中重放这些回调、同步 `step_counter_tensor`；同时新增受保护
+  的 `_step_in_place_graph_capture` 子类开关。 ([#2769](https://github.com/Motphys/UniLab/issues/2769))
+- Rebind FlashSAC whole-cycle device LR buffers, `RowRenormalizer`,
+  `TableLerp` Polyak tables, and `FusedAdamRenormPolyak` fused-step caches
+  independently per optimizer after optimizer replacement (pruning stale keys,
+  invalidating stale captured graphs, and materializing empty capturable
+  optimizer state before capture) instead of raising `KeyError` on
+  `id(optimizer)` or executing stale parameter/optimizer kernel tables; skip
+  cache refresh during CUDA graph capture. 优化器被替换后按优化器独立重新绑定
+  FlashSAC 整周期设备端 LR 缓冲、`RowRenormalizer`、`TableLerp` Polyak 表与
+  `FusedAdamRenormPolyak` 融合步缓存（清理过期键、失效旧图并在捕获前物化空优化器
+  状态），避免按 `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器/旧参数地址的
+  kernel 表；在 CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
 
 ## 1.8.0 (2026-12-25)
 
