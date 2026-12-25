@@ -43,7 +43,7 @@ from unilab.base.config_overrides import (
 )
 from unilab.base.contracts.env import EnvAlgoCapabilities
 from unilab.base.contracts.observations import ImageTermLayout
-from unilab.base.contracts.rollout import RolloutTensorBuffers
+from unilab.base.contracts.rollout import CompiledStepRuntime, RolloutTensorBuffers
 from unilab.base.cpu_runtime import apply_cpu_confinement
 from unilab.base.entity import (
     EntityCfg,
@@ -67,9 +67,6 @@ from unilab.base.variants import (
     require_fixed_variant_support,
 )
 from unilab.compiler.config import CompileCfg
-
-if TYPE_CHECKING:
-    from unilab.compiler.runtime import CompiledTaskRuntime
 from unilab.dtype_config import get_global_dtype
 from unilab.envs import mdp
 from unilab.managers import (
@@ -759,13 +756,21 @@ class ManagerBasedRlEnv(TorchEnv):
             self._rollout_buffers: RolloutTensorBuffers = self._allocate_rollout_buffers()
             self._external_rollout_capture = None
             self._external_rollout_captures = []
-            self._compiled_runtime: CompiledTaskRuntime | None = None
+            self._compiled_runtime: CompiledStepRuntime | None = None
             if cfg.compile.mode != "eager":
-                from unilab.compiler.runtime import CompiledTaskRuntime
-
-                self._compiled_runtime = CompiledTaskRuntime(
-                    self, cfg.compile, self._rollout_buffers
-                )
+                runtime = self._build_compiled_runtime(cfg.compile, self._rollout_buffers)
+                if runtime is not None:
+                    if not isinstance(runtime, CompiledStepRuntime):
+                        raise TypeError(
+                            f"{type(self).__name__}._build_compiled_runtime() must return a "
+                            f"CompiledStepRuntime or None; got {type(runtime).__name__}"
+                        )
+                    if runtime.rollout_buffers is not self._rollout_buffers:
+                        raise ValueError(
+                            f"{type(self).__name__}._build_compiled_runtime() must bind the "
+                            "RolloutTensorBuffers allocated by ManagerBasedRlEnv"
+                        )
+                self._compiled_runtime = runtime
             self._compiled_step_state: TorchEnvState | None = None
             self._compiled_completion_seq: int = 0
             self._compiled_completion_producer_id: str = (
@@ -1789,9 +1794,34 @@ class ManagerBasedRlEnv(TorchEnv):
             self.obs_buf = self._working_state.obs
         return state
 
+    def _build_compiled_runtime(
+        self,
+        compile_cfg: CompileCfg,
+        rollout_buffers: RolloutTensorBuffers,
+    ) -> CompiledStepRuntime | None:
+        """Protected subclass hook constructing the compiled step runtime.
+
+        Invoked during ``__init__`` after ``self._rollout_buffers`` is allocated
+        whenever ``compile_cfg.mode != "eager"``. The default builds UniLab's
+        built-in single-entity :class:`~unilab.compiler.runtime.CompiledTaskRuntime`
+        for ``"inductor"``, ``"triton"``, ``"warp"``, and ``"agent_cuda"`` (and
+        fails closed on ``"custom"``).
+
+        Subclasses (such as multi-entity tasks that ``trace_task_ir`` does not
+        lower) may override this hook to construct and return a task-owned
+        :class:`~unilab.base.contracts.rollout.CompiledStepRuntime` bound to
+        ``rollout_buffers``, or return ``None`` to stay on the eager / subclass
+        ``step_in_place()`` lifecycle. Returning an object that does not satisfy
+        :class:`CompiledStepRuntime` or does not bind ``rollout_buffers`` fails
+        closed during construction.
+        """
+        from unilab.compiler.runtime import CompiledTaskRuntime
+
+        return CompiledTaskRuntime(self, compile_cfg, rollout_buffers)
+
     @property
-    def compiled_runtime(self) -> CompiledTaskRuntime | None:
-        """Return the active compiled MDP runtime, or ``None`` in eager mode."""
+    def compiled_runtime(self) -> CompiledStepRuntime | None:
+        """Return the active compiled step runtime, or ``None`` in eager mode."""
         return self._compiled_runtime
 
     @property
@@ -1799,12 +1829,9 @@ class ManagerBasedRlEnv(TorchEnv):
         """Return persistent fixed-address ``RolloutTensorBuffers`` for in-place rollout."""
         return self._rollout_buffers
 
-    @property
-    def supports_device_graph_capture(self) -> bool:
-        """Whether ``step_in_place()`` can be captured into an external CUDA graph."""
-        if self._compiled_runtime is not None:
-            return self._compiled_runtime.supports_device_graph_capture
-        if not self._step_in_place_graph_capture or self.device.type != "cuda":
+    def _supports_external_step_capture(self) -> bool:
+        """Protected hook checking whether this env's backend/device can capture ``step_in_place()``."""
+        if self.device.type != "cuda":
             return False
         recorder_manager = getattr(self, "recorder_manager", None)
         if recorder_manager is not None and bool(getattr(recorder_manager, "active_terms", ())):
@@ -1814,17 +1841,21 @@ class ManagerBasedRlEnv(TorchEnv):
             getattr(caps, "external_graph_capture", False)
         )
 
+    @property
+    def supports_device_graph_capture(self) -> bool:
+        """Whether ``step_in_place()`` can be captured into an external CUDA graph."""
+        if self._compiled_runtime is not None:
+            return self._compiled_runtime.supports_device_graph_capture
+        return self._step_in_place_graph_capture and self._supports_external_step_capture()
+
     def graph_generators(self) -> tuple[torch.Generator, ...]:
         """Return CUDA random generators that must be registered before CUDA graph capture."""
         if self._compiled_runtime is not None:
             return self._compiled_runtime.graph_generators()
         return tuple(self._graph_generators())
 
-    def on_graph_replay(self) -> None:
-        """Replay capture-time host transitions and advance host counters after a graph replay."""
-        if self._compiled_runtime is not None:
-            self._compiled_runtime.on_graph_replay()
-            return
+    def _replay_external_rollout_capture(self) -> None:
+        """Protected hook replaying recorded host transitions and advancing counters after graph replay."""
         capture = self._external_rollout_capture
         if capture is not None:
             capture.replay_host_transitions()
@@ -1832,6 +1863,20 @@ class ManagerBasedRlEnv(TorchEnv):
         self.common_step_counter += 1
         self._sim_step_counter += self._cfg.sim_substeps
         self._step_counter_tensor.fill_(self.step_counter)
+
+    def _release_external_rollout_captures(self) -> None:
+        """Protected hook releasing retained external graph capture handles."""
+        self._external_rollout_capture = None
+        captures = getattr(self, "_external_rollout_captures", None)
+        if captures is not None:
+            captures.clear()
+
+    def on_graph_replay(self) -> None:
+        """Replay capture-time host transitions and advance host counters after a graph replay."""
+        if self._compiled_runtime is not None:
+            self._compiled_runtime.on_graph_replay()
+            return
+        self._replay_external_rollout_capture()
 
     def bind_step_capture(self, stream: torch.cuda.Stream) -> AbstractContextManager[None]:
         """Bind backend & scene stream state for whole-step CUDA graph capture."""
@@ -1957,13 +2002,13 @@ class ManagerBasedRlEnv(TorchEnv):
             buf.action.copy_(actions)
             self._compiled_runtime.step_with_standalone_graph()
             if self._compiled_step_state is None:
-                assert self._state is not None
+                state_info = self._state.info if self._state is not None else self.extras
                 self._compiled_step_state = TorchEnvState(
                     obs=buf.obs_groups,
                     reward=buf.reward,
                     terminated=buf.terminated,
                     truncated=buf.truncated,
-                    info=self._state.info,
+                    info=state_info,
                     final_observation=buf.next_obs_groups,
                 )
             self._publish_reward_components(self._compiled_step_state)
@@ -2675,10 +2720,7 @@ class ManagerBasedRlEnv(TorchEnv):
     def close(self) -> None:
         if self._compiled_runtime is not None:
             self._compiled_runtime.release_graphs()
-        self._external_rollout_capture = None
-        captures = getattr(self, "_external_rollout_captures", None)
-        if captures is not None:
-            captures.clear()
+        self._release_external_rollout_captures()
         self.observation_manager.close()
         read_plan = self.scene.read_plan
         if read_plan is not None:

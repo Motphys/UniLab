@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from unilab.compiler.runtime import CompiledTaskRuntime
+
 if TYPE_CHECKING:
     from unilab.envs.manager_based_rl_env import ManagerBasedRlEnv
 
@@ -145,8 +147,8 @@ def _sync_env_initial_state(dst: ManagerBasedRlEnv, src: ManagerBasedRlEnv) -> N
             if ct is not None and hasattr(ct, "post_compute"):
                 ct.post_compute()
 
-    # Sync compiled rollout buffers on dst if compiled
-    if dst.compiled_runtime is not None:
+    # Sync compiled rollout buffers on dst if backed by CompiledTaskRuntime
+    if isinstance(dst.compiled_runtime, CompiledTaskRuntime):
         rt = dst.compiled_runtime
         rt._publish_reads()
         rt.stage_backend.run_post_reset_refresh(rt.rollout_buffers, dst._all_env_reset_mask)
@@ -252,7 +254,9 @@ def verify_compiled_vs_reference(
                     float((cmp_v["qpos"] - ref_v["qpos"]).abs().max().item()),
                     float((cmp_v["qvel"] - ref_v["qvel"]).abs().max().item()),
                 )
-                if phys_drift > 1.0e-4 and compiled_env.compiled_runtime is not None:
+                if phys_drift > 1.0e-4 and isinstance(
+                    compiled_env.compiled_runtime, CompiledTaskRuntime
+                ):
                     all_mask = torch.ones(
                         (compiled_env.num_envs,), dtype=torch.bool, device=compiled_env.device
                     )
@@ -357,7 +361,7 @@ def verify_compiled_vs_reference(
                 bad_action = torch.zeros(act_shape, dtype=torch.float32, device=compiled_env.device)
                 bad_action[0, 0] = float("nan")
                 compiled_env.rollout_buffers.action.copy_(bad_action)
-                if compiled_env.compiled_runtime is not None:
+                if isinstance(compiled_env.compiled_runtime, CompiledTaskRuntime):
                     compiled_env.compiled_runtime.stage_backend.run_pre_step_action(
                         compiled_env.rollout_buffers
                     )
@@ -372,8 +376,10 @@ def verify_compiled_vs_reference(
 
     mode = (
         compiled_env.compiled_runtime.stage_backend.backend_name
-        if compiled_env.compiled_runtime is not None
-        else "eager"
+        if isinstance(compiled_env.compiled_runtime, CompiledTaskRuntime)
+        else (
+            compiled_env._cfg.compile.mode if compiled_env.compiled_runtime is not None else "eager"
+        )
     )
     passed = (
         max_obs_actor <= atol
@@ -407,10 +413,13 @@ def verify_capture(
     atol: float = 1.0e-4,
 ) -> CaptureVerificationReport:
     """Verify CUDA-graph capture & replay stability and fixed buffer addresses."""
+    task_runtime = (
+        env.compiled_runtime if isinstance(env.compiled_runtime, CompiledTaskRuntime) else None
+    )
     mode = (
-        env.compiled_runtime.stage_backend.backend_name
-        if env.compiled_runtime is not None
-        else "eager"
+        task_runtime.stage_backend.backend_name
+        if task_runtime is not None
+        else (env._cfg.compile.mode if env.compiled_runtime is not None else "eager")
     )
     if not env.supports_device_graph_capture:
         return CaptureVerificationReport(
@@ -446,12 +455,11 @@ def verify_capture(
     saved_pact = env.action_manager._prev_action.clone()
     saved_ppact = env.action_manager._prev_prev_action.clone()
     saved_prng = (
-        env.compiled_runtime.bindings.prng_step_counter.clone()
-        if env.compiled_runtime is not None
-        and env.compiled_runtime.bindings.prng_step_counter is not None
+        task_runtime.bindings.prng_step_counter.clone()
+        if task_runtime is not None and task_runtime.bindings.prng_step_counter is not None
         else None
     )
-    mc = env.compiled_runtime.bindings.motion_cmd if env.compiled_runtime is not None else None
+    mc = task_runtime.bindings.motion_cmd if task_runtime is not None else None
     saved_mc_frames = mc.time_steps.clone() if mc is not None else None
     saved_mc_clip = mc.current_clip_end_frames.clone() if mc is not None else None
     saved_mc_sampler_frames = (
@@ -467,9 +475,7 @@ def verify_capture(
     saved_step_counter = env.step_counter
     saved_common_step_counter = env.common_step_counter
     saved_sim_step_counter = env._sim_step_counter
-    gait_ctx = (
-        env.compiled_runtime.bindings.gait_context if env.compiled_runtime is not None else None
-    )
+    gait_ctx = task_runtime.bindings.gait_context if task_runtime is not None else None
     saved_gait = gait_ctx.phase.clone() if gait_ctx is not None else None
     saved_gait_ctr = gait_ctx.last_counter if gait_ctx is not None else None
     saved_air_times = [
@@ -491,9 +497,9 @@ def verify_capture(
         env.action_manager._action.copy_(saved_act)
         env.action_manager._prev_action.copy_(saved_pact)
         env.action_manager._prev_prev_action.copy_(saved_ppact)
-        if saved_prng is not None and env.compiled_runtime is not None:
-            assert env.compiled_runtime.bindings.prng_step_counter is not None
-            env.compiled_runtime.bindings.prng_step_counter.copy_(saved_prng)
+        if saved_prng is not None and task_runtime is not None:
+            assert task_runtime.bindings.prng_step_counter is not None
+            task_runtime.bindings.prng_step_counter.copy_(saved_prng)
         if mc is not None and saved_mc_frames is not None and saved_mc_clip is not None:
             mc.time_steps.copy_(saved_mc_frames)
             mc.current_clip_end_frames.copy_(saved_mc_clip)
@@ -502,9 +508,9 @@ def verify_capture(
             if saved_mc_sampler_clip is not None:
                 mc.tensor_sampler.current_clip_end_frames.copy_(saved_mc_sampler_clip)
             mc._refresh_motion_torch()
-            if env.compiled_runtime is not None:
-                env.compiled_runtime._publish_reads()
-                env.compiled_runtime.stage_backend.run_post_reset_refresh(buf, all_mask)
+            if task_runtime is not None:
+                task_runtime._publish_reads()
+                task_runtime.stage_backend.run_post_reset_refresh(buf, all_mask)
         if gait_ctx is not None and saved_gait is not None:
             gait_ctx.phase.copy_(saved_gait)
             gait_ctx.last_counter = saved_gait_ctr
