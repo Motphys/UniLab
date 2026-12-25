@@ -45,6 +45,22 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
 
 ### Fixed / 修复
 
+- Decouple `RolloutTensorBuffers.{terminated, truncated, done}` from
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` (and stop
+  rebinding `TerminationManager._*_buf` in `_allocate_rollout_buffers()` /
+  `allocate_rollout_buffers()`): autoreset now clears pending-reset flags on
+  `env.reset_*` (preserving curriculum semantics on subsequent explicit resets)
+  without wiping `rollout_buffers.{terminated, truncated, done}` for custom
+  `CompiledStepRuntime` implementations calling `_masked_autoreset_body()`,
+  while explicit resets clear both `env.reset_*` and `rollout_buffers` on reset
+  rows. 将 `RolloutTensorBuffers.{terminated, truncated, done}` 与
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` 解耦（并不再在
+  `_allocate_rollout_buffers()` / `allocate_rollout_buffers()` 中重绑
+  `TerminationManager._*_buf`）：autoreset 在清空 `env.reset_*` 待重置标志（保持后续显式
+  `reset()` 的课程学习语义）时不再静默清空自定义 `CompiledStepRuntime` 调用
+  `_masked_autoreset_body()` 后的 `rollout_buffers.{terminated, truncated, done}`，
+  而显式 `reset()` 仍会同步清空对应行的 `env.reset_*` 与 `rollout_buffers`。
+  ([#2776](https://github.com/Motphys/UniLab/issues/2776))
 - Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
   `ManagerBasedRlEnv`: pass `capture_error_mode="thread_local"` to the backend
   scope, bind `_active_graph_capture` so `record_host_transition()` records

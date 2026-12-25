@@ -505,3 +505,266 @@ def test_multi_entity_custom_runtime_colocated_dual_stream_mjwarp(tmp_path: Path
         runner.close()
 
     assert runtime.released is True
+
+
+def test_rollout_buffers_done_flags_decoupled_from_env_reset_buffers(tmp_path: Path) -> None:
+    """rollout_buffers.{terminated, truncated, done} must not alias env.reset_* or termination_manager."""
+    from unilab.compiler.runtime import allocate_rollout_buffers
+
+    env = make_manager_based_rl_env(
+        _build_multi_entity_cfg(tmp_path, compile_mode="eager"),
+        num_envs=2,
+        backend_type="mujoco",
+    )
+    try:
+        for buf in (env.rollout_buffers, allocate_rollout_buffers(env)):
+            assert buf.terminated.data_ptr() != env.reset_terminated.data_ptr()
+            assert buf.truncated.data_ptr() != env.reset_time_outs.data_ptr()
+            assert buf.done.data_ptr() != env.reset_buf.data_ptr()
+            assert buf.terminated.data_ptr() != env.termination_manager._terminated_buf.data_ptr()
+            assert buf.truncated.data_ptr() != env.termination_manager._truncated_buf.data_ptr()
+            assert buf.done.data_ptr() != env.termination_manager._dones_buf.data_ptr()
+    finally:
+        env.close()
+
+
+def test_custom_runtime_masked_autoreset_preserves_rollout_done_buffers(tmp_path: Path) -> None:
+    """Autoreset clears env.reset_* while preserving rollout_buffers.{terminated, truncated, done}."""
+    from unilab.base.reset_selection import ResetSelection, is_reset_selection
+
+    class _MaskedDriveAction(_SimpleDriveAction):
+        supports_reset_selection = True
+
+        def reset(self, env_ids: Any = None) -> None:
+            if env_ids is None:
+                self.values.zero_()
+            elif is_reset_selection(env_ids):
+                self.values.masked_fill_(env_ids.mask[:, None], 0.0)
+            else:
+                self.values[env_ids] = 0.0
+
+    @dataclass(kw_only=True)
+    class _MaskedDriveActionCfg(_SimpleDriveActionCfg):
+        def build(self, env: ManagerBasedRlEnv) -> _MaskedDriveAction:
+            return _MaskedDriveAction(self, env)
+
+    class _MaskedAutoresetCustomRuntime(_MultiEntityCustomRuntime):
+        def reset_in_place(self) -> None:
+            super().reset_in_place()
+            env = self._env
+            assert env._working_state is not None
+            buf = self._buffers
+            wstate = env._working_state.replace(
+                obs=buf.obs_groups,
+                reward=buf.reward,
+                terminated=buf.terminated,
+                truncated=buf.truncated,
+            )
+            env._working_state = wstate
+            env._state = wstate
+            env._final_observation_scratch = buf.next_obs_groups
+
+        def step_in_place(self) -> None:
+            env = self._env
+            buf = self._buffers
+            assert env._working_state is not None
+            env._state = env._working_state
+            buf.terminated.copy_(torch.tensor([True, False], device=self._device))
+            buf.truncated.copy_(torch.tensor([False, True], device=self._device))
+            torch.logical_or(buf.terminated, buf.truncated, out=buf.done)
+            env.reset_terminated.copy_(buf.terminated)
+            env.reset_time_outs.copy_(buf.truncated)
+            env.reset_buf.copy_(buf.done)
+            env._masked_autoreset_body()
+
+    class _MaskedAutoresetCustomEnv(ManagerBasedRlEnv):
+        def _build_compiled_runtime(
+            self,
+            compile_cfg: CompileCfg,
+            rollout_buffers: RolloutTensorBuffers,
+        ) -> CompiledStepRuntime | None:
+            if compile_cfg.mode == "custom":
+                return _MaskedAutoresetCustomRuntime(self, compile_cfg, rollout_buffers)
+            return super()._build_compiled_runtime(compile_cfg, rollout_buffers)
+
+    cfg = _build_multi_entity_cfg(tmp_path, compile_mode="custom")
+    cfg.actions = {"drive": _MaskedDriveActionCfg(entity_name="robot")}
+    cfg.events = {}
+    env = make_manager_based_rl_env(
+        cfg,
+        num_envs=2,
+        backend_type="mujoco",
+        env_cls=_MaskedAutoresetCustomEnv,
+    )
+    try:
+        env._persistent_step_buffers = True
+        env._reset_selection = ResetSelection(
+            mask=torch.zeros((2,), dtype=torch.bool, device=env.device),
+            row_ids=torch.arange(2, dtype=torch.int64, device=env.device),
+        )
+        env.reset_in_place()
+        env.step_in_place()
+
+        buf = env.rollout_buffers
+        assert buf.terminated.tolist() == [True, False]
+        assert buf.truncated.tolist() == [False, True]
+        assert buf.done.tolist() == [True, True]
+        assert env.reset_terminated.tolist() == [False, False]
+        assert env.reset_time_outs.tolist() == [False, False]
+        assert env.reset_buf.tolist() == [False, False]
+
+        # Explicit reset clears the selected row in rollout_buffers as well.
+        env.reset(torch.tensor([0], dtype=torch.int64, device=env.device))
+        assert buf.terminated.tolist() == [False, False]
+        assert buf.truncated.tolist() == [False, True]
+        assert buf.done.tolist() == [False, True]
+
+        env.reset(None)
+        assert buf.terminated.tolist() == [False, False]
+        assert buf.truncated.tolist() == [False, False]
+        assert buf.done.tolist() == [False, False]
+    finally:
+        env.close()
+
+
+def test_eager_step_in_place_preserves_rollout_done_without_polluting_reset_buf(
+    tmp_path: Path,
+) -> None:
+    """Eager Tier 0 step_in_place populates rollout_buffers.done while keeping env.reset_buf clear."""
+    from unilab.envs.mdp.terminations import time_out
+    from unilab.managers import TerminationTermCfg
+
+    cfg = _build_multi_entity_cfg(tmp_path, compile_mode="eager")
+    cfg.max_episode_seconds = cfg.ctrl_dt * 2
+    cfg.terminations = {"time_out": TerminationTermCfg(func=time_out, time_out=True)}
+    env = make_manager_based_rl_env(cfg, num_envs=2, backend_type="mujoco")
+    try:
+        env.reset_in_place()
+        env.set_episode_length_buf(torch.tensor([1, 1], dtype=torch.int64, device=env.device))
+        env.rollout_buffers.action.zero_()
+        env.step_in_place()
+
+        assert env.rollout_buffers.truncated.tolist() == [True, True]
+        assert env.rollout_buffers.done.tolist() == [True, True]
+        assert env.reset_buf.tolist() == [False, False]
+        assert env.reset_time_outs.tolist() == [False, False]
+
+        env.reset(None)
+        assert env.rollout_buffers.truncated.tolist() == [False, False]
+        assert env.rollout_buffers.done.tolist() == [False, False]
+    finally:
+        env.close()
+
+
+def test_compiled_task_runtime_autoreset_clears_reset_buf_and_preserves_rollout_done(
+    tmp_path: Path,
+) -> None:
+    """Built-in CompiledTaskRuntime clears env.reset_* after autoreset while preserving buf.done."""
+    from unilab.base.reset_selection import is_reset_selection
+    from unilab.envs.mdp.actions.actions import JointPositionActionCfg
+    from unilab.envs.mdp.observations import joint_pos_rel
+    from unilab.envs.mdp.terminations import time_out
+    from unilab.managers import CurriculumTermCfg, TerminationTermCfg
+
+    observed_done_counts: list[int] = []
+
+    def _count_done_curriculum(env: ManagerBasedRlEnv, env_ids: Any) -> float:
+        if is_reset_selection(env_ids):
+            mask = env_ids.mask & env.reset_buf
+            observed_done_counts.append(int(mask.sum().item()))
+        elif isinstance(env_ids, torch.Tensor):
+            observed_done_counts.append(int(env.reset_buf.index_select(0, env_ids).sum().item()))
+        else:
+            observed_done_counts.append(int(env.reset_buf.sum().item()))
+        return float(sum(observed_done_counts))
+
+    _count_done_curriculum.supports_reset_selection = True  # type: ignore[attr-defined]
+
+    def _root_pos_obs(env: ManagerBasedRlEnv) -> torch.Tensor:
+        read_plan = env.scene.read_plan
+        if read_plan is not None and read_plan.ready:
+            return (
+                read_plan.body_tensor_view("robot", ("robot/base",))
+                .pos_w[:, 0, :]
+                .to(dtype=torch.float32, device=env.device)
+            )
+        return torch.zeros((env.num_envs, 3), dtype=torch.float32, device=env.device)
+
+    _root_pos_obs.tensor_body_names = ("robot/base",)  # type: ignore[attr-defined]
+    _root_pos_obs.entity_name = "robot"  # type: ignore[attr-defined]
+
+    robot_xml, _, _ = _write_multi_entity_sources(tmp_path)
+    cfg = ManagerBasedRlEnvCfg(
+        scene=SceneCfg(
+            entity_assets=(
+                SceneEntitySpec(
+                    "robot",
+                    ModelSourceDescriptor(str(robot_xml)),
+                    root_mode="fixed",
+                    initial_state=EntityInitialState(position=(0.0, 0.0, 0.5)),
+                ),
+            ),
+            entities={
+                "robot": EntityCfg(
+                    root_body_name="robot/base",
+                    physical_entity="robot",
+                    body_names=("robot/base",),
+                    joint_names=("robot/hinge",),
+                    actuator_names=("robot/drive",),
+                )
+            },
+            primary_entity="robot",
+        ),
+        sim_dt=0.001,
+        ctrl_dt=0.002,
+        max_episode_seconds=0.004,
+        autoreset_cuda_graph=False,
+        observations={
+            "policy": ObservationGroupCfg(
+                terms={
+                    "state": ObservationTermCfg(func=joint_pos_rel),
+                    "root": ObservationTermCfg(func=_root_pos_obs),
+                }
+            )
+        },
+        actions={
+            "drive": JointPositionActionCfg(entity_name="robot", actuator_names=("robot/hinge",))
+        },
+        events={},
+        terminations={"time_out": TerminationTermCfg(func=time_out, time_out=True)},
+        curriculum={"done_counter": CurriculumTermCfg(func=_count_done_curriculum)},
+        compile=CompileCfg(mode="inductor", whole_step_cuda_graph=False),
+        seed=7,
+    )
+    env = make_manager_based_rl_env(cfg, num_envs=2, backend_type="mujoco")
+    try:
+        assert env.compiled_runtime is not None
+        env.reset_in_place()
+        observed_done_counts.clear()
+        env.set_episode_length_buf(
+            torch.full(
+                (env.num_envs,),
+                env.max_episode_length - 1,
+                dtype=torch.int64,
+                device=env.device,
+            )
+        )
+        env.rollout_buffers.action.zero_()
+        env.step_in_place()
+
+        assert env.rollout_buffers.truncated.tolist() == [True, True]
+        assert env.rollout_buffers.done.tolist() == [True, True]
+        assert env.reset_buf.tolist() == [False, False]
+        assert env.reset_time_outs.tolist() == [False, False]
+        assert env.reset_terminated.tolist() == [False, False]
+        assert observed_done_counts == [2]
+
+        # A subsequent explicit reset sees cleared env.reset_buf (no double-counting in
+        # curriculum terms) and clears rollout_buffers.{done, truncated, terminated}.
+        env.reset(None)
+        assert observed_done_counts == [2, 0]
+        assert env.rollout_buffers.done.tolist() == [False, False]
+        assert env.rollout_buffers.truncated.tolist() == [False, False]
+        assert env.rollout_buffers.terminated.tolist() == [False, False]
+    finally:
+        env.close()
