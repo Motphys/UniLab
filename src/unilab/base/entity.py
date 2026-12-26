@@ -1506,6 +1506,14 @@ class SceneTensorReadPlan:
                 owner_axis = tuple(_packet_body_name(owner.name, name) for name in compiled_bodies)
                 requested_axis = tuple(_packet_body_name(owner.name, name) for name in requested)
             if requested_axis != owner_axis or owner_axis != axis:
+                requested_axis = tuple(
+                    name
+                    if name in axis
+                    else name.rsplit("/", 1)[-1]
+                    if name.rsplit("/", 1)[-1] in axis
+                    else name
+                    for name in requested_axis
+                )
                 rows = self._packet_body_indices(requested_axis, axis)
                 value = value.index_select(1, rows)
             fields[field] = value

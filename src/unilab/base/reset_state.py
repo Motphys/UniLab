@@ -1743,7 +1743,7 @@ class ResetStateTransaction:
             requested_mask = self._requested_rows_mask
             assert requested_mask is not None
             requested_mask.zero_()
-            requested_mask[ids] = True
+            requested_mask.index_fill_(0, ids, True)
             outside = self._tensor_mask_has_outside_rows(requested_mask, active_mask)
         else:
             begin_ids = self._begin_ids
@@ -2032,7 +2032,12 @@ class ResetStateTransaction:
 
     def _validate_tensor_root_quaternions(self, values: torch.Tensor, *, term_name: str) -> None:
         norms = torch.linalg.vector_norm(values, dim=-1)
-        if not bool(torch.isclose(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-6).all()):
+        valid = torch.isclose(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-6).all()
+        sink = self._finite_verdict_sink
+        if sink is not None:
+            sink.logical_and_(valid)
+            return
+        if not bool(valid):
             raise ValueError(
                 f"EventManager term '{term_name}' tensor root quaternion must be unit length"
             )
@@ -2330,7 +2335,7 @@ class ResetStateTransaction:
         requested_mask = self._requested_rows_mask
         assert requested_mask is not None
         requested_mask.zero_()
-        requested_mask[ids] = True
+        requested_mask.index_fill_(0, ids, True)
         if self._tensor_mask_has_outside_rows(requested_mask, active_mask):
             raise ValueError(
                 f"EventManager term '{term_name}' attempted {capability} mutation "
@@ -2477,10 +2482,10 @@ class ResetStateTransaction:
     def _validate_ids(self, env_ids: torch.Tensor, *, capability: str) -> torch.Tensor:
         """Validate env IDs on their device and return packed-device int64 rows.
 
-        Torch IDs on any device are validated in place (range and duplicate
-        checks run as device reductions); the result moves straight to the
-        packed-composer device, so a device reset performs no D2H→H2D round
-        trip through this boundary.
+        Fixed-shape reset transactions latch range and uniqueness verdicts on
+        device. Invalid rows are clamped after recording the failed verdict so
+        the remaining captured writes stay in range until the owner publishes
+        that failure at its validation boundary.
         """
         if not isinstance(env_ids, torch.Tensor):
             raise TypeError(
@@ -2499,20 +2504,40 @@ class ResetStateTransaction:
                 f"tensor, got shape={tuple(env_ids.shape)}, dtype={env_ids.dtype}"
             )
         rows = env_ids.to(dtype=torch.int64)
-        if rows.numel() and not bool(((rows >= 0) & (rows < self._num_envs)).all()):
-            raise IndexError(
-                f"ManagerBased reset-state {capability} env_ids out of range for "
-                f"{self._num_envs} environments: {rows.tolist()}"
-            )
-        # Duplicate check via bincount instead of a sort-based unique: identical
-        # semantics (ids are already range-checked above) at a fraction of the
-        # cost, and it runs on whatever device the IDs live on. This runs on
-        # every reset-state write (~6x per env step), so the sort cost was
-        # measurable in the collector host phase (issue #1352).
-        if rows.numel() > 1 and int(torch.bincount(rows, minlength=self._num_envs).max()) > 1:
-            raise ValueError(
-                f"ManagerBased reset-state {capability} env_ids contain duplicates: {rows.tolist()}"
-            )
+        require = self._deferred_mask_require
+        if rows.numel():
+            in_range = ((rows >= 0) & (rows < self._num_envs)).all()
+            if require is not None:
+                require(
+                    in_range,
+                    f"reset_state.{capability}.env_ids_range",
+                    f"ManagerBased reset-state {capability} env_ids out of range for "
+                    f"{self._num_envs} environments",
+                )
+                safe_rows = rows.clamp(0, max(0, self._num_envs - 1))
+                if rows.numel() > 1:
+                    sorted_rows = safe_rows.sort().values
+                    unique = (sorted_rows[1:] != sorted_rows[:-1]).all()
+                    require(
+                        unique,
+                        f"reset_state.{capability}.env_ids_unique",
+                        f"ManagerBased reset-state {capability} env_ids contain duplicates",
+                    )
+                rows = safe_rows
+            else:
+                if not bool(in_range):
+                    raise IndexError(
+                        f"ManagerBased reset-state {capability} env_ids out of range for "
+                        f"{self._num_envs} environments: {rows.tolist()}"
+                    )
+                if (
+                    rows.numel() > 1
+                    and int(torch.bincount(rows, minlength=self._num_envs).max()) > 1
+                ):
+                    raise ValueError(
+                        f"ManagerBased reset-state {capability} env_ids contain duplicates: "
+                        f"{rows.tolist()}"
+                    )
         device = self._packed_reset_device
         if device is not None and rows.device != device:
             rows = rows.to(device)
@@ -2606,7 +2631,10 @@ class ResetStateTransaction:
                     f"EventManager term '{term_name}' {capability} must be floating, "
                     f"got {values.dtype}"
                 )
-            if not bool(torch.isfinite(values).all()):
+            sink = self._finite_verdict_sink
+            if sink is not None:
+                sink.logical_and_(torch.isfinite(values).all())
+            elif not bool(torch.isfinite(values).all()):
                 raise ValueError(
                     f"EventManager term '{term_name}' {capability} contains NaN or Inf"
                 )
