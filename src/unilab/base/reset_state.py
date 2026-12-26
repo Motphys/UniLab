@@ -2530,9 +2530,10 @@ class ResetStateTransaction:
                         f"ManagerBased reset-state {capability} env_ids out of range for "
                         f"{self._num_envs} environments: {rows.tolist()}"
                     )
-                if rows.numel() > 1 and int(
-                    torch.bincount(rows, minlength=self._num_envs).max()
-                ) > 1:
+                if (
+                    rows.numel() > 1
+                    and int(torch.bincount(rows, minlength=self._num_envs).max()) > 1
+                ):
                     raise ValueError(
                         f"ManagerBased reset-state {capability} env_ids contain duplicates: "
                         f"{rows.tolist()}"
