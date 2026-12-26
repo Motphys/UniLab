@@ -8,9 +8,9 @@ live in the getting-started and algorithm pages.
 - Python `>=3.11,<3.14`, from `pyproject.toml`.
 - `uv`, used for dependency sync and command execution.
 - Git and `curl`, used to clone the repository and fetch runtime assets.
-- For the `mujoco` and `mjwarp` extras: the MuJoCo 4.1 line. The `mujoco`
+- For the `mujoco` and `mjwarp` extras: the MuJoCo 4.2 line. The `mujoco`
   extra installs the published
-  `mjbatch-uni==0.3.5` native engine, which provides prebuilt wheels for
+  `mjbatch-uni==0.4.0` native engine, which provides prebuilt wheels for
   CPython 3.11–3.13 on Linux, macOS, and Windows. If a source build is needed,
   install a C++17 toolchain and Python development headers:
   - macOS: `xcode-select --install`
@@ -83,7 +83,7 @@ pip install -e .
 # pip install .
 
 # MuJoCo (Python >=3.11):
-pip install "mujoco~=4.1.0" "mjbatch-uni==0.3.5"
+pip install "mujoco~=4.2.0" "mjbatch-uni==0.4.0"
 ```
 
 The editable install points at the checkout; the regular install copies the
@@ -113,33 +113,25 @@ is unreachable.
 
 ## Backend Extras
 
-The CLI currently routes ten backend names: `mujoco`, `mjwarp`, `genesis`,
-`newton`, `motrix`, `mtxwarp`, `superdex`, `drake`, `isaacsim`, and `isaacgym`.
-Their simulator dependencies are optional. A routable name is not a task support
-claim; use the generated support matrix for the evidence grade of each
-algorithm/task/backend combination.
+The CLI routes four supported backend names: `mujoco`, `mjwarp`, `motrix`, and
+`mtxwarp`. Their simulator dependencies are optional. A routable name is not a
+task support claim; use the generated support matrix for the evidence grade of
+each algorithm/task/backend combination.
 
 ```bash
-# Compatible MuJoCo 4.1-line backends:
-uv sync --extra mujoco --extra mjwarp --extra genesis --extra motrix --extra mtxwarp
+# Compatible MuJoCo 4.2-line backends:
+uv sync --extra mujoco --extra mjwarp --extra motrix
 
-# Newton and SuperDex use MuJoCo 3.11; sync them separately from the set above:
-uv sync --extra newton
-uv sync --extra superdex
+# Motrix Warp pins warp-lang 1.17 (conflicts with mjwarp's warp-lang>=1.20):
+uv sync --extra mtxwarp
 ```
 
 | Backend | Install path | Important prerequisites |
 | --- | --- | --- |
-| MuJoCo | `make setup` or `uv sync --extra mujoco` | Python >=3.11; installs prebuilt `mjbatch-uni==0.3.5` wheels where available |
+| MuJoCo | `make setup` or `uv sync --extra mujoco` | Python >=3.11; installs prebuilt `mjbatch-uni==0.4.0` wheels where available |
 | MJWarp | `uv sync --extra mujoco --extra mjwarp` | Python >=3.11 and NVIDIA CUDA; on a single-GPU host the current CUDA device is used by default, while multi-GPU topology remains explicit |
-| Genesis | `uv sync --extra genesis` | Linux x86_64 with NVIDIA CUDA; Linux ROCm uses HIP Torch and exact `gs.amdgpu` (see the ROCm notes) |
-| Newton | `uv sync --extra newton` | Linux CUDA with the pinned newton / MuJoCo-Warp / Warp versions; use a separate environment from `mujoco` and `mjwarp` |
 | Motrix | `uv sync --extra motrix` | CPU-authoritative MotrixSim with packed Torch HOST_BRIDGE transfers |
-| Motrix Warp | `uv sync --extra mtxwarp` | CUDA-resident MotrixSim on Linux x86_64 with NVIDIA CUDA |
-| SuperDex | `uv sync --extra superdex` | Python 3.12 or 3.13 on Linux x86_64; scoped to the configured PPO `go2_joystick_flat` owner and separate from the MuJoCo 4.1-line extras |
-| Drake | `make setup-drake` | Local Drake C++ prefix plus the DrakeUni native batch extension; currently scoped to PPO `go2_joystick_flat` |
-| IsaacGym | `bash scripts/tools/setup_isaacgym_env.sh` | Isolated external Python 3.8 IsaacGym Preview 4 worker on Linux CUDA |
-| IsaacSim | `bash scripts/tools/setup_isaacsim_env.sh` | Isolated external Python 3.11 IsaacSim/IsaacLab worker on Linux CUDA |
+| Motrix Warp | `uv sync --extra mtxwarp` | CUDA-resident MotrixSim on Linux x86_64 with NVIDIA CUDA; use a separate environment from `mjwarp` |
 
 The UniLab-side name for CUDA-resident MotrixSim is `mtxwarp` end to end; the
 upstream extra rename is tracked at unilabsim/unisim#578.
@@ -149,13 +141,7 @@ verification commands:
 
 - {doc}`MuJoCo <../2-user_guide/3-backends/1-mujoco>`
 - {doc}`MJWarp and Motrix Warp <../2-user_guide/3-backends/0-index>`
-- {doc}`Genesis <../2-user_guide/3-backends/5-genesis>`
-- {doc}`Newton <../2-user_guide/3-backends/7-newton>`
 - {doc}`Motrix <../2-user_guide/3-backends/2-motrix>`
-- {doc}`SuperDex <../2-user_guide/3-backends/8-superdex>`
-- {doc}`Drake <../2-user_guide/3-backends/6-drake>`
-- {doc}`IsaacGym <../2-user_guide/3-backends/3-isaacgym>`
-- {doc}`IsaacSim <../2-user_guide/3-backends/4-isaacsim>`
 
 ## Algorithm Extras
 
@@ -163,7 +149,7 @@ Training needs the RL runtime dependencies (`rsl-rl-lib`, `tensordict`,
 `tensorboard`, `wandb`), which are defined in the `unirl` extra. In a source
 checkout they are also installed on every `uv sync` / `uv run` through the
 default dependency group `rl` (`unilab[unirl]`), so switching backend extras
-(for example from `mujoco` to `newton`) no longer uninstalls the training
+(for example from `mujoco` to `mjwarp`) no longer uninstalls the training
 stack — `uv sync --extra <backend>` is enough, without an extra `--extra
 unirl`. Without these dependencies `uv run train` fails at import time (e.g.
 `ModuleNotFoundError: tensordict`).
@@ -183,8 +169,8 @@ If your code imports `uni_rl` directly, see
 
 ## Switching The Local MuJoCo Version
 
-On Python 3.11 and newer, the `mujoco` extra declares `mujoco~=4.1.0` and
-`mjbatch-uni==0.3.5`. The engine records its build-time mujoco version and
+On Python 3.11 and newer, the `mujoco` extra declares `mujoco~=4.2.0` and
+`mjbatch-uni==0.4.0`. The engine records its build-time mujoco version and
 refuses to import against a different one (see the watchdog row in "Install
 Error Signatures"). Switching the local MuJoCo version therefore requires a
 compatible `mjbatch` release — it is not a UniLab config change:
@@ -219,7 +205,7 @@ playback uses the `mjpython` application bundled by the official MuJoCo wheel. T
 `cuda` alias resolves to MPS when CUDA is absent.
 
 On Windows, use the direct `uv sync` commands from above unless GNU `make` and
-Bash are available. `mjbatch-uni` 0.3.5 publishes Windows wheels, but the
+Bash are available. `mjbatch-uni` 0.4.0 publishes Windows wheels, but the
 MuJoCo physics backend is not a validated Windows support lane; plain
 `mujoco` (MJCF conversion and playback rendering via other backends) still
 installs. If you want to use the Makefile, install GNU Make and Bash separately

@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Iterator, MutableMapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,7 +56,7 @@ class PhaseTimer:
     timing mapping under ``"<name>_ms"`` / ``"<name>_cpu_ms"`` keys.
     """
 
-    def __init__(self, *, cpu: bool = True) -> None:
+    def __init__(self, *, cpu: bool = True, enabled: bool = True) -> None:
         """Start one lifecycle timing collection.
 
         Args:
@@ -65,27 +65,25 @@ class PhaseTimer:
                 the construction-time CPU clock. Wall-only collectors (for
                 example reset bookkeeping) pass ``cpu=False`` to skip every
                 ``os.times`` sample.
+            enabled: When ``False``, all timing methods become zero-syscall
+                no-ops so hot environment steps never call ``os.times()`` or
+                ``time.perf_counter()``.
         """
-        self._cpu_enabled = cpu
-        self._wall_start = time.perf_counter()
-        self._cpu_start = _cpu_time() if cpu else None
+        self._enabled = enabled
+        self._cpu_enabled = cpu and enabled
+        self._wall_start = time.perf_counter() if enabled else 0.0
+        self._cpu_start = _cpu_time() if self._cpu_enabled else None
         self._phases: dict[str, _PhaseSample] = {}
         self._marks: dict[str, float] = {}
 
+    def phase(self, name: str, *, cpu: bool | None = None) -> AbstractContextManager[None]:
+        """Accumulate one execution of the named phase into its sample."""
+        if not self._enabled:
+            return nullcontext()
+        return self._phase_enabled(name, cpu=cpu)
+
     @contextmanager
-    def phase(self, name: str, *, cpu: bool | None = None) -> Iterator[None]:
-        """Accumulate one execution of the named phase into its sample.
-
-        Args:
-            name: Phase name. Re-entering an existing name accumulates into
-                its sample, preserving one name for logically contiguous
-                phases that the code splits into non-adjacent segments.
-            cpu: Pair the wall window with a process CPU window. ``None``
-                (default) follows the timer-wide ``cpu`` construction flag.
-
-        Yields:
-            Nothing; the wrapped block is the measured phase body.
-        """
+    def _phase_enabled(self, name: str, *, cpu: bool | None = None) -> Iterator[None]:
         if cpu is None:
             cpu = self._cpu_enabled
         if cpu and not self._cpu_enabled:
@@ -111,70 +109,64 @@ class PhaseTimer:
             sample.cpu_ms = cpu_ms if sample.cpu_ms is None else sample.cpu_ms + cpu_ms
 
     def mark(self, name: str) -> None:
-        """Record a wall-clock checkpoint for later :meth:`span_ms` reads.
-
-        Marks cover windows that are not phase bodies (for example a span
-        that must include context-manager entry overhead).
-        """
+        """Record a wall-clock checkpoint for later :meth:`span_ms` reads."""
+        if not self._enabled:
+            return
         self._marks[name] = time.perf_counter()
 
     def span_ms(self, start: str, *, end: str | None = None) -> float:
-        """Return the wall milliseconds between two checkpoints.
-
-        Args:
-            start: The mark recorded with :meth:`mark`.
-            end: Optional end mark; ``None`` (default) reads the clock now.
-        """
+        """Return the wall milliseconds between two checkpoints."""
+        if not self._enabled:
+            return 0.0
         wall_start = self._marks[start]
         wall_end = time.perf_counter() if end is None else self._marks[end]
         return (wall_end - wall_start) * 1000.0
 
     def wall_ms(self, name: str) -> float:
         """Return the accumulated wall milliseconds of one phase."""
+        if not self._enabled:
+            return 0.0
         return self._phases[name].wall_ms
 
     def move_wall(self, source: str, target: str, wall_ms: float) -> None:
-        """Re-attribute a measured wall window from one phase to another.
-
-        The source phase is debited (floored at zero); the target phase is
-        credited with the full window. Used for windows measured inside one
-        phase that semantically belong to another, such as an update-state
-        host read that drains an asynchronous backend step.
-        """
+        """Re-attribute a measured wall window from one phase to another."""
+        if not self._enabled:
+            return
         source_sample = self._phases[source]
         source_sample.wall_ms = max(source_sample.wall_ms - wall_ms, 0.0)
         self._add(target, wall_ms=wall_ms, cpu_ms=None)
 
     def total_wall_ms(self) -> float:
         """Return the wall milliseconds since timer construction."""
+        if not self._enabled:
+            return 0.0
         return (time.perf_counter() - self._wall_start) * 1000.0
 
     def total_cpu_ms(self) -> float:
         """Return the process CPU milliseconds since timer construction."""
+        if not self._enabled:
+            return 0.0
         if self._cpu_start is None:
             raise ValueError("wall-only timer has no CPU clock")
         return (_cpu_time() - self._cpu_start) * 1000.0
 
     def residual_cpu_ms(self) -> float:
-        """Return the CPU milliseconds not attributed to any CPU phase.
-
-        Computed as total CPU time minus the sum of every CPU-measured
-        phase, floored at zero.
-        """
+        """Return the CPU milliseconds not attributed to any CPU phase."""
+        if not self._enabled:
+            return 0.0
         attributed = sum(sample.cpu_ms for sample in self._phases.values() if sample.cpu_ms)
         return max(self.total_cpu_ms() - attributed, 0.0)
 
     def attributed_wall_ms(self) -> float:
         """Return the sum of every recorded phase wall window."""
+        if not self._enabled:
+            return 0.0
         return sum(sample.wall_ms for sample in self._phases.values())
 
     def publish(self, timing: MutableMapping[str, Any]) -> None:
-        """Write every recorded phase into a timing mapping.
-
-        Each phase ``name`` publishes ``"<name>_ms"`` for its wall window
-        and, when CPU was measured, ``"<name>_cpu_ms"`` for its CPU window.
-        Phases publish in declaration order.
-        """
+        """Write every recorded phase into a timing mapping."""
+        if not self._enabled:
+            return
         for name, sample in self._phases.items():
             timing[f"{name}_ms"] = sample.wall_ms
             if sample.cpu_ms is not None:

@@ -50,7 +50,7 @@ from unisim.dr.types import (
 )
 
 from unilab.base.terrain import Terrain
-from unilab.utils.math import np_quat_apply, np_quat_apply_inverse, quat_apply, quat_mul
+from unilab.utils.math import np_quat_apply, quat_apply, quat_mul
 
 if TYPE_CHECKING:
     from unisim.scene import TerrainSceneCfg
@@ -186,7 +186,23 @@ def _resolve_matching_names(
     return [item[1] for item in matches], [item[2] for item in matches]
 
 
-_StateReadKey = tuple[str, tuple[int, ...] | tuple[str, ...] | None]
+@dataclass(frozen=True)
+class DirectKinematicsView:
+    """Native device-resident kinematics views exposed when ``direct_kinematics_views`` is True.
+
+    Supports both MJWarp-style views (``cvel``, ``subtree_com``, ``body_root_ids``)
+    and Motrix-GPU-style views (direct link-origin ``lin_vel_w``, ``ang_vel_w``).
+    """
+
+    qpos: torch.Tensor
+    qvel: torch.Tensor
+    xpos: torch.Tensor
+    xquat: torch.Tensor
+    cvel: torch.Tensor | None = None
+    subtree_com: torch.Tensor | None = None
+    body_root_ids: torch.Tensor | None = None
+    lin_vel_w: torch.Tensor | None = None
+    ang_vel_w: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -532,7 +548,12 @@ class SceneTensorReadPlan:
                         owners.setdefault(prefix + body_name, entity_name)
         self._packet_sensor_owners = MappingProxyType(owners)
         self._aggregate_body_views: dict[str, EntityTensorBodyStateView] = {}
-        self._joint_column_indices: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._cached_joint_views: dict[
+            str, tuple[torch.Tensor, torch.Tensor, EntityTensorStateView]
+        ] = {}
+        self._joint_column_indices: dict[
+            str, tuple[slice | torch.Tensor, slice | torch.Tensor]
+        ] = {}
         self._packet_body_index_cache: dict[
             tuple[str, tuple[str, ...], tuple[str, ...]], torch.Tensor
         ] = {}
@@ -552,6 +573,11 @@ class SceneTensorReadPlan:
         self._capture_address_check_pending = False
         self._capture_addresses_validated = False
         self._stable_body_sources = False
+        self._supports_publish_tensor_views = callable(
+            getattr(scene._backend, "publish_tensor_views", None)
+        )
+        self._direct_kinematics: DirectKinematicsView | None = None
+        self._direct_kinematics_checked = False
 
     def bind_graph_capture(self, capture: ExternalGraphCapture | None) -> None:
         """Bind an autoreset capture and record its packet and site-carrier reads."""
@@ -1018,10 +1044,58 @@ class SceneTensorReadPlan:
                 packet[packet_name] = value.reshape(value.shape[0], -1)
         return packet
 
+    def direct_kinematics_views(self) -> DirectKinematicsView | None:
+        """Return cold-bound native kinematics views when the backend exposes them.
+
+        Only available on backends declaring ``direct_kinematics_views``
+        (``mjwarp``, ``mtxwarp``). Returns ``None`` otherwise.
+        """
+        if self._direct_kinematics_checked:
+            return self._direct_kinematics
+        self._direct_kinematics_checked = True
+        if self._host_plan_value is not None:
+            return None
+        backend = self._scene._backend
+        caps = backend.get_tensor_capabilities()
+        if not getattr(caps, "direct_kinematics_views", False):
+            return None
+        state_fields = set(getattr(caps, "state_fields", ()))
+        mjwarp_required = ("qpos", "qvel", "xpos", "xquat", "cvel", "subtree_com")
+        motrix_required = ("qpos", "qvel", "xpos", "xquat", "lin_vel_w", "ang_vel_w")
+        if set(mjwarp_required).issubset(state_fields):
+            get_root_ids = getattr(backend, "get_body_root_ids", None)
+            if not callable(get_root_ids):
+                return None
+            views = backend.get_state_views(mjwarp_required, device=self._device)
+            root_ids_np = np.asarray(get_root_ids(), dtype=np.int64)
+            self._direct_kinematics = DirectKinematicsView(
+                qpos=views["qpos"],
+                qvel=views["qvel"],
+                xpos=views["xpos"],
+                xquat=views["xquat"],
+                cvel=views["cvel"],
+                subtree_com=views["subtree_com"],
+                body_root_ids=torch.as_tensor(root_ids_np, dtype=torch.int64, device=self._device),
+            )
+            return self._direct_kinematics
+        if set(motrix_required).issubset(state_fields):
+            views = backend.get_state_views(motrix_required, device=self._device)
+            self._direct_kinematics = DirectKinematicsView(
+                qpos=views["qpos"],
+                qvel=views["qvel"],
+                xpos=views["xpos"],
+                xquat=views["xquat"],
+                lin_vel_w=views["lin_vel_w"],
+                ang_vel_w=views["ang_vel_w"],
+            )
+            return self._direct_kinematics
+        return None
+
     def invalidate(self) -> None:
         """Drop phase values after an in-phase simulation mutation."""
         self._require_not_closed()
         self._packet = MappingProxyType({})
+        self._cached_joint_views.clear()
         self._contact_reads_ready = False
         self._refreshed = False
         for entity_name in self._site_layouts:
@@ -1101,39 +1175,63 @@ class SceneTensorReadPlan:
         return batch.active.device
 
     def joint_tensor_view(self, entity: "str | Entity") -> EntityTensorStateView:
-        """Return one entity's validated joint state from the phase packet."""
+        """Return one entity's validated joint state from the phase packet.
+
+        Uses zero-copy slicing when the entity's joint columns are contiguous
+        (e.g. ``qpos[:, 7:36]``, ``qvel[:, 6:35]``) and caches the view per
+        read phase.
+        """
         owner = self._require_entity(entity)
+        raw_qpos = self._packet["qpos"]
+        raw_qvel = self._packet["qvel"]
+        cached = self._cached_joint_views.get(owner.name)
+        if cached is not None and cached[0] is raw_qpos and cached[1] is raw_qvel:
+            return cached[2]
         names = owner._joint_names
         if names is None:
             raise owner._capability_error(
                 "scene joint tensor state", "joint_names were not declared in EntityCfg"
             )
-        columns = self._joint_columns(owner)
-
-        result: dict[str, torch.Tensor] = {}
+        col_qpos, col_qvel = self._joint_columns(owner)
         expected_width = len(names)
-        for field, state_field, columns in (
-            ("joint_pos", "qpos", columns[0]),
-            ("joint_vel", "qvel", columns[1]),
-        ):
-            raw = self._packet[state_field]
-            expected_shape = (self._scene._backend.num_envs, expected_width)
-            if raw.ndim != 2 or raw.shape[0] != expected_shape[0]:
-                raise ValueError(
-                    f"Entity '{owner.name}' tensor {field} view on backend "
-                    f"'{owner._backend_type}' has shape {tuple(raw.shape)}; expected "
-                    f"{expected_shape} after entity column selection"
-                )
-            selected = raw.index_select(1, columns)
-            if tuple(selected.shape) != expected_shape:
-                raise ValueError(
-                    f"Entity '{owner.name}' tensor {field} selected shape "
-                    f"{tuple(selected.shape)} does not match {expected_shape}"
-                )
-            result[field] = selected
-        return EntityTensorStateView(**result)
+        expected_shape = (self._scene._backend.num_envs, expected_width)
+        if raw_qpos.ndim != 2 or raw_qpos.shape[0] != expected_shape[0]:
+            raise ValueError(
+                f"Entity '{owner.name}' tensor joint_pos view on backend "
+                f"'{owner._backend_type}' has shape {tuple(raw_qpos.shape)}; expected "
+                f"{expected_shape} after entity column selection"
+            )
+        if raw_qvel.ndim != 2 or raw_qvel.shape[0] != expected_shape[0]:
+            raise ValueError(
+                f"Entity '{owner.name}' tensor joint_vel view on backend "
+                f"'{owner._backend_type}' has shape {tuple(raw_qvel.shape)}; expected "
+                f"{expected_shape} after entity column selection"
+            )
+        joint_pos = (
+            raw_qpos[:, col_qpos]
+            if isinstance(col_qpos, slice)
+            else raw_qpos.index_select(1, col_qpos)
+        )
+        joint_vel = (
+            raw_qvel[:, col_qvel]
+            if isinstance(col_qvel, slice)
+            else raw_qvel.index_select(1, col_qvel)
+        )
+        if tuple(joint_pos.shape) != expected_shape:
+            raise ValueError(
+                f"Entity '{owner.name}' tensor joint_pos selected shape "
+                f"{tuple(joint_pos.shape)} does not match {expected_shape}"
+            )
+        if tuple(joint_vel.shape) != expected_shape:
+            raise ValueError(
+                f"Entity '{owner.name}' tensor joint_vel selected shape "
+                f"{tuple(joint_vel.shape)} does not match {expected_shape}"
+            )
+        view = EntityTensorStateView(joint_pos=joint_pos, joint_vel=joint_vel)
+        self._cached_joint_views[owner.name] = (raw_qpos, raw_qvel, view)
+        return view
 
-    def _joint_columns(self, owner: "Entity") -> tuple[torch.Tensor, torch.Tensor]:
+    def _joint_columns(self, owner: "Entity") -> tuple[slice | torch.Tensor, slice | torch.Tensor]:
         cached = self._joint_column_indices.get(owner.name)
         if cached is not None:
             return cached
@@ -1159,10 +1257,6 @@ class SceneTensorReadPlan:
             raise ValueError(
                 f"Entity '{owner.name}' scene tensor joint-state layout contains negative columns"
             )
-        indices = (
-            torch.as_tensor(np.asarray(qpos_ids, dtype=np.int64), device=self._device),
-            torch.as_tensor(np.asarray(qvel_ids, dtype=np.int64), device=self._device),
-        )
         packet_qpos = self._packet.get("qpos")
         packet_qvel = self._packet.get("qvel")
         packet_qpos_width = None if packet_qpos is None else int(packet_qpos.shape[1])
@@ -1176,6 +1270,16 @@ class SceneTensorReadPlan:
                     f"Entity '{owner.name}' scene tensor joint-state {field} columns "
                     f"exceed backend width {packet_width}"
                 )
+
+        def _selector(raw_ids: np.ndarray) -> slice | torch.Tensor:
+            arr = np.asarray(raw_ids, dtype=np.int64)
+            if arr.size > 0:
+                start = int(arr[0])
+                if np.array_equal(arr, np.arange(start, start + arr.size, dtype=np.int64)):
+                    return slice(start, start + arr.size)
+            return torch.as_tensor(arr, dtype=torch.int64, device=self._device)
+
+        indices = (_selector(qpos_ids), _selector(qvel_ids))
         self._joint_column_indices[owner.name] = indices
         return indices
 
@@ -1572,6 +1676,7 @@ class SceneTensorReadPlan:
                 self._host_plan_value.close()
         finally:
             self._aggregate_body_views.clear()
+            self._cached_joint_views.clear()
             self._body_packet_buffers.clear()
             self._body_packet_sources.clear()
             self._body_pair_contact_batches.clear()
@@ -1631,10 +1736,8 @@ class SceneTensorReadPlan:
                 ) from exc
         else:
             try:
-                # Every sensor must cross its public backend boundary. Genesis,
-                # Newton, and Isaac workers may project derived values into
-                # stable adapter-owned storage here; only a fresh call proves
-                # that storage reflects the current post-step/post-reset state.
+                if self._supports_publish_tensor_views:
+                    cast(Any, backend).publish_tensor_views()
                 raw = dict(backend.get_state_views(("qpos", "qvel"), device=self._device))
                 body_packet_names = tuple(
                     name for name in self._packet_names if name not in self._packet_sensor_owners
@@ -1776,6 +1879,7 @@ class SceneTensorReadPlan:
             else _ObservedPacket(packet, self._record_capture_packet_read)
         )
         self._aggregate_body_views.clear()
+        self._cached_joint_views.clear()
         self._refreshed = True
         self._publish_site_states()
         if self._capture_read_addresses:
@@ -1806,49 +1910,9 @@ class SceneTensorReadPlan:
             ) from exc
 
 
-class _EntityStateReadCache:
-    """Update-phase cache shared by every entity bound to one backend scene."""
-
-    def __init__(self) -> None:
-        self._active = False
-        self._values: dict[_StateReadKey, np.ndarray] = {}
-
-    def get(self, key: _StateReadKey) -> np.ndarray | None:
-        if not self._active:
-            return None
-        return self._values.get(key)
-
-    def put(self, key: _StateReadKey, value: np.ndarray) -> None:
-        if self._active:
-            self._values[key] = value
-
-    def invalidate(self) -> None:
-        self._values.clear()
-
-    @contextmanager
-    def scoped(self) -> Iterator[None]:
-        if self._active:
-            raise RuntimeError("Entity state-read cache phase is already active")
-        self._active = True
-        self._values.clear()
-        try:
-            yield
-        finally:
-            self._values.clear()
-            self._active = False
-
-
-def _state_selector_key(ids: np.ndarray | None) -> tuple[int, ...] | None:
-    """Freeze a cold-path backend selector into a cheap hot-path cache key."""
-    if ids is None:
-        return None
-    return tuple(int(value) for value in ids)
-
-
 class EntityData:
-    """Backend host adapter plus Torch cold tables owned by the entity facade.
+    """Backend tensor cold tables and control carriers owned by the entity facade.
 
-    The remaining host getters and default arrays are explicit adapter internals;
     Manager runtime reads use packed Torch views or cached tensor tables. Control
     writes publish into the same actuator layout without touching backend-private
     state.
@@ -1877,14 +1941,12 @@ class EntityData:
         control_buffer: np.ndarray | torch.Tensor | None,
         entity_name: str,
         backend_type: str,
-        state_read_cache: _EntityStateReadCache,
     ) -> None:
         self._backend = backend
         self._entity_name = entity_name
         self._backend_type = backend_type
         self._defer_finite_validation = False
         self._root_body_ids = root_body_ids
-        self._root_body_state_key = _state_selector_key(root_body_ids)
         self._joint_pos_index = None if joint_pos_ids is None else _as_column_index(joint_pos_ids)
         self._joint_qpos_index = (
             None if joint_qpos_ids is None else _as_column_index(joint_qpos_ids)
@@ -1907,7 +1969,6 @@ class EntityData:
             else np.zeros(default_joint_pos.shape, dtype=default_joint_pos.dtype)
         )
         self._body_ids = body_ids
-        self._body_state_key = _state_selector_key(body_ids)
         self._root_body_name = root_body_name
         self._body_names = body_names
         self._site_names = site_names
@@ -1922,7 +1983,6 @@ class EntityData:
         self._actuator_ctrl_range = actuator_ctrl_range
         self._control_buffer = control_buffer
         self._encoder_bias_tensor: torch.Tensor | None = None
-        self._state_read_cache = state_read_cache
 
     def set_defer_finite_validation(self, enabled: bool) -> None:
         """Let the environment aggregate tensor-write verdicts at its boundary."""
@@ -1936,106 +1996,11 @@ class EntityData:
             )
         return value
 
-    def _state_table(self, field: str) -> np.ndarray:
-        key = (f"state_view:{field}", None)
-        cached = self._state_read_cache.get(key)
-        if cached is not None:
-            return cached
-        try:
-            views = self._backend.get_state_views((field,), device=None)
-            value = _host_array(views[field])
-        except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
-            raise NotImplementedError(
-                f"Entity '{self._entity_name}' capability '{field}' tensor state view is "
-                f"unavailable on backend '{self._backend_type}': {exc}"
-            ) from exc
-        self._state_read_cache.put(key, value)
-        return value
-
-    def _tracked_table(self, field: str, names: tuple[str, ...]) -> np.ndarray:
-        key = (f"tracked_view:{field}", names)
-        cached = self._state_read_cache.get(key)
-        if cached is not None:
-            return cached
-        try:
-            sensor_prefix = _TRACKED_BODY_SENSOR_PREFIXES[field]
-            values = [
-                _host_array(self._backend.get_sensor_view(sensor_prefix + name, device=None))
-                for name in names
-            ]
-            value = values[0] if len(values) == 1 else np.stack(values, axis=1)
-        except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
-            raise NotImplementedError(
-                f"Entity '{self._entity_name}' tracked body '{field}' tensor view is "
-                f"unavailable on backend '{self._backend_type}': {exc}"
-            ) from exc
-        expected = (
-            (self._backend.num_envs, _TENSOR_SENSOR_WIDTHS[field])
-            if len(names) == 1
-            else (
-                self._backend.num_envs,
-                len(names),
-                _TENSOR_SENSOR_WIDTHS[field],
-            )
-        )
-        if value.shape != expected or not np.isfinite(value).all():
-            raise ValueError(
-                f"Entity '{self._entity_name}' tracked body '{field}' tensor view has "
-                f"shape {value.shape}; expected {expected} and finite values"
-            )
-        self._state_read_cache.put(key, value)
-        return value
-
-    @property
-    def _host_root_link_pos_w(self) -> np.ndarray:
-        """Root world position host adapter (explicit backend/test-only path)."""
-        name = self._require(self._root_body_name, "root body state")
-        return self._tracked_table("pos_w", (name,))
-
-    @property
-    def _host_root_link_quat_w(self) -> np.ndarray:
-        """Root world quaternion host adapter (explicit backend/test-only path)."""
-        name = self._require(self._root_body_name, "root body state")
-        return self._tracked_table("quat_w", (name,))
-
-    @property
-    def _host_root_link_lin_vel_w(self) -> np.ndarray:
-        """Root world linear velocity host adapter (backend/test-only path)."""
-        name = self._require(self._root_body_name, "root body state")
-        return self._tracked_table("lin_vel_w", (name,))
-
-    @property
-    def _host_root_link_ang_vel_w(self) -> np.ndarray:
-        """Root world angular velocity host adapter (backend/test-only path)."""
-        name = self._require(self._root_body_name, "root body state")
-        return self._tracked_table("ang_vel_w", (name,))
-
-    @property
-    def _host_root_link_lin_vel_b(self) -> np.ndarray:
-        """Root body-frame linear velocity host adapter (backend/test-only)."""
-        name = self._require(self._root_body_name, "root body state")
-        quat = self._tracked_table("quat_w", (name,))
-        value = self._tracked_table("lin_vel_w", (name,))
-        return np_quat_apply_inverse(quat, value)
-
-    @property
-    def _host_root_link_ang_vel_b(self) -> np.ndarray:
-        """Root body-frame angular velocity host adapter (backend/test-only)."""
-        name = self._require(self._root_body_name, "root body state")
-        quat = self._tracked_table("quat_w", (name,))
-        value = self._tracked_table("ang_vel_w", (name,))
-        return np_quat_apply_inverse(quat, value)
-
-    @property
-    def _host_gravity_vec_w(self) -> np.ndarray:
-        """World gravity host source (backend/test-only; tensor table is public)."""
-        return self._require(self._gravity_vec_w, "world-frame gravity")
-
     def gravity_vec_w(self, device: str | torch.device) -> torch.Tensor:
         """Return the immutable world-frame gravity vector as a cached tensor table."""
         resolved = torch.device(device)
         if self._gravity_vec_w_tensor is None or self._gravity_vec_w_tensor.device != resolved:
-            source = self._host_gravity_vec_w
+            source = self._require(self._gravity_vec_w, "world-frame gravity")
             self._gravity_vec_w_tensor = (
                 source.to(device=resolved, dtype=torch.float32)
                 if isinstance(source, torch.Tensor)
@@ -2068,18 +2033,6 @@ class EntityData:
             )
         return self._default_root_state_tensor
 
-    @property
-    def _host_joint_pos(self) -> np.ndarray:
-        """Joint position host adapter (backend/test-only; packed views are public)."""
-        index = self._require(self._joint_qpos_index, "joint position")
-        return self._state_table("qpos")[:, index]
-
-    @property
-    def _host_joint_vel(self) -> np.ndarray:
-        """Joint velocity host adapter (backend/test-only; packed views are public)."""
-        index = self._require(self._joint_vel_index, "joint velocity")
-        return self._state_table("qvel")[:, index]
-
     def default_joint_pos(self, device: str | torch.device) -> torch.Tensor:
         """Return the cold-path default joint positions as a cached tensor."""
         resolved = torch.device(device)
@@ -2089,7 +2042,7 @@ class EntityData:
             cached = (
                 source.to(device=resolved, dtype=torch.float32)
                 if isinstance(source, torch.Tensor)
-                else torch.from_numpy(np.ascontiguousarray(source)).to(
+                else torch.from_numpy(np.array(source, copy=True)).to(
                     device=resolved, dtype=torch.float32
                 )
             )
@@ -2105,7 +2058,7 @@ class EntityData:
             cached = (
                 source.to(device=resolved, dtype=torch.float32)
                 if isinstance(source, torch.Tensor)
-                else torch.from_numpy(np.ascontiguousarray(source)).to(
+                else torch.from_numpy(np.array(source, copy=True)).to(
                     device=resolved, dtype=torch.float32
                 )
             )
@@ -2207,30 +2160,6 @@ class EntityData:
     def control_buffer(self) -> np.ndarray | torch.Tensor | None:
         """Return the authoritative actuator control buffer without copying."""
         return self._control_buffer
-
-    @property
-    def _host_body_link_pos_w(self) -> np.ndarray:
-        """Body world position host adapter (backend/test-only)."""
-        names = self._require(self._body_names, "body state")
-        return self._tracked_table("pos_w", names)
-
-    @property
-    def _host_body_link_quat_w(self) -> np.ndarray:
-        """Body world quaternion host adapter (backend/test-only)."""
-        names = self._require(self._body_names, "body state")
-        return self._tracked_table("quat_w", names)
-
-    @property
-    def _host_body_link_lin_vel_w(self) -> np.ndarray:
-        """Body world linear velocity host adapter (backend/test-only)."""
-        names = self._require(self._body_names, "body state")
-        return self._tracked_table("lin_vel_w", names)
-
-    @property
-    def _host_body_link_ang_vel_w(self) -> np.ndarray:
-        """Body world angular velocity host adapter (backend/test-only)."""
-        names = self._require(self._body_names, "body state")
-        return self._tracked_table("ang_vel_w", names)
 
     def site_frames(self, device: str | torch.device) -> EntitySiteFrames:
         """Return the immutable site-to-owning-body frames as cached tensors.
@@ -2386,116 +2315,24 @@ class EntityData:
 
     def write_ctrl(
         self,
-        values: np.ndarray | torch.Tensor,
+        values: torch.Tensor,
         env_ids: torch.Tensor | slice | None = None,
         *,
         actuator_ids: np.ndarray | Sequence[int] | slice | None = None,
     ) -> None:
-        """Write entity-local actuator controls into the env-owned control buffer.
-
-        This is an in-memory scene write, analogous to the pinned manager runtime's
-        entity target buffers.  Physics remains owned by ``TorchEnv``/``SimBackend``;
-        this method never steps or calls a backend-private API.
-        """
-        entity_actuator_ids = self._require(self._actuator_ids, "actuator control write")
-        control = self._require(self._control_buffer, "actuator control write")
-        if not isinstance(values, np.ndarray):
-            if not isinstance(values, torch.Tensor):
-                raise TypeError(
-                    f"Entity '{self._entity_name}' write_ctrl expected np.ndarray or "
-                    f"torch.Tensor, received {type(values).__name__}"
-                )
-            tensor_control = self._require_tensor_control_buffer()
-            self._write_tensor_ctrl(
-                values,
-                tensor_control,
-                env_ids=env_ids,
-                actuator_ids=actuator_ids,
+        """Write entity-local actuator controls into the env-owned Torch control buffer."""
+        if not isinstance(values, torch.Tensor):
+            raise TypeError(
+                f"Entity '{self._entity_name}' write_ctrl expected torch.Tensor, "
+                f"received {type(values).__name__}"
             )
-            return
-        row_index: np.ndarray | slice
-        if env_ids is None:
-            row_index = slice(None)
-            row_count = control.shape[0]
-        elif isinstance(env_ids, slice):
-            row_index = env_ids
-            row_count = len(range(*env_ids.indices(control.shape[0])))
-        else:
-            raw_ids = np.asarray(env_ids)
-            if (
-                raw_ids.ndim != 1
-                or not np.issubdtype(raw_ids.dtype, np.integer)
-                or np.issubdtype(raw_ids.dtype, np.bool_)
-            ):
-                raise TypeError(
-                    f"Entity '{self._entity_name}' write_ctrl env_ids must be a 1-D "
-                    f"integer array or slice, got shape={raw_ids.shape}, dtype={raw_ids.dtype}"
-                )
-            row_index = np.asarray(raw_ids, dtype=np.intp)
-            if np.any(row_index < 0) or np.any(row_index >= control.shape[0]):
-                raise IndexError(
-                    f"Entity '{self._entity_name}' write_ctrl env_ids out of range for "
-                    f"{control.shape[0]} environments: {row_index.tolist()}"
-                )
-            if np.unique(row_index).size != row_index.size:
-                raise ValueError(
-                    f"Entity '{self._entity_name}' write_ctrl env_ids contain duplicates: "
-                    f"{row_index.tolist()}"
-                )
-            row_count = len(row_index)
-
-        if actuator_ids is None:
-            selected_actuator_ids = entity_actuator_ids
-        elif isinstance(actuator_ids, slice):
-            selected_actuator_ids = entity_actuator_ids[actuator_ids]
-        else:
-            raw_actuator_ids = np.asarray(actuator_ids)
-            if (
-                raw_actuator_ids.ndim != 1
-                or not np.issubdtype(raw_actuator_ids.dtype, np.integer)
-                or np.issubdtype(raw_actuator_ids.dtype, np.bool_)
-            ):
-                raise TypeError(
-                    f"Entity '{self._entity_name}' write_ctrl actuator_ids must be a 1-D "
-                    "integer array or slice"
-                )
-            local_actuator_ids = np.asarray(raw_actuator_ids, dtype=np.intp)
-            if np.any(local_actuator_ids < 0) or np.any(
-                local_actuator_ids >= len(entity_actuator_ids)
-            ):
-                raise IndexError(
-                    f"Entity '{self._entity_name}' write_ctrl actuator_ids out of range for "
-                    f"{len(entity_actuator_ids)} entity actuators: {local_actuator_ids.tolist()}"
-                )
-            if np.unique(local_actuator_ids).size != local_actuator_ids.size:
-                raise ValueError(
-                    f"Entity '{self._entity_name}' write_ctrl actuator_ids contain duplicates: "
-                    f"{local_actuator_ids.tolist()}"
-                )
-            selected_actuator_ids = entity_actuator_ids[local_actuator_ids]
-
-        actuator_index = _as_column_index(np.asarray(selected_actuator_ids, dtype=np.int32))
-        actuator_count = len(selected_actuator_ids)
-        expected = (row_count, actuator_count)
-        if values.shape != expected:
-            raise ValueError(
-                f"Entity '{self._entity_name}' write_ctrl expected shape {expected}, "
-                f"received {values.shape}"
-            )
-        if not np.isfinite(values).all():
-            raise ValueError(f"Entity '{self._entity_name}' write_ctrl received NaN or Inf")
-
-        if isinstance(control, torch.Tensor):
-            self._write_tensor_ctrl(
-                torch.as_tensor(values, dtype=torch.float32, device=control.device),
-                control,
-                env_ids=env_ids,
-                actuator_ids=actuator_ids,
-            )
-        elif isinstance(row_index, slice) or isinstance(actuator_index, slice):
-            control[row_index, actuator_index] = values
-        else:
-            control[row_index[:, None], actuator_index[None, :]] = values
+        tensor_control = self._require_tensor_control_buffer()
+        self._write_tensor_ctrl(
+            values,
+            tensor_control,
+            env_ids=env_ids,
+            actuator_ids=actuator_ids,
+        )
 
     def _require_tensor_control_buffer(self) -> torch.Tensor:
         control = self._require(self._control_buffer, "actuator control write")
@@ -2591,7 +2428,6 @@ class EntityData:
             selected_actuator_ids = entity_actuator_ids[local_actuator_ids]
 
         selected_ids_array = np.asarray(selected_actuator_ids, dtype=np.int64)
-        entity_ids_array = np.asarray(entity_actuator_ids, dtype=np.int64)
         expected = (row_count, int(selected_ids_array.size))
         if tuple(values.shape) != expected:
             raise ValueError(
@@ -2601,8 +2437,8 @@ class EntityData:
         full_width = (
             isinstance(row_index, slice)
             and row_index == slice(None)
-            and selected_ids_array.size == entity_ids_array.size
-            and np.array_equal(selected_ids_array, entity_ids_array)
+            and selected_ids_array.size == control.shape[1]
+            and np.array_equal(selected_ids_array, np.arange(control.shape[1], dtype=np.int64))
         )
         if not self._defer_finite_validation and not bool(torch.isfinite(values).all()):
             raise ValueError(f"Entity '{self._entity_name}' tensor write_ctrl got NaN or Inf")
@@ -2630,7 +2466,6 @@ class Entity:
         reset_state: ResetStateTransaction | None = None,
         *,
         default_qpos: np.ndarray | None = None,
-        state_read_cache: _EntityStateReadCache | None = None,
     ) -> None:
         if not name:
             raise ValueError("Entity name must be a non-empty string")
@@ -2830,9 +2665,6 @@ class Entity:
             control_buffer=control_buffer,
             entity_name=self.name,
             backend_type=self._backend_type,
-            state_read_cache=(
-                state_read_cache if state_read_cache is not None else _EntityStateReadCache()
-            ),
         )
 
     @property
@@ -2884,107 +2716,6 @@ class Entity:
             f"Entity '{self.name}' capability '{capability}' is unavailable on "
             f"backend '{self._backend_type}': {detail}"
         )
-
-    def joint_tensor_view(self, device: torch.device) -> EntityTensorStateView:
-        """Read entity joint state as validated Torch tensors on ``device``.
-
-        The backend owns the transfer topology: host bridges return packed
-        copies and device-resident adapters return stable live views.  This
-        facade resolves entity joint columns and validates layout, dtype,
-        device, and finite values without exposing the backend.
-        """
-        names = self._joint_names
-        if names is None:
-            raise self._capability_error(
-                "joint tensor state", "joint_names were not declared in EntityCfg"
-            )
-        if self._joint_dof_ids[0] is None or self._joint_dof_ids[1] is None:
-            raise self._capability_error(
-                "joint tensor state", "joint position/velocity state was not materialized"
-            )
-        try:
-            qpos_ids = self._backend.get_joint_state_qpos_indices(names)
-            qvel_ids = self._backend.get_joint_state_qvel_indices(names)
-        except (AttributeError, NotImplementedError) as exc:
-            raise self._capability_error("joint tensor state layout", str(exc)) from exc
-        expected = (len(names),)
-        if qpos_ids.shape != expected or qvel_ids.shape != expected:
-            raise ValueError(
-                f"Entity '{self.name}' tensor joint-state layout on backend "
-                f"'{self._backend_type}' returned shapes {qpos_ids.shape} and "
-                f"{qvel_ids.shape}; expected {expected}"
-            )
-        if np.any(qpos_ids < 0) or np.any(qvel_ids < 0):
-            raise ValueError(
-                f"Entity '{self.name}' tensor joint-state layout contains negative columns"
-            )
-
-        capabilities = self._backend.get_tensor_capabilities()
-        state_fields = ("qpos", "qvel")
-        if capabilities.execution not in {
-            TensorExecution.HOST_BRIDGE,
-            TensorExecution.DEVICE_RESIDENT,
-        }:
-            raise self._capability_error(
-                "joint tensor state", f"tensor execution is {capabilities.execution}"
-            )
-        if not capabilities.state_views or not set(state_fields).issubset(
-            capabilities.state_fields
-        ):
-            raise self._capability_error("joint tensor state", "qpos/qvel views are unavailable")
-        if not torch_device_matches(capabilities.torch_devices, device):
-            raise ValueError(
-                f"Entity '{self.name}' tensor joint-state device {device} is "
-                f"unsupported on backend '{self._backend_type}'; "
-                f"accepted={capabilities.torch_devices}"
-            )
-        try:
-            views = self._backend.get_state_views(state_fields, device=device)
-        except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
-            raise type(exc)(
-                f"Entity '{self.name}' tensor joint-state read on backend "
-                f"'{self._backend_type}': {exc}"
-            ) from exc
-
-        result: dict[str, torch.Tensor] = {}
-        expected_width = len(names)
-        for field, state_field, columns in (
-            ("joint_pos", "qpos", qpos_ids),
-            ("joint_vel", "qvel", qvel_ids),
-        ):
-            raw = views[state_field]
-            if not isinstance(raw, torch.Tensor):
-                raise TypeError(
-                    f"Entity '{self.name}' tensor {field} view on backend "
-                    f"'{self._backend_type}' is {type(raw).__name__}, expected torch.Tensor"
-                )
-            expected_shape = (self._backend.num_envs, expected_width)
-            if raw.ndim != 2 or raw.shape[0] != expected_shape[0]:
-                raise ValueError(
-                    f"Entity '{self.name}' tensor {field} view on backend "
-                    f"'{self._backend_type}' has shape {tuple(raw.shape)}; expected "
-                    f"{expected_shape} after entity column selection"
-                )
-            if int(np.max(columns)) >= raw.shape[1]:
-                raise ValueError(
-                    f"Entity '{self.name}' tensor {field} columns exceed backend "
-                    f"width {raw.shape[1]}"
-                )
-            if raw.dtype != torch.float32 or raw.device != torch.device(device):
-                raise TypeError(
-                    f"Entity '{self.name}' tensor {field} view must be float32 "
-                    f"on {device}; got {raw.dtype} on {raw.device}"
-                )
-            selected = raw[:, np.asarray(columns, dtype=np.intp)]
-            if tuple(selected.shape) != expected_shape:
-                raise ValueError(
-                    f"Entity '{self.name}' tensor {field} selected shape "
-                    f"{tuple(selected.shape)} does not match {expected_shape}"
-                )
-            if not bool(torch.isfinite(selected).all()):
-                raise ValueError(f"Entity '{self.name}' tensor {field} has NaN or Inf")
-            result[field] = selected
-        return EntityTensorStateView(**result)
 
     @staticmethod
     def _validate_tensor_sensor(
@@ -3600,7 +3331,7 @@ class Entity:
 
     def set_joint_position_target(
         self,
-        target: np.ndarray | torch.Tensor,
+        target: torch.Tensor,
         joint_ids: np.ndarray | Sequence[int] | slice | None = None,
         env_ids: torch.Tensor | slice | None = None,
     ) -> None:
@@ -3720,7 +3451,7 @@ class Entity:
 
     def _set_joint_control_target(
         self,
-        target: np.ndarray,
+        target: torch.Tensor,
         joint_ids: np.ndarray | Sequence[int] | slice | None,
         env_ids: torch.Tensor | slice | None,
         *,
@@ -3753,7 +3484,7 @@ class Entity:
 
     def set_joint_velocity_target(
         self,
-        target: np.ndarray,
+        target: torch.Tensor,
         joint_ids: np.ndarray | Sequence[int] | slice | None = None,
         env_ids: torch.Tensor | slice | None = None,
     ) -> None:
@@ -3767,7 +3498,7 @@ class Entity:
 
     def set_joint_effort_target(
         self,
-        target: np.ndarray,
+        target: torch.Tensor,
         joint_ids: np.ndarray | Sequence[int] | slice | None = None,
         env_ids: torch.Tensor | slice | None = None,
     ) -> None:
@@ -5292,7 +5023,6 @@ class EntityScene(Mapping[str, Entity]):
         device: str | torch.device | None = None,
     ) -> None:
         self._backend = backend
-        self._state_read_cache = _EntityStateReadCache()
         self.read_plan: SceneTensorReadPlan | None = None
         materialized: dict[str, Entity] = {}
         for name, cfg in entities.items():
@@ -5309,7 +5039,6 @@ class EntityScene(Mapping[str, Entity]):
                 control_buffer,
                 reset_state,
                 default_qpos=default_qpos,
-                state_read_cache=self._state_read_cache,
             )
         self._entities = MappingProxyType(materialized)
         self._reset_state = reset_state
@@ -5780,12 +5509,10 @@ class EntityScene(Mapping[str, Entity]):
     @contextmanager
     def _scoped_state_reads(self) -> Iterator[None]:
         """Internal ManagerBasedRlEnv boundary for one stable update phase."""
-        with self._state_read_cache.scoped():
-            yield
+        yield
 
     def _invalidate_state_reads(self) -> None:
         """Discard cached backend state after an in-phase simulation mutation."""
-        self._state_read_cache.invalidate()
         if self.read_plan is not None:
             self.read_plan.invalidate()
 
@@ -5866,6 +5593,7 @@ class EntityScene(Mapping[str, Entity]):
 
 
 __all__ = [
+    "DirectKinematicsView",
     "Entity",
     "EntityCfg",
     "EntityData",

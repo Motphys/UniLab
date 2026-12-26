@@ -48,7 +48,7 @@ jobs:
         run: uv build --out-dir dist
       - name: Check distribution metadata
         run: uvx --from twine twine check dist/*
-      - name: Verify RL payload files are in the wheel
+      - name: Verify RL and compiler payload files are in the wheel
         shell: bash
         run: |
           python3 - <<'EOF'
@@ -57,10 +57,12 @@ jobs:
           names = set(zipfile.ZipFile(whl).namelist())
           for entry in (
               'unilab/rl/py.typed',
-              'unilab/rl/runtime/ipc/replay_pipelines/native_h2d_ext.cpp',
+              'unilab/rl/runtime/offpolicy/colocated_runner.py',
+              'unilab/compiler/__init__.py',
+              'unilab/compiler/backends/agent_cuda/codegen.py',
           ):
               assert entry in names, f'{entry} missing from {whl}'
-          print('wheel RL payload ok')
+          print('wheel RL and compiler payload ok')
           EOF
       - name: Install the freshly built wheel
         run: |

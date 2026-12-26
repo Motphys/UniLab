@@ -437,14 +437,18 @@ def test_create_backend_resolves_robot_assets_before_dispatch(monkeypatch: pytes
     def fake_ensure(paths):
         seen.append(list(paths))
 
+    def fake_unisim_create_backend(*_args, **_kwargs):
+        raise RuntimeError("stop-before-xml-load")
+
     monkeypatch.setattr(backend_pkg, "ensure_robot_assets_for_paths", fake_ensure)
+    monkeypatch.setattr(backend_pkg.unisim, "create_backend", fake_unisim_create_backend)
 
     scene = SceneCfg(
         model_file="src/unilab/assets/robots/g1/scene_flat.xml",
         fragment_files=["src/unilab/assets/robots/g1/locomotion_task.xml"],
     )
-    with pytest.raises(ValueError, match="unknown UniSim backend"):
-        backend_pkg.create_backend("__bogus__", scene, 1, 0.02)
+    with pytest.raises(RuntimeError, match="stop-before-xml-load"):
+        backend_pkg.create_backend("mujoco", scene, 1, 0.02)
 
     assert seen == [
         [

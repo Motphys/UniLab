@@ -21,9 +21,10 @@ recorded backend reasons: `base_com` (the CUDA adapter does not advertise the
 body inertial-position payload) and the `push_robot` interval push (the
 adapters expose delta kicks, while the term sets an absolute mid-episode
 velocity). See the UniSim support matrix for engine capability boundaries;
-`mtxwarp` and `mjwarp` install into the same environment, and
-`training.cuda_process_sharing=mps` is available for single-rank runs through
-the user-managed `uni-cumps` daemon.
+`mtxwarp` pins `warp-lang==1.17.0` through `motrixsim-gpu 1.0.0` and cannot
+share an environment with `mjwarp` (`warp-lang>=1.20`); install `mtxwarp` in
+its own environment. `training.cuda_process_sharing=mps` is available for
+single-rank runs through the user-managed `uni-cumps` daemon.
 
 ## MotrixSim CPU
 

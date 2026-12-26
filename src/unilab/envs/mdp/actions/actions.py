@@ -398,9 +398,11 @@ class RelativeJointPositionAction(BaseAction):
 
     def _joint_state(self):
         read_plan = getattr(self._env.scene, "read_plan", None)
-        if read_plan is not None:
-            return read_plan.joint_tensor_view(self._entity)
-        return self._entity.joint_tensor_view(self._device)
+        if read_plan is None:
+            raise NotImplementedError(
+                "RelativeJointPositionAction requires the Manager packed joint-state read plan"
+            )
+        return read_plan.joint_tensor_view(self._entity)
 
     def apply_actions(self) -> None:
         """Publish position targets relative to the current joint positions."""

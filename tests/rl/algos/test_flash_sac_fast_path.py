@@ -355,10 +355,24 @@ def test_fused_learner_eager_fallback_matches_the_stock_fallback() -> None:
 
 
 @_CUDA
-def test_fused_learner_rejects_the_data_parallel_path() -> None:
-    fused = _cuda_learner(fuse_learner_steps=True)
-    with pytest.raises(ValueError, match="fuse_learner_steps"):
-        fused.set_gradient_sync(lambda _parameters: None)
+def test_fused_learner_supports_data_parallel_gradient_sync() -> None:
+    fused = _cuda_learner(fuse_learner_steps=True, dp_whole_cycle_cuda_graph=True)
+    sync_calls: list[int] = []
+
+    def fake_sync(parameters: Any) -> None:
+        sync_calls.append(len(list(parameters)))
+
+    fused.set_gradient_sync(fake_sync)
+    fused.set_gradient_graph_hooks(lambda: None, lambda: None, lambda: None)
+    assert fused.use_update_cycle
+    assert fused._fuse_learner_steps
+
+    batch = _batch(16)
+    metrics = _cycle(fused, 42, batch)
+    assert fused._update_cycle_graph is not None
+    assert sync_calls  # All critic/actor/temp optimizer steps invoked DP sync during capture
+    assert "Loss/critic" in metrics
+    fused.release_cuda_graphs()
     fused.set_gradient_sync(None)
 
 

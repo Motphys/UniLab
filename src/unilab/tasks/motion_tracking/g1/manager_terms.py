@@ -65,9 +65,13 @@ class joint_acc_l2(ManagerTermBase):
 
     def _joint_view(self):
         read_plan = getattr(self._env.scene, "read_plan", None)
-        if read_plan is not None and read_plan.ready:
-            return read_plan.joint_tensor_view(self._entity)
-        return self._entity.joint_tensor_view(self._device)
+        if read_plan is None:
+            raise RuntimeError(
+                f"Reward term '{self.name}' requires the scene compiled SceneTensorReadPlan"
+            )
+        if not read_plan.ready:
+            read_plan.refresh()
+        return read_plan.joint_tensor_view(self._entity)
 
 
 class joint_torque_l2(ManagerTermBase):
@@ -115,10 +119,13 @@ class joint_torque_l2(ManagerTermBase):
     ) -> torch.Tensor:
         del env, action_name, asset_cfg
         read_plan = getattr(self._env.scene, "read_plan", None)
-        if read_plan is not None and read_plan.ready:
-            joint_view = read_plan.joint_tensor_view(self._entity)
-        else:
-            joint_view = self._entity.joint_tensor_view(self._action.tensor_target.device)
+        if read_plan is None:
+            raise RuntimeError(
+                "Reward term 'joint_torque_l2' requires the scene compiled SceneTensorReadPlan"
+            )
+        if not read_plan.ready:
+            read_plan.refresh()
+        joint_view = read_plan.joint_tensor_view(self._entity)
         joint_pos = joint_view.joint_pos.index_select(1, self._target_index)
         joint_vel = joint_view.joint_vel.index_select(1, self._target_index)
         torch.sub(

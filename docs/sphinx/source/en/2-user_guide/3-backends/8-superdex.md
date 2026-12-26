@@ -1,4 +1,12 @@
+---
+orphan: true
+---
+
 # SuperDex Backend
+
+> **Retired backend.** SuperDex has been removed from UniLab's active CLI,
+> configs, and runtime; UniLab now focuses on `mujoco`, `mjwarp`, `motrix`, and
+> `mtxwarp`. This page is retained as historical reference for linked ADRs.
 
 > SuperDex participates in the tensor-only Manager runtime as a packed CPU
 > `HOST_BRIDGE` backend. Its Go2 owner remains a **Configured** research profile.

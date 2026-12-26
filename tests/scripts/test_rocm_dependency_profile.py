@@ -70,19 +70,34 @@ def test_rocm_lock_contains_profile_runtime_dependencies() -> None:
     assert "numba" not in root_dependencies
 
 
-def test_rocm_profile_publishes_genesis_extra() -> None:
+def test_rocm_profile_excludes_retired_extras() -> None:
     for path in (ROOT / "pyproject.toml", ROOT / "pyproject.rocm.toml"):
         project = _project(path)
         extras = project["project"]["optional-dependencies"]
-        assert extras["genesis"] == ["genesis-world==1.3.3"]
+        for retired in ("genesis", "drake", "newton", "superdex"):
+            assert retired not in extras
 
 
-def test_mjwarp_extra_pins_mujoco_41_line() -> None:
-    # mujoco-warp 4.1 pulls mujoco-core only; without an explicit mujoco pin,
+def test_mjwarp_extra_pins_mujoco_42_line() -> None:
+    # mujoco-warp 4.2 pulls mujoco-core only; without an explicit mujoco pin,
     # switching from the newton extra keeps monolithic mujoco 3.11 installed.
     project = _project(ROOT / "pyproject.toml")
     extras = project["project"]["optional-dependencies"]
-    assert extras["mjwarp"] == ["mujoco~=4.1.0", "mujoco-warp~=4.1.0", "warp-lang>=1.15"]
+    assert extras["mujoco"] == ["mujoco~=4.2.0", "mjbatch-uni==0.4.0"]
+    assert extras["mjwarp"] == ["mujoco~=4.2.0", "mujoco-warp~=4.2.0", "warp-lang>=1.20"]
+
+    rocm_extras = _project(ROOT / "pyproject.rocm.toml")["project"]["optional-dependencies"]
+    assert rocm_extras["mujoco"] == ["mujoco~=4.2.0", "mjbatch-uni==0.4.0"]
+
+
+def test_mjwarp_extra_conflicts_with_warp_117_profiles() -> None:
+    # motrixsim-gpu 1.0.0 (mtxwarp) pins warp-lang==1.17.0 while mujoco-warp 4.2
+    # requires warp-lang>=1.20; newton/superdex stay on MuJoCo 3.11.
+    project = _project(ROOT / "pyproject.toml")
+    conflicts = [
+        frozenset(entry["extra"] for entry in pair) for pair in project["tool"]["uv"]["conflicts"]
+    ]
+    assert frozenset({"mjwarp", "mtxwarp"}) in conflicts
 
 
 def test_rl_dependency_group_is_default_in_both_profiles() -> None:

@@ -571,7 +571,10 @@ def test_flash_sac_syncs_each_optimizer_gradient_before_step():
 def _build_flashsac_runner_with_dp_fakes(monkeypatch: pytest.MonkeyPatch, overrides: list[str]):
     """build_runner("flashsac", ...) with learner/env/runner fakes; returns runner kwargs."""
     module = _offpolicy()
-    cfg = _offpolicy_cfg([*overrides, "training.collector_tensor_device=cpu"], algo="flashsac")
+    cfg = _offpolicy_cfg(
+        [*overrides, "training.collector_tensor_device=cpu", "training.colocated_runner=false"],
+        algo="flashsac",
+    )
     # CPU carrier + rank-GPU learner: #2483 attribution-baseline opt-in.
     monkeypatch.setenv(CUDA_LEARNER_CPU_CARRIER_OPT_IN, "1")
     monkeypatch.setattr(module.os, "cpu_count", lambda: 128)

@@ -20,14 +20,8 @@ SUPPORTED_ALGOS = ("ppo", "appo", "sac", "flashsac")
 SUPPORTED_SIMS = (
     "mujoco",
     "mjwarp",
-    "genesis",
-    "newton",
     "motrix",
     "mtxwarp",
-    "superdex",
-    "drake",
-    "isaacsim",
-    "isaacgym",
 )
 SUPPORTED_RENDER_MODES = ("auto", "interactive", "record", "viser", "none")
 SUPPORTED_LIVE_RENDER_MODES = ("none", "viser")
@@ -39,11 +33,7 @@ INTERACTIVE_PLAY_ALGOS = {"ppo", "appo", "sac", "flashsac"}
 # Physics backends whose interactive eval runs through the dedicated MuJoCo
 # viewer script: the selected backend owns the rollout while MuJoCo renders.
 MUJOCO_VIEWER_PHYSICS_SIMS = frozenset({"mujoco", "mjwarp"})
-# Backends whose upstream unisim adapter does not implement the physics-state
-# playback contract the viser viewer renders from (they expose native
-# renderers instead). Supporting viser there requires upstream unisim
-# capability work, so these sims fail closed with an actionable message.
-VISER_UNSUPPORTED_SIMS = frozenset({"genesis"})
+VISER_UNSUPPORTED_SIMS: frozenset[str] = frozenset()
 RESERVED_OVERRIDE_KEYS = {
     "algo",
     "task",
@@ -130,8 +120,7 @@ def _check_runtime_requirements(algo: str, sim: str) -> None:
             "capability, parity, and support-matrix evidence; see issue #1811."
         )
     # The MuJoCo physics backend (unisim.backend.mujoco.backend) needs the
-    # mjbatch native batch engine; plain `mujoco` can also arrive via
-    # other extras (e.g. superdex), so gate on `mjbatch` here.
+    # mjbatch native batch engine, so gate on `mjbatch` here.
     if sim == "mujoco" and (find_spec("mujoco") is None or find_spec("mjbatch") is None):
         raise SystemExit(
             "sim=mujoco requires the MuJoCo extra. Install it with "
@@ -143,21 +132,6 @@ def _check_runtime_requirements(algo: str, sim: str) -> None:
             "`pip install unilab[mjwarp]` (or `uv sync --extra mjwarp` in a source checkout)."
         )
     del algo
-    if sim == "genesis":
-        from unisim.backend.genesis.dependencies import genesis_dependencies_available
-
-        if not genesis_dependencies_available():
-            raise SystemExit(
-                "sim=genesis requires the genesis-world extra (pinned 1.3.3, torch>=2.8). "
-                "Install it with `pip install unilab[genesis]` (or `uv sync --extra genesis` "
-                "in a source checkout; see the Genesis backend docs page)."
-            )
-    if sim == "newton" and find_spec("newton") is None:
-        raise SystemExit(
-            "sim=newton requires the newton extra (pinned 1.5.1). Install it with "
-            "`pip install unilab[newton]` (or `uv sync --extra newton` in a source "
-            "checkout)."
-        )
     if sim == "motrix" and find_spec("motrixsim") is None:
         raise SystemExit(
             "sim=motrix requires the motrix extra (pinned motrixsim-core). Install it with "
@@ -179,50 +153,6 @@ def _check_runtime_requirements(algo: str, sim: str) -> None:
                 "sim=mtxwarp requires the mtxwarp extra (CUDA-resident MotrixSim plus "
                 "warp-lang 1.17). Install it with `pip install unilab[mtxwarp]` (or "
                 "`uv sync --extra mtxwarp` in a source checkout)."
-            )
-    if sim == "isaacsim":
-        from unisim.backend.isaacsim.dependencies import isaacsim_runtime_available
-
-        if not isaacsim_runtime_available():
-            raise SystemExit(
-                "sim=isaacsim requires the external Python 3.11 IsaacSim/IsaacLab worker. "
-                "Run scripts/tools/setup_isaacsim_env.sh and set "
-                "UNISIM_ISAACSIM_HOME when using a non-default install root."
-            )
-    if sim == "isaacgym":
-        from unisim.backend.isaacgym.dependencies import isaacgym_runtime_available
-
-        if not isaacgym_runtime_available():
-            raise SystemExit(
-                "sim=isaacgym requires the external Python 3.8 IsaacGym Preview 4 worker. "
-                "Run scripts/tools/setup_isaacgym_env.sh and set "
-                "UNISIM_ISAACGYM_HOME when using a non-default install root."
-            )
-    if sim == "superdex":
-        from unisim.backend.superdex.dependencies import superdex_dependencies_available
-
-        if not superdex_dependencies_available():
-            raise SystemExit(
-                "sim=superdex requires Python 3.12 or 3.13 on Linux x86_64 and the "
-                "SuperDex Physics/Robotics runtime. Install it with "
-                "`uv sync --extra superdex` in a source checkout "
-                "(or `pip install unilab[superdex]`)."
-            )
-    if sim == "drake":
-        if find_spec("drake_uni") is None:
-            raise SystemExit(
-                "sim=drake requires the Drake extra and a built DrakeUni batch extension. "
-                "Run scripts/tools/setup_drake_env.sh --download-drake in a source checkout."
-            )
-        from unisim.backend.drake.backend import ensure_drake_batch_available
-
-        available, error = ensure_drake_batch_available()
-        if not available:
-            detail = str(error) if error is not None else "unknown import error"
-            raise SystemExit(
-                "sim=drake could not load the DrakeUni batch extension. Set DRAKE_HOME and "
-                "the platform library path (LD_LIBRARY_PATH on Linux, DYLD_LIBRARY_PATH on "
-                f"macOS); details: {detail}"
             )
 
 
@@ -516,16 +446,6 @@ def build_command(
         and _override_value(overrides, "training.live_render_mode") is None
     ):
         generated.append(f"training.live_render_mode={live_render_mode}")
-    if (
-        mode == "eval"
-        and sim == "superdex"
-        and selected_mode is not None
-        and selected_mode.strip().lower() == "interactive"
-        and _override_value(overrides, "training.play_env_num") is None
-    ):
-        # Native superdex interactive rendering draws exactly one scene; the
-        # owner layer also switches the env to the serial executor.
-        generated.append("training.play_env_num=1")
     if use_viewer_play and _override_value(overrides, "interactive.action_mode") is None:
         # The low-level viewer defaults to zero actions for debugging, while
         # eval must preserve the policy-control behavior of the train scripts.

@@ -21,7 +21,6 @@ from unilab.base.config_adapter import (
 from unilab.base.env_factory import registry_env_factory
 from unilab.base.process_device import (
     configure_backend_process_device,
-    pin_genesis_device_before_cuda_init,
 )
 from unilab.interruption import graceful_keyboard_interrupt
 from unilab.rl import RslRlVecEnvAdapter
@@ -211,9 +210,8 @@ def play_appo(
     print(f"Using device for play: {device}")
 
     playback_cfg = policy_playback_config(cfg)
-    # Genesis pins CUDA_VISIBLE_DEVICES for a non-zero request; adopt the bound
-    # in-process device for the policy and the env override.  CUDA-only backends
-    # reject a CPU/MPS learner before playback constructs.
+    # Bind backend process device before playback construction; CUDA-only
+    # backends reject a CPU/MPS learner before playback constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
@@ -293,16 +291,6 @@ def play_appo(
 @graceful_keyboard_interrupt
 @hydra.main(version_base="1.3", config_path="../conf/appo", config_name="config")
 def main(cfg: DictConfig) -> None:
-    # Genesis/Quadrants binds the first CUDA_VISIBLE_DEVICES entry, and even
-    # torch.cuda.is_available() latches the variable in the CUDA runtime, so
-    # the pin must precede registry bootstrap and device auto-detection
-    # (issue #1508).  APPO has no device topology; only an explicit learner
-    # device can require the pin.
-    pinned_device = pin_genesis_device_before_cuda_init(
-        str(cfg.training.sim_backend),
-        learner_device=cfg.training.device,
-    )
-
     ensure_registries()
 
     # Convert algo config to plain dict for APPORunner / RSL-RL internals
@@ -317,16 +305,8 @@ def main(cfg: DictConfig) -> None:
         collector_device = "mps" if torch.backends.mps.is_available() else "cuda"
 
     learner_device = cfg.training.device or default_device(torch)
-    if pinned_device is not None:
-        # The process was pinned to its requested GPU; use the in-process
-        # index for both learner and collector.
-        learner_device = pinned_device
-        if collector_device is not None and _is_cuda_device(collector_device):
-            collector_device = pinned_device
 
-    # A non-zero Genesis request pins CUDA_VISIBLE_DEVICES process-wide
-    # (Quadrants only honors the first visible device); the bound in-process
-    # device replaces both the learner and collector device.  CUDA-only backends
+    # Bind backend process device before env construction; CUDA-only backends
     # reject a CPU/MPS learner before training constructs.
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), learner_device)
     if bound_device is not None:

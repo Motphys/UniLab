@@ -19,8 +19,9 @@ uv run train --algo flashsac --task g1_motion_tracking --sim mtxwarp
 被禁用并记录了后端原因：`base_com`（CUDA adapter 不公开质心位置 payload）
 与 `push_robot` interval push（adapter 提供 delta kick，而该 term 要求
 episode 中途的绝对速度写入）。引擎支持范围见 UniSim 支持矩阵；
-`mtxwarp` 与 `mjwarp` 可同环境安装；单 rank 训练可通过用户管理的
-`uni-cumps` daemon 使用 `training.cuda_process_sharing=mps`。
+`mtxwarp` 通过 `motrixsim-gpu 1.0.0` 钉定 `warp-lang==1.17.0`，无法与
+`mjwarp`（`warp-lang>=1.20`）共享同一环境，请单独安装 `mtxwarp` 环境。单 rank
+训练可通过用户管理的 `uni-cumps` daemon 使用 `training.cuda_process_sharing=mps`。
 
 ## MotrixSim CPU
 

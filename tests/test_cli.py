@@ -163,89 +163,6 @@ def test_eval_mujoco_interactive_honors_profile_and_render_override(
     ]
 
 
-def _make_superdex_eval_checkout(root: Path) -> None:
-    (root / "scripts").mkdir(parents=True)
-    (root / "scripts" / "train_rsl_rl.py").write_text("", encoding="utf-8")
-    owner_dir = root / "conf" / "ppo" / "task" / "go2_joystick_flat"
-    owner_dir.mkdir(parents=True)
-    (owner_dir / "superdex.yaml").write_text(
-        "training:\n  sim_backend: superdex\n", encoding="utf-8"
-    )
-
-
-def _pretend_superdex_runtime_is_available(monkeypatch: pytest.MonkeyPatch) -> None:
-    from unisim.backend.superdex import dependencies
-
-    monkeypatch.setattr(dependencies, "superdex_dependencies_available", lambda: True)
-
-
-def test_eval_superdex_interactive_forces_single_env_on_train_play_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _make_superdex_eval_checkout(tmp_path)
-    _pretend_superdex_runtime_is_available(monkeypatch)
-
-    command = cli.build_command(
-        mode="eval",
-        algo="ppo",
-        task="go2_joystick_flat",
-        sim="superdex",
-        overrides=[],
-        load_run="-1",
-        render_mode="interactive",
-        root=tmp_path,
-    )
-
-    # SuperDex interactive eval keeps the train-script play path (the native
-    # Polyscope viewer renders it) but collapses to the single scene the
-    # viewer draws; the owner layer switches the env to the serial executor.
-    assert command[1] == str(tmp_path / "scripts" / "train_rsl_rl.py")
-    assert "training.play_render_mode=interactive" in command
-    assert "training.play_env_num=1" in command
-
-
-def test_eval_superdex_interactive_preserves_explicit_play_env_num(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _make_superdex_eval_checkout(tmp_path)
-    _pretend_superdex_runtime_is_available(monkeypatch)
-
-    command = cli.build_command(
-        mode="eval",
-        algo="ppo",
-        task="go2_joystick_flat",
-        sim="superdex",
-        overrides=["training.play_env_num=4"],
-        load_run="-1",
-        render_mode="interactive",
-        root=tmp_path,
-    )
-
-    assert "training.play_env_num=4" in command
-    assert "training.play_env_num=1" not in command
-
-
-def test_eval_superdex_record_does_not_force_play_env_num(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _make_superdex_eval_checkout(tmp_path)
-    _pretend_superdex_runtime_is_available(monkeypatch)
-
-    command = cli.build_command(
-        mode="eval",
-        algo="ppo",
-        task="go2_joystick_flat",
-        sim="superdex",
-        overrides=[],
-        load_run="-1",
-        render_mode="record",
-        root=tmp_path,
-    )
-
-    assert "training.play_render_mode=record" in command
-    assert not any(o.startswith("training.play_env_num=") for o in command)
-
-
 def test_eval_mujoco_interactive_preserves_explicit_action_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -499,19 +416,8 @@ def test_train_live_viser_render_mode_forwards_override_and_validates(
     assert command[1] == str(scripts_dir / "train_rsl_rl.py")
     assert "training.live_render_mode=viser" in command
 
-    # Unsupported sim fails closed.
-    owner_dir = tmp_path / "conf" / "ppo" / "task" / "go2_joystick_flat"
-    (owner_dir / "genesis.yaml").write_text("training:\n  sim_backend: genesis\n", encoding="utf-8")
-    monkeypatch.setattr(
-        "unisim.backend.genesis.dependencies.genesis_dependencies_available",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        cli,
-        "find_spec",
-        lambda name: ModuleSpec(name, loader=None) if name == "mujoco" else None,
-    )
-    with pytest.raises(SystemExit, match="physics-state playback contract"):
+    # Retired sims fail closed before reaching viser validation.
+    with pytest.raises(SystemExit, match="sim=genesis is temporarily outside"):
         cli.build_command(
             mode="train",
             algo="ppo",
@@ -523,6 +429,7 @@ def test_train_live_viser_render_mode_forwards_override_and_validates(
         )
 
     # Missing mujoco package fails closed for live viser even when the physics sim is installed.
+    owner_dir = tmp_path / "conf" / "ppo" / "task" / "go2_joystick_flat"
     (owner_dir / "motrix.yaml").write_text("training:\n  sim_backend: motrix\n", encoding="utf-8")
     monkeypatch.setattr(
         cli,
@@ -1132,31 +1039,6 @@ def test_demo_main_teaser_dispatches_to_render_teaser(
     rc = cli.demo_main(["teaser"])
     assert rc == 0
     assert called == ["rendered"]
-
-
-def _pretend_genesis_runtime(monkeypatch: pytest.MonkeyPatch, available: bool) -> None:
-    from unisim.backend.genesis import dependencies as genesis_deps
-
-    monkeypatch.setattr(genesis_deps, "genesis_dependencies_available", lambda: available)
-
-
-def test_genesis_runtime_dependency_probe_runs_after_scope_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "scripts").mkdir(parents=True)
-    (tmp_path / "scripts" / "train_rsl_rl.py").write_text("", encoding="utf-8")
-    (tmp_path / "conf").mkdir()
-    _pretend_genesis_runtime(monkeypatch, available=False)
-
-    with pytest.raises(SystemExit, match="uv sync --extra genesis"):
-        cli.build_command(
-            mode="train",
-            algo="ppo",
-            task="g1_walk_flat",
-            sim="genesis",
-            overrides=[],
-            root=tmp_path,
-        )
 
 
 def _make_custom_algo_checkout(

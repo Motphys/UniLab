@@ -29,11 +29,11 @@ def _training_cfg(sim_backend: str, collector_tensor_device: str) -> Any:
 
 
 def test_env_device_overrides_route_the_backend_and_the_collector_tensor() -> None:
-    cfg = _training_cfg("genesis", "auto")
+    cfg = _training_cfg("mtxwarp", "auto")
 
     routed = apply_env_device_overrides(cfg, {"keep": 1}, learner_device="cuda:1")
 
-    assert routed == {"keep": 1, "genesis_device_id": 1}
+    assert routed == {"keep": 1, "mtxwarp_device": "cuda:1"}
 
 
 def test_env_device_overrides_read_the_collector_tensor_request_from_the_config() -> None:

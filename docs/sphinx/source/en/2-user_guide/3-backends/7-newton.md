@@ -1,5 +1,12 @@
+---
+orphan: true
+---
+
 # Newton Backend
 
+> **Retired backend.** Newton has been removed from UniLab's active CLI,
+> configs, and runtime; UniLab now focuses on `mujoco`, `mjwarp`, `motrix`, and
+> `mtxwarp`. This page is retained as historical reference for linked ADRs.
 
 [Newton](https://github.com/newton-physics/newton) (PyPI distribution
 `newton`, pinned to 1.5.1) is a GPU physics simulator built on Warp that
@@ -51,7 +58,7 @@ The extra pins `newton==1.5.1`, `mujoco-warp==3.11.0`, and `mujoco==3.11.0`
 exactly, requires `warp-lang>=1.16.0` (resolved to 1.17.0 in `uv.lock`), and
 includes the native ViewerGL dependencies (`pyglet>=2.1.6,<3`,
 `imgui-bundle>=1.92.0`). The `mujoco` and `mjwarp` extras
-now use the MuJoCo 4.1.0 line, so their dependency resolver declarations are
+now use the MuJoCo 4.2.0 line, so their dependency resolver declarations are
 explicitly mutually exclusive with `newton`. Install Newton in a separate
 environment; do not combine it with the `mujoco` or `mjwarp` extra.
 

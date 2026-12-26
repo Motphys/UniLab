@@ -1,5 +1,11 @@
+---
+orphan: true
+---
+
 # Newton 后端
 
+> **已退役后端。** Newton 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 [Newton](https://github.com/newton-physics/newton)（PyPI 分发名 `newton`，
 仓库钉在 1.5.1）是基于 Warp 的 GPU 物理仿真器，UniLab 以**进程内**方式
@@ -48,7 +54,7 @@ pip install "unilab[newton]"
 `mujoco==3.11.0`，要求 `warp-lang>=1.16.0`（`uv.lock` 解析为 1.17.0），并包含
 原生 ViewerGL 依赖（`pyglet>=2.1.6,<3`、`imgui-bundle>=1.92.0`）。`mujoco` 和
 `mjwarp` extra
-现使用 MuJoCo 4.1.0 版本线，依赖解析声明与 `newton` 明确互斥。请在独立环境
+现使用 MuJoCo 4.2.0 版本线，依赖解析声明与 `newton` 明确互斥。请在独立环境
 中安装 Newton，不要与 `mujoco` 或 `mjwarp` extra 组合安装。
 
 前置条件：

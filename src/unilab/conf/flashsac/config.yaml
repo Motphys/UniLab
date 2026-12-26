@@ -62,10 +62,13 @@ algo:
     compile_full_objectives: true
     dp_whole_cycle_cuda_graph: true
     use_whole_cycle_cuda_graph: true
-    fuse_learner_steps: false
+    fuse_learner_steps: true
 
 training:
   task_name: G1WalkFlat
+  # Single-process dual-stream co-located runner (CUDA graph on GPU-resident
+  # backends, direct in-process HOST_BRIDGE fallback on CPU backends).
+  colocated_runner: true
   # list[list[int]] | null; one CPU-id segment per rank for the collector's
   # MuJoCo pool; null = auto partition of cpu_count // world_size per rank.
   dp_collector_cpu_ids: null

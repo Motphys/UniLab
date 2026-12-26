@@ -73,9 +73,9 @@ class TorchEnvState:
 
 # Backends whose ``step_tensor`` publishes an event-backed asynchronous step
 # receipt (a unisim ``CompletionToken`` carried in ``info["completion"]``).
-# Event-backed Genesis and MJWarp CUDA paths publish a receipt per step;
+# Event-backed MJWarp CUDA paths publish a receipt per step;
 # synchronous host-bridge producers publish none.
-_EVENT_BACKED_STEP_RECEIPT_BACKENDS = frozenset({"genesis", "mjwarp"})
+_EVENT_BACKED_STEP_RECEIPT_BACKENDS = frozenset({"mjwarp"})
 
 # Give lazily allocated buffers eager executions before CUDA graph capture.
 _AUTORESET_GRAPH_WARMUP = 2
@@ -93,6 +93,9 @@ class TorchEnv(ABEnv):
     # Fixed-shape step defaults; ``_configure_fixed_shape_step`` overrides them
     # in the constructor. Declared on the class so constructor-free instances
     # (unit-test shells built with ``__new__``) take the ordinary step path.
+    # Protected subclass protocol switch: subclasses owning an end-to-end CUDA
+    # graph step may set this to True and override ``_step_direct``.
+    _direct_step_lifecycle: bool = False
     _masked_autoreset: bool = False
     _persistent_step_buffers: bool = False
     _autoreset_reset_active: bool = False
@@ -142,7 +145,10 @@ class TorchEnv(ABEnv):
         self._pending_control_finite_check: torch.Tensor | bool | None = None
         self._reset_obs_finite_valid = torch.ones((), dtype=torch.bool, device=self._device)
         self._reset_done_count = torch.zeros((), dtype=torch.int64, device=self._device)
-        self._reset_done_diagnostics = ResetDoneDiagnostics(self._device)
+        self._enable_diagnostics = bool(getattr(cfg, "enable_diagnostics", False))
+        self._reset_done_diagnostics = ResetDoneDiagnostics(
+            self._device, enabled=self._enable_diagnostics
+        )
         self._reset_done_interval_published_step = -1
         self._tensor_runtime_bound = False
         self._last_initial_episode_steps: torch.Tensor | None = None
@@ -242,6 +248,11 @@ class TorchEnv(ABEnv):
         self._active_graph_capture: ExternalGraphCapture | None = None
         self._autoreset_graph: AutoresetGraph | None = None
         self._working_state: TorchEnvState | None = None
+
+    @property
+    def enable_diagnostics(self) -> bool:
+        """Whether per-step PhaseTimer and device ResetDoneDiagnostics are enabled."""
+        return self._enable_diagnostics
 
     @property
     def device(self) -> torch.device:
@@ -349,13 +360,13 @@ class TorchEnv(ABEnv):
 
     def measure_reset_done(self, *keys: str) -> AbstractContextManager[None]:
         """Measure reset phases only inside the active fixed-shape autoreset."""
-        if self._reset_done_diagnostics_active:
+        if self._reset_done_diagnostics_active and self._enable_diagnostics:
             return self._reset_done_diagnostics.measure(*keys)
         return nullcontext()
 
     def record_reset_done_count(self, key: str, value: int | float | torch.Tensor) -> None:
         """Accumulate a known count inside the active fixed-shape autoreset."""
-        if self._reset_done_diagnostics_active:
+        if self._reset_done_diagnostics_active and self._enable_diagnostics:
             self._reset_done_diagnostics.add_count(key, value)
 
     def reset_selection_blockers(self) -> list[str]:
@@ -451,6 +462,11 @@ class TorchEnv(ABEnv):
         backend, updates the tensor state, and runs the selected-row
         autoreset. Per-phase timings are published under ``info["timing"]``.
 
+        Subclasses owning an end-to-end CUDA graph step (for example, captured
+        via ``backend.torch_graph_capture_scope``) may opt in by setting
+        ``_direct_step_lifecycle = True`` and overriding :meth:`_step_direct`
+        to bypass the default :meth:`_step` lifecycle.
+
         Args:
             actions: Float32 action tensor of shape
                 ``(num_envs, *action_space.shape)`` on the env device.
@@ -460,6 +476,8 @@ class TorchEnv(ABEnv):
             ``terminated`` and ``truncated`` tensors are fresh and caller-owned;
             later steps do not mutate them.
         """
+        if self._direct_step_lifecycle:
+            return self._step_direct(actions)
         previous_state = self._state
         try:
             return self._step(actions)
@@ -467,8 +485,24 @@ class TorchEnv(ABEnv):
             self._state = previous_state
             raise
 
+    def _step_direct(self, actions: torch.Tensor) -> TorchEnvState:
+        """Protected subclass protocol hook for zero-sync whole-step graph execution.
+
+        Intended for ``TorchEnv`` subclasses that capture an end-to-end CUDA
+        graph (for example through ``backend.torch_graph_capture_scope``) and
+        opt in via the protected class flag ``_direct_step_lifecycle = True``.
+        Dispatching here bypasses :meth:`_step`'s per-step ``PhaseTimer``
+        syscalls, ``done.any()``/``nonzero()`` host reads, and per-step
+        ``poll_finite_validation().item()`` synchronization. Subclasses opting
+        in remain responsible for caller-paced finite and solver-overflow
+        checks.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} enabled _direct_step_lifecycle without overriding _step_direct()"
+        )
+
     def _step(self, actions: torch.Tensor) -> TorchEnvState:
-        timer = PhaseTimer()
+        timer = PhaseTimer(enabled=self._enable_diagnostics)
         with timer.phase("action_validate", cpu=False):
             self._validate_action_contract(actions)
             self._record_action_finite(actions)
@@ -972,12 +1006,13 @@ class TorchEnv(ABEnv):
         assert selection is not None
         state = self._state
         diagnostics = self._reset_done_diagnostics
-        diagnostics.begin()
+        self._reset_done_diagnostics.begin()
         done = selection.mask
         with diagnostics.measure("reset_done_total_ms"):
             torch.logical_or(state.terminated, state.truncated, out=done)
-            self._reset_done_count.copy_(done.sum())
-            diagnostics.add_count("reset_done_count", done.sum())
+            if self._enable_diagnostics:
+                self._reset_done_count.copy_(done.sum())
+                diagnostics.add_count("reset_done_count", self._reset_done_count)
             with diagnostics.measure("reset_done_terminal_obs_ms"):
                 state.info["steps"].masked_fill_(done, 0)
                 final_observation = self._ensure_final_observation_scratch()
@@ -1217,10 +1252,6 @@ class TorchEnv(ABEnv):
         output_video: str | PathLike[str] | None,
     ) -> PlayRenderPlan:
         """Resolve high-level playback mode through the concrete backend."""
-        if self._backend.backend_type == "drake" and (
-            play_render_mode is None or str(play_render_mode).strip().lower() == "auto"
-        ):
-            play_render_mode = "record"
         return self._backend.resolve_play_render_plan(
             play_render_mode=play_render_mode,
             play_steps=play_steps,
@@ -1365,7 +1396,8 @@ class TorchEnv(ABEnv):
 
     def _publish_reset_done_interval(self) -> None:
         if (
-            not self._masked_autoreset
+            not self._enable_diagnostics
+            or not self._masked_autoreset
             or self._state is None
             or self.step_counter == 0
             or self._reset_done_interval_published_step == self.step_counter

@@ -17,5 +17,8 @@ training:
   collector_metrics_interval: 100
 
 env:
+  compile:
+    mode: agent_cuda
+    whole_step_cuda_graph: true
   events:
     push_robot: null

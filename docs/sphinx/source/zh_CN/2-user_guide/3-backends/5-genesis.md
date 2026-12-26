@@ -1,4 +1,11 @@
+---
+orphan: true
+---
+
 # Genesis 后端
+
+> **已退役后端。** Genesis 已从 UniLab 活跃 CLI、配置与运行时中移除；UniLab
+> 现聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`。本页作为 ADR 历史参考保留。
 
 [Genesis](https://github.com/Genesis-Embodied-AI/Genesis)（PyPI 分发名
 `genesis-world`，仓库钉在 1.3.3）是一个 GPU 物理仿真器，UniLab 以

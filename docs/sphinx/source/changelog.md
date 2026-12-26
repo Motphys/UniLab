@@ -13,10 +13,204 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
-## Unreleased / 未发布
+## 1.8.1 (2026-12-26)
+
+### Added / 新增
+
+- Added the `CompiledStepRuntime` protocol (`unilab.base.contracts.rollout`),
+  `CompileCfg.mode="custom"`, and the protected
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)` hook
+  (along with protected external-capture helpers) so multi-entity and custom
+  `ManagerBasedRlEnv` subclasses can supply a task-owned compiled runtime under
+  `cfg.compile` without patching `CompiledTaskRuntime` or private attributes
+  (ADR-0025). 新增 `CompiledStepRuntime` 协议（`unilab.base.contracts.rollout`）、
+  `CompileCfg.mode="custom"` 与受保护钩子
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)`
+  （及受保护外部图捕获辅助方法），使多实体与自定义 `ManagerBasedRlEnv` 子类可
+  通过 `cfg.compile` 注入任务自有编译运行时，无需修改 `CompiledTaskRuntime` 或
+  猴子补丁私有属性（ADR-0025）。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
 
 ### Changed / 变更
 
+- Aligned `ColocatedOffPolicyRunner` admission with the full 7-member
+  `CompiledRolloutEnv` protocol (removing the partial 5-attribute duck-type
+  fallback); environments setting `supports_device_graph_capture=True` without
+  implementing `graph_generators` and `on_graph_replay` now fail closed with
+  `TypeError` instead of silently skipping RNG generator registration or
+  post-replay host-transition replay. 将 `ColocatedOffPolicyRunner` 的环境准入与
+  完整的 7 成员 `CompiledRolloutEnv` 协议对齐（移除仅检查 5 个属性的部分鸭子类型
+  回退）；声明 `supports_device_graph_capture=True` 但未实现 `graph_generators`
+  与 `on_graph_replay` 的环境现会 fail-closed 抛出 `TypeError`，不再静默跳过 RNG
+  生成器注册或重放后 host transition 重放。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
+
+### Fixed / 修复
+
+- Decouple `RolloutTensorBuffers.{terminated, truncated, done}` from
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` (and stop
+  rebinding `TerminationManager._*_buf` in `_allocate_rollout_buffers()` /
+  `allocate_rollout_buffers()`): autoreset now clears pending-reset flags on
+  `env.reset_*` (preserving curriculum semantics on subsequent explicit resets)
+  without wiping `rollout_buffers.{terminated, truncated, done}` for custom
+  `CompiledStepRuntime` implementations calling `_masked_autoreset_body()`,
+  while explicit resets clear both `env.reset_*` and `rollout_buffers` on reset
+  rows. 将 `RolloutTensorBuffers.{terminated, truncated, done}` 与
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` 解耦（并不再在
+  `_allocate_rollout_buffers()` / `allocate_rollout_buffers()` 中重绑
+  `TerminationManager._*_buf`）：autoreset 在清空 `env.reset_*` 待重置标志（保持后续显式
+  `reset()` 的课程学习语义）时不再静默清空自定义 `CompiledStepRuntime` 调用
+  `_masked_autoreset_body()` 后的 `rollout_buffers.{terminated, truncated, done}`，
+  而显式 `reset()` 仍会同步清空对应行的 `env.reset_*` 与 `rollout_buffers`。
+  ([#2776](https://github.com/Motphys/UniLab/issues/2776))
+- Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
+  `ManagerBasedRlEnv`: pass `capture_error_mode="thread_local"` to the backend
+  scope, bind `_active_graph_capture` so `record_host_transition()` records
+  callbacks, and replay them while syncing `step_counter_tensor` in
+  `on_graph_replay()`. Add the protected `_step_in_place_graph_capture` opt-in
+  for subclasses supplying their own fixed-shape `step_in_place()`. 修复
+  `ManagerBasedRlEnv` 非 `CompiledTaskRuntime` 分支的外部图捕获生命周期：向
+  backend scope 传入 `capture_error_mode="thread_local"`，绑定
+  `_active_graph_capture` 使 `record_host_transition()` 记录回调，并在
+  `on_graph_replay()` 中重放这些回调、同步 `step_counter_tensor`；同时新增受保护
+  的 `_step_in_place_graph_capture` 子类开关。 ([#2769](https://github.com/Motphys/UniLab/issues/2769))
+- Rebind FlashSAC whole-cycle device LR buffers, `RowRenormalizer`,
+  `TableLerp` Polyak tables, and `FusedAdamRenormPolyak` fused-step caches
+  independently per optimizer after optimizer replacement (pruning stale keys,
+  invalidating stale captured graphs, and materializing empty capturable
+  optimizer state before capture) instead of raising `KeyError` on
+  `id(optimizer)` or executing stale parameter/optimizer kernel tables; skip
+  cache refresh during CUDA graph capture. 优化器被替换后按优化器独立重新绑定
+  FlashSAC 整周期设备端 LR 缓冲、`RowRenormalizer`、`TableLerp` Polyak 表与
+  `FusedAdamRenormPolyak` 融合步缓存（清理过期键、失效旧图并在捕获前物化空优化器
+  状态），避免按 `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器/旧参数地址的
+  kernel 表；在 CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
+
+## 1.8.0 (2026-12-25)
+
+### Breaking Changes / 破坏性变更
+
+- Removed the six non-priority physics backends (`genesis`, `newton`, `drake`,
+  `superdex`, `isaacsim`, `isaacgym`) and legacy `native_h2d` staging from
+  UniLab configs, CLI, optional extras, and backend factory; UniLab now focuses
+  on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`. 移除六个非优先物理后端
+  （`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、`isaacgym`）及旧版
+  `native_h2d` 中转路径；UniLab 聚焦 `mujoco`、`mjwarp`、`motrix` 与
+  `mtxwarp`。
+- Removed the duplicate `critic.terms.sac_base_lin_vel` observation term from
+  `g1_motion_tracking` (`flashsac` and `sac` base configs). Because
+  `env.observations` is in the strict Sim2Sim `DENYLIST`, pre-v1.8
+  `g1_motion_tracking` checkpoints expect the old critic observation layout and
+  require retraining or explicitly restoring `sac_base_lin_vel` in the critic
+  config when evaluating legacy checkpoints. 从 `g1_motion_tracking`
+  （`flashsac` 与 `sac` 基础配置）中移除了重复的
+  `critic.terms.sac_base_lin_vel` 观测项。由于 `env.observations` 属于严格的
+  Sim2Sim `DENYLIST`，v1.8 之前的 `g1_motion_tracking` checkpoint 依赖旧的
+  critic 观测维度，需重新训练或在评估旧 checkpoint 时显式恢复该 critic 观测项。
+
+### Added / 新增
+
+- Added the multi-backend MDP compiler (`unilab.compiler`) with `TaskIR`,
+  automatic symbolic/functional manager tracing, DCE/CSE/scratch-arena passes,
+  counter-based GPU PRNG, differential parity and CUDA-graph capture
+  verification (`verifier.py`), and four interchangeable backends: Route A
+  (`inductor` whole-stage `torch.compile`), Route B1 (`triton` megakernels),
+  Route B2 (`warp` megakernels), and Route C (`agent_cuda` NVCC-cached CUDA
+  megakernels, default on `g1_motion_tracking/mjwarp` with fail-closed
+  fallback). 新增多后端 MDP 编译器（`unilab.compiler`），包含 `TaskIR`、
+  Manager 自动符号/函数式追踪、DCE/CSE/静态工作区优化、基于计数器的 GPU PRNG、
+  数值差分与 CUDA Graph 捕获验证（`verifier.py`），以及四种可互换编译后端：
+  Route A（`inductor` 整阶段 `torch.compile`）、Route B1（`triton` 融合核）、
+  Route B2（`warp` 融合核）与 Route C（`agent_cuda` 基于 NVCC 磁盘缓存的 CUDA
+  融合核，在 `g1_motion_tracking/mjwarp` 默认启用并在不支持的项上 fail-closed
+  回退）。
+- Added the `CompiledRolloutEnv` / `RolloutTensorBuffers` contract
+  (`unilab.base.contracts.rollout`), the single-process dual-stream
+  `ColocatedOffPolicyRunner` capturing actor exploration + environment
+  `step_in_place()` + `DirectDeviceReplay` Triton scatter/sample kernels into a
+  unified rollout CUDA Graph overlapped with the fused FlashSAC learner graph.
+  新增 `CompiledRolloutEnv` / `RolloutTensorBuffers` 契约
+  （`unilab.base.contracts.rollout`）与单进程双流 `ColocatedOffPolicyRunner`，
+  将 actor 探索、环境 `step_in_place()` 与 `DirectDeviceReplay` Triton
+  写入/采样核捕获进统一 rollout CUDA Graph，并与融合后的 FlashSAC learner graph
+  重叠执行。
+
+### Changed / 变更
+
+- Pruned retired non-priority backends (`genesis`, `newton`, `drake`,
+  `superdex`, `isaacsim`, `isaacgym`) and legacy `native_h2d` staging, focusing
+  the runtime on `mujoco`, `mjwarp`, `motrix`, and `mtxwarp`; raised the
+  `unisim-core` floor to `~=2.13.0` across both the CUDA and ROCm tracks
+  (pinning `unisim-core 2.13.0` in `uv.lock` and `uv.rocm.lock` for
+  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643));
+  de-bloated entity/manager hot paths with direct kinematics views, active XML
+  sensor pruning, opt-in diagnostics (`enable_diagnostics=false`), and
+  device-safe `G1PenaltyCurriculum` (`ResetSelection`). 移除已退役的非优先后端
+  （`genesis`、`newton`、`drake`、`superdex`、`isaacsim`、`isaacgym`）与旧版
+  `native_h2d` 中转路径，聚焦 `mujoco`、`mjwarp`、`motrix` 与 `mtxwarp`；将
+  CUDA 与 ROCm 双轨的 `unisim-core` 依赖下限提升至 `~=2.13.0`（在 `uv.lock`
+  与 `uv.rocm.lock` 中锁定 `unisim-core 2.13.0`，对应
+  [unilabsim/unisim#643](https://github.com/unilabsim/unisim/pull/643)）；通过
+  直读运动学视图、XML 活跃传感器裁剪、默认关闭诊断开销
+  （`enable_diagnostics=false`）及设备端 `G1PenaltyCurriculum`
+  （`ResetSelection`）精简实体与 Manager 热路径。
+
+## 1.7.3 (2026-12-23)
+
+### Added / 新增
+
+- Added `should_stop` and `start_collector_before_prepare` keyword arguments to
+  `DoubleBufferOffPolicyRunner.learn()` for single-learner external stop polling
+  after each iteration and overlapping collector environment startup with
+  learner compilation; coordination queue publishing now treats learner `BUSY`
+  as deadline-free and fails fast when the learner stops or dies, and `dp_sync`
+  rejects the new options with `ValueError`
+  ([#2764](https://github.com/Motphys/UniLab/issues/2764)). 为
+  `DoubleBufferOffPolicyRunner.learn()` 新增 `should_stop` 与
+  `start_collector_before_prepare` 关键字参数，支持单 learner 每次迭代后的外部
+  停止轮询，以及 collector 环境构建与 learner 编译重叠；协调队列发布在 learner
+  `BUSY` 期间不设墙钟超时，并在 learner 停止或退出时快速报错，`dp_sync` 下传入新
+  参数会显式抛出 `ValueError`（[#2764](https://github.com/Motphys/UniLab/issues/2764)）。
+
+### Fixed / 修复
+
+- Fixed fixed-shape CUDA reset timing failing masked autoreset when
+  `torch.cuda._compile_kernel` fails (for example an older driver rejecting
+  PyTorch's NVRTC PTX): the fallback warns once per device and leaves measured
+  device timing keys at `0` while reset counters continue to work
+  ([#2764](https://github.com/Motphys/UniLab/issues/2764)). 修复固定形状 CUDA
+  reset 计时在 `torch.cuda._compile_kernel` 失败时导致 masked autoreset 报错的问题
+  （例如老驱动拒绝 PyTorch NVRTC 生成的 PTX）：回退路径每个设备告警一次，被测设备
+  计时键保持为 `0`，reset 计数键不受影响
+  （[#2764](https://github.com/Motphys/UniLab/issues/2764)）。
+
+## 1.7.2 (2026-12-23)
+
+### Added / 新增
+
+- Added `checkpoint_iterations` and `on_checkpoint` keyword arguments to
+  `DoubleBufferOffPolicyRunner.learn()` for extra non-periodic checkpoint saves
+  and synchronous post-save callbacks that can request normal early completion
+  with summary and final-checkpoint metadata reflecting the actual stop
+  iteration; unsupported `dp_sync` runs fail with `ValueError`
+  ([#2756](https://github.com/Motphys/UniLab/issues/2756)). 为
+  `DoubleBufferOffPolicyRunner.learn()` 新增 `checkpoint_iterations` 与
+  `on_checkpoint` 关键字参数，支持非周期额外保存 checkpoint 以及在保存后同步
+  调用可请求正常提前停训的回调，summary 与最终 checkpoint 元数据均反映实际停止
+  轮次；不支持的 `dp_sync` 场景会显式抛出 `ValueError`
+  （[#2756](https://github.com/Motphys/UniLab/issues/2756)）。
+
+### Changed / 变更
+
+- Updated the tested `unisim-core` lock pin to 2.12.1 in both the default and
+  ROCm tracks (keeping the `~=2.12.0` compatible-release floor), and aligned
+  the `mujoco` and `mjwarp` extras with its MuJoCo 4.2 line: `mujoco~=4.2.0`,
+  `mjbatch-uni==0.4.0`, `mujoco-warp~=4.2.0`, and `warp-lang>=1.20`. Because
+  `motrixsim-gpu 1.0.0` pins `warp-lang==1.17.0`, `mjwarp` and `mtxwarp` are
+  now declared mutually exclusive and must be installed in separate
+  environments. 默认与 ROCm 双轨的 `unisim-core` 锁文件测试版本升级至 2.12.1
+  （保留 `~=2.12.0` 兼容版本下限），并将 `mujoco` 与 `mjwarp` extras 对齐到其
+  MuJoCo 4.2 版本线：`mujoco~=4.2.0`、`mjbatch-uni==0.4.0`、
+  `mujoco-warp~=4.2.0` 与 `warp-lang>=1.20`。由于 `motrixsim-gpu 1.0.0` 钉定
+  `warp-lang==1.17.0`，`mjwarp` 与 `mtxwarp` 现声明为互斥，需分开环境安装。
 - Relicensed UniLab from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`); `LICENSE` names Copyright (c) 2026 UniLab Team, and third-party notices are unchanged (upstream file headers, the new `NOTICE`, and the Apache-2.0 copy in `licenses/Apache-2.0.txt`). UniLab 的许可证由 Apache-2.0 更换为 MITNC-1.0（MIT + NO CLAUDE；SPDX `LicenseRef-MITNC-1.0`）；`LICENSE` 署名 Copyright (c) 2026 UniLab Team，第三方声明保持不变（上游文件头、新增的 `NOTICE` 以及 `licenses/Apache-2.0.txt` 中的 Apache-2.0 副本）。
 - Moved the `render` and `optix` extras to `uniraster~=0.3.4`; `uv.lock` moves
   uniraster from 0.3.3 to 0.3.4. 0.3.3 adds native AMD GPU support to `splitspace`
@@ -69,8 +263,31 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   without a host round trip. NumPy behavior is unchanged.
 - 公共 mocap 位姿写入接口同时接受 Torch 张量和 NumPy 数组，使设备端位姿无需
   经过主机往返即可进入 packed reset composer；NumPy 行为保持不变。
+- Fixed source-distribution installation failing under uv 0.14 with
+  `build-system.requires` capping `uv_build<0.13`: dropping the upper bound
+  (`uv_build>=0.12.1`) lets the running uv provide its build backend without a
+  package index, fixing the release workflow's `--no-index --no-cache` check.
+  The `v1.7.1` tag failed this check before publishing to PyPI and is
+  superseded by `1.7.2`.
+- 修复源码分发包在 uv 0.14 下安装失败的问题：`build-system.requires` 原先将
+  `uv_build` 上限钉在 `<0.13`，现去掉上限改为 `uv_build>=0.12.1`，使当前运行的
+  uv 无需访问包索引即可提供构建后端，修复发布工作流的 `--no-index --no-cache`
+  安装检查。`v1.7.1` tag 在发布到 PyPI 前未通过该检查，由 `1.7.2` 取代。
+
 ### Added / 新增
 
+- Added an opt-in protected subclass protocol on `TorchEnv`
+  (`_direct_step_lifecycle: bool = False` and `_step_direct(actions)`) so
+  direct `TorchEnv` implementations owning an end-to-end CUDA graph step can
+  bypass `_step()`'s per-step `PhaseTimer`, `done.any()`/`nonzero()`, and
+  `poll_finite_validation()` synchronization while leaving the default
+  `step()` path unchanged
+  ([#2755](https://github.com/Motphys/UniLab/pull/2755)).
+- 为 `TorchEnv` 新增默认关闭的受保护子类协议钩子（`_direct_step_lifecycle: bool = False`
+  与 `_step_direct(actions)`），使自行捕获整步 CUDA graph 的直接 `TorchEnv`
+  子类可跳过 `_step()` 的逐帧 `PhaseTimer`、`done.any()`/`nonzero()` 及
+  `poll_finite_validation()` 同步，同时保持默认 `step()` 路径零变化
+  ([#2755](https://github.com/Motphys/UniLab/pull/2755))。
 - The ROCm profile declares the `render` extra (`uniraster~=0.3.4`, the same
   compatible release as the default profile), and `uv.rocm.lock` locks it against
   the ROCm torch build. uniraster 0.3.3 and later render through HIP on a ROCm

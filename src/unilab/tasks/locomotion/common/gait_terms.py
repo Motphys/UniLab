@@ -24,6 +24,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import torch
 
+from unilab.base.reset_selection import (
+    ResetSelection,
+    is_reset_selection,
+)
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 
@@ -193,9 +197,16 @@ class _FootContactTerm(SensorTermBase):
         contact = self._contact_values(env)
         device = contact.device
         if self._group_columns is not None:
-            return contact[:, self._group_columns.to(device)].any(dim=2)
-        device_columns = [columns.to(device=device) for columns in self._columns]
-        feet = [contact[:, columns].any(dim=1) for columns in device_columns]
+            cached = getattr(self, "_device_group_columns", None)
+            if cached is None or cached.device != device:
+                cached = self._group_columns.to(device)
+                self._device_group_columns = cached
+            return contact[:, cached].any(dim=2)
+        cached_cols = getattr(self, "_device_columns", None)
+        if cached_cols is None or not cached_cols or cached_cols[0].device != device:
+            cached_cols = [columns.to(device=device) for columns in self._columns]
+            self._device_columns = cached_cols
+        feet = [contact[:, columns].any(dim=1) for columns in cached_cols]
         return torch.stack(feet, dim=1)
 
 
@@ -207,6 +218,8 @@ class feet_air_time(_FootContactTerm):
     ``threshold_min < air_time < threshold_max``.  When ``command_name`` is set
     the count is gated by the command gate.
     """
+
+    supports_reset_selection = True
 
     _allowed_params = _FootContactTerm._allowed_params | {
         "threshold_min",
@@ -242,7 +255,10 @@ class feet_air_time(_FootContactTerm):
             (env.num_envs, self.num_feet), dtype=torch.float32, device=env.device
         )
 
-    def reset(self, env_ids: torch.Tensor) -> None:
+    def reset(self, env_ids: torch.Tensor | ResetSelection) -> None:
+        if isinstance(env_ids, ResetSelection):
+            self._air_time.masked_fill_(env_ids.row_mask(2), 0.0)
+            return
         if not isinstance(env_ids, torch.Tensor):
             raise TypeError(f"{self.name} reset env_ids must be a torch.Tensor")
         self._air_time[env_ids] = 0.0
@@ -251,9 +267,8 @@ class feet_air_time(_FootContactTerm):
         del params
         contact = self._contact_feet(env)
         step_dt = require_real(self.name, "step_dt", env.step_dt, minimum=0.0, strict_minimum=True)
-        self._air_time = torch.where(
-            contact, torch.zeros_like(self._air_time), self._air_time + step_dt
-        )
+        self._air_time.add_(step_dt)
+        self._air_time.masked_fill_(contact, 0.0)
         reward = torch.sum(
             (self._air_time > self._threshold_min) & (self._air_time < self._threshold_max),
             dim=1,

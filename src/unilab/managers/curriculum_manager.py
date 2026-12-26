@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 import torch
 from prettytable import PrettyTable
 
+from unilab.base.reset_selection import ResetSelection, is_reset_selection
 from unilab.base.reset_selectors import resolve_reset_env_ids
 from unilab.managers.manager_base import ManagerBase, ManagerTermBaseCfg
 
@@ -79,15 +80,21 @@ class CurriculumManager(ManagerBase):
         return self._term_cfgs[self._term_names.index(term_name)]
 
     def reset_selection_blockers(self) -> list[str]:
-        # Curriculum state is published to the reset log as host scalars, so
-        # configured terms cannot run inside a host-sync-free reset.
-        return [
-            f"CurriculumManager: term '{name}' publishes host curriculum state on reset"
-            for name in self._term_names
-        ]
+        blockers: list[str] = []
+        for name, term_cfg in zip(self._term_names, self._term_cfgs, strict=True):
+            if bool(getattr(term_cfg.func, "supports_reset_selection", False)):
+                continue
+            blockers.append(
+                f"CurriculumManager: term '{name}' publishes host curriculum state on reset"
+            )
+        return blockers
 
-    def reset(self, env_ids: torch.Tensor | None = None) -> dict[str, float]:
+    def reset(self, env_ids: torch.Tensor | ResetSelection | None = None) -> dict[str, float]:
         """Publish curriculum state and reset term state for the selected envs."""
+        if is_reset_selection(env_ids):
+            for term_cfg in self._class_term_cfgs:
+                term_cfg.func.reset(env_ids)
+            return {}
         env_ids = resolve_reset_env_ids(
             env_ids,
             num_envs=self._env.num_envs,
@@ -111,8 +118,16 @@ class CurriculumManager(ManagerBase):
             term_cfg.func.reset(env_ids)
         return extras
 
-    def compute(self, env_ids: torch.Tensor | None = None) -> None:
+    def compute(self, env_ids: torch.Tensor | ResetSelection | None = None) -> None:
         """Compute global and, when declared, env_ids-scoped curriculum terms."""
+        if is_reset_selection(env_ids):
+            for name, term_cfg in zip(self._term_names, self._term_cfgs, strict=False):
+                if not bool(getattr(term_cfg.func, "supports_reset_selection", False)):
+                    raise NotImplementedError(
+                        f"CurriculumManager term '{name}' does not support ResetSelection"
+                    )
+                term_cfg.func(self._env, env_ids, **term_cfg.params)
+            return
         for name, term_cfg in zip(self._term_names, self._term_cfgs, strict=False):
             reset_scoped = getattr(term_cfg.func, "reset_scoped", None)
             if callable(reset_scoped):
@@ -169,9 +184,9 @@ class NullCurriculumManager:
     def __repr__(self) -> str:
         return "NullCurriculumManager()"
 
-    def reset(self, env_ids: torch.Tensor | None = None) -> dict[str, float]:
+    def reset(self, env_ids: torch.Tensor | ResetSelection | None = None) -> dict[str, float]:
         del env_ids
         return {}
 
-    def compute(self, env_ids: torch.Tensor | None = None) -> None:
+    def compute(self, env_ids: torch.Tensor | ResetSelection | None = None) -> None:
         del env_ids

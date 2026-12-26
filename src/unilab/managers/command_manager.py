@@ -667,7 +667,7 @@ class NullCommandManager:
     def __repr__(self) -> str:
         return "NullCommandManager()"
 
-    def reset(self, env_ids: torch.Tensor | None = None) -> dict[str, float]:
+    def reset(self, env_ids: torch.Tensor | ResetSelection | None = None) -> dict[str, float]:
         del env_ids
         return {}
 

@@ -389,6 +389,24 @@ class _StateBackend(_ResetBackend):
         self.dof_pos = np.zeros((num_envs, 1), dtype=np.float32)
         self.dof_pos_calls = 0
 
+    def get_tensor_capabilities(self) -> TensorLifecycleCapabilities:
+        return TensorLifecycleCapabilities(
+            execution=TensorExecution.DEVICE_RESIDENT,
+            state_views=True,
+            state_fields=frozenset({"qpos", "qvel"}),
+            sensor_views=True,
+            stepping=True,
+            selected_reset=True,
+            packed_reset=True,
+            device_reset_randomization=True,
+            packed_reset_fields=frozenset(("body_mass", "body_ipos", "geom_friction", "kp", "kd")),
+            selected_reset_publication=SelectedResetPublication.AUTHORITATIVE_VIEWS,
+            data_plane=TensorDataPlane.DIRECT,
+            stream_event_ownership="test",
+            torch_devices=("cpu",),
+            reset_randomization=True,
+        )
+
     def get_state_views(self, fields, device=None) -> dict[str, torch.Tensor]:
         self.dof_pos_calls += 1
         return super().get_state_views(fields, device=device)
@@ -1208,16 +1226,22 @@ def _body_pair_contact_observation(env: _TestEnv, entity_name: str = "robot") ->
 _body_pair_contact_observation.tensor_body_pair_contact_names = _BODY_PAIR_CONTACT_NAMES
 
 
-def _joint_state_obs(env: _TestEnv) -> np.ndarray:
-    return torch.as_tensor(env.scene["robot"].data._host_joint_pos, dtype=torch.float32)
+def _joint_state_obs(env: _TestEnv) -> torch.Tensor:
+    read_plan = env.scene.read_plan
+    if read_plan is not None and read_plan.ready:
+        return read_plan.joint_tensor_view("robot").joint_pos
+    return env.scene["robot"].data.default_joint_pos(env.device).expand(env.num_envs, -1)
+
+
+_joint_state_obs.tensor_sensor_names = ()
 
 
 def _joint_state_reward(env: _TestEnv) -> torch.Tensor:
-    return torch.as_tensor(env.scene["robot"].data._host_joint_pos[:, 0], dtype=torch.float32)
+    return _joint_state_obs(env)[:, 0]
 
 
 def _joint_state_termination(env: _TestEnv) -> torch.Tensor:
-    return torch.as_tensor(env.scene["robot"].data._host_joint_pos[:, 0]) > 100.0
+    return _joint_state_obs(env)[:, 0] > 100.0
 
 
 def _mutate_joint_state_step_event(env: _TestEnv, env_ids: np.ndarray | None) -> None:
@@ -2414,13 +2438,13 @@ def test_selective_tracked_body_contract_preserves_order_and_fails_closed(
     # non-selective backends. Explicit SceneCfg selections remain fail-closed.
     explicit_selection = cfg.scene.tracked_body_names
     cfg.scene.tracked_body_names = None
-    make_manager_based_rl_env(cfg, num_envs=1, backend_type="genesis")
+    make_manager_based_rl_env(cfg, num_envs=1, backend_type="motrix")
     assert constructed[-1]["kwargs"]["tracked_body_names"] is None
 
     cfg.scene.tracked_body_names = explicit_selection
     with pytest.raises(TypeError, match="does not support selective tracked_body_names"):
         create_backend(
-            "genesis",
+            "motrix",
             cfg.scene,
             1,
             cfg.sim_dt,
@@ -2995,15 +3019,16 @@ def test_real_mujoco_default_state_applies_keyframe_baseline(
 
         env.init_state()
         env.reset()
-        robot_data = robot.data
+        qpos = backend.get_state_views(("qpos",))["qpos"]
+        joint_indices = backend.get_joint_state_qpos_indices(joint_names)
         np.testing.assert_allclose(
-            robot_data._host_root_link_pos_w[:, 2],
+            qpos[:, 2].cpu().numpy(),
             np.full(2, expected_root_z),
             rtol=0,
             atol=1e-6,
         )
         np.testing.assert_allclose(
-            robot_data._host_joint_pos,
+            qpos[:, joint_indices].cpu().numpy(),
             np.tile(expected_joint_pos, (2, 1)),
             rtol=0,
             atol=1e-6,

@@ -155,9 +155,6 @@ env:
         body_ori:
           func: unilab.tasks.motion_tracking.common.manager_terms.robot_body_ori_b
           params: {command_name: motion}
-        sac_base_lin_vel:
-          func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: pelvis_local_linvel, entity_name: robot}
   actions:
     joint_pos:
       _target_: unilab.tasks.motion_tracking.common.manager_terms.MotionJointPositionActionCfg

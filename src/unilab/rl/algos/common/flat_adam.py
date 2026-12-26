@@ -31,57 +31,6 @@ def _round_up(value: int, multiple: int) -> int:
     return (value + multiple - 1) // multiple * multiple
 
 
-@torch.compile(dynamic=False)
-def _adam_scalars(
-    step: torch.Tensor, lr: torch.Tensor, found_inf: torch.Tensor, betas: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return the fused kernel's per-step scalars and advance the step counter.
-
-    Bias corrections and ``lr / bias_correction1`` are evaluated in float64 and rounded to
-    float32 (``opmath_t``), exactly like the kernel; ``step`` moves by ``1 - found_inf`` (the
-    kernel path adds one before and subtracts ``found_inf`` after the launch). Kept apart from
-    the elementwise kernel so the float64 ``pow`` is not recomputed per element.
-    """
-    skip = found_inf != 0
-    next_step = step + 1 - skip.to(torch.float32)
-    step64 = next_step.to(torch.float64)
-    bias1 = (1 - torch.pow(betas[0], step64)).to(torch.float32)
-    bias2_sqrt = torch.sqrt(1 - torch.pow(betas[1], step64)).to(torch.float32)
-    step_size = (lr.to(torch.float64) / bias1).to(torch.float32)
-    step.copy_(next_step)
-    return step_size, bias2_sqrt, skip
-
-
-@torch.compile(dynamic=False)
-def _adam_elements(
-    flat_p: torch.Tensor,
-    flat_g: torch.Tensor,
-    flat_m: torch.Tensor,
-    flat_v: torch.Tensor,
-    grad_scale: torch.Tensor,
-    coef: torch.Tensor,
-    eps: torch.Tensor,
-    step_size: torch.Tensor,
-    bias2_sqrt: torch.Tensor,
-    skip: torch.Tensor,
-) -> None:
-    """Apply one fused-Adam step over the flat buffers; ``skip`` leaves every output unchanged.
-
-    ``coef`` is ``[beta1, beta2, 1 - beta1, 1 - beta2]`` in float64: the fused kernel forms the
-    moments with float64 products and rounds them to float32 (``opmath_t``), and so does this.
-    The parameter update and the denominator are float32 in both, as in the kernel.
-    """
-    f32, f64 = torch.float32, torch.float64
-    grad = (flat_g / grad_scale).to(f64)  # exact for grad_scale == 1, which UniLab always uses
-    m = (coef[0] * flat_m.to(f64) + coef[2] * grad).to(f32)
-    v = (coef[1] * flat_v.to(f64) + coef[3] * grad * grad).to(f32)
-    denom = (torch.sqrt(v) / bias2_sqrt + eps).to(f32)
-    p = flat_p - step_size * m / denom
-    flat_p.copy_(torch.where(skip, flat_p, p))
-    flat_m.copy_(torch.where(skip, flat_m, m))
-    flat_v.copy_(torch.where(skip, flat_v, v))
-
-
 class FlatAdam(torch.optim.Adam):
     """``torch.optim.Adam`` whose group state lives in one flat CUDA buffer per role.
 
@@ -106,15 +55,13 @@ class FlatAdam(torch.optim.Adam):
         self._never = torch.zeros((), device=device)
         self._ones = torch.ones((), device=device)
         betas = group["betas"]
-        self._betas = torch.tensor(betas, dtype=torch.float64, device=device)
-        self._one_minus = torch.tensor(
-            [1 - beta for beta in betas], dtype=torch.float64, device=device
-        )
+        self._beta1 = float(betas[0])
+        self._beta2 = float(betas[1])
+        self._eps_float = float(group["eps"])
         self._step = torch.zeros((), dtype=torch.float32, device=device)
+        self._scalars_scratch = torch.zeros(4, dtype=torch.float32, device=device)
         self._segments: list[tuple[torch.Tensor, int, int]] = []  # (parameter, offset, numel)
         self._relayout()
-        self._coef = torch.cat((self._betas, self._one_minus))
-        self._eps = torch.tensor(group["eps"], dtype=torch.float64, device=device)
 
     @property
     def _params(self) -> list[torch.Tensor]:
@@ -197,6 +144,8 @@ class FlatAdam(torch.optim.Adam):
 
     @_use_grad_for_differentiable
     def step(self, closure=None):
+        from unilab.rl.algos.common.kernels import launch_flat_adam_step  # noqa: PLC0415
+
         loss = None
         if closure is not None:
             with torch.enable_grad():
@@ -208,17 +157,18 @@ class FlatAdam(torch.optim.Adam):
         self._adopt_state(stepping=True)
         found_inf = getattr(self, "found_inf", self._never)
         grad_scale = getattr(self, "grad_scale", self._ones)
-        step_size, bias2_sqrt, skip = _adam_scalars(self._step, lr, found_inf, self._betas)
-        _adam_elements(
-            self._flat["p"],
-            self._flat["g"],
-            self._flat["m"],
-            self._flat["v"],
-            grad_scale,
-            self._coef,
-            self._eps,
-            step_size,
-            bias2_sqrt,
-            skip,
+        launch_flat_adam_step(
+            flat_p=self._flat["p"],
+            flat_g=self._flat["g"],
+            flat_m=self._flat["m"],
+            flat_v=self._flat["v"],
+            step=self._step,
+            lr=lr,
+            found_inf=found_inf,
+            grad_scale=grad_scale,
+            scalars_scratch=self._scalars_scratch,
+            beta1=self._beta1,
+            beta2=self._beta2,
+            eps=self._eps_float,
         )
         return loss

@@ -96,6 +96,12 @@ class RewardManager(ManagerBase):
         self._step_reward_mean_scratch = torch.empty(
             (len(self._term_names),), dtype=torch.float32, device=self._device
         )
+        self._weight_tensor = torch.tensor(
+            [float(term_cfg.weight) for term_cfg in self._term_cfgs],
+            dtype=torch.float32,
+            device=self._device,
+        )
+        self._device_weights_authoritative = False
         self._finite_valid = torch.ones((), dtype=torch.bool, device=self._device)
 
     def __str__(self) -> str:
@@ -214,11 +220,14 @@ class RewardManager(ManagerBase):
                 timing.update(term_timing)
             aggregation_started = time.perf_counter()
             weighted = self._term_reward_scratch
-            torch.mul(
-                value,
-                float(term_cfg.weight) * scale,
-                out=weighted,
-            )
+            if self._device_weights_authoritative:
+                torch.mul(value, self._weight_tensor[term_idx] * scale, out=weighted)
+            else:
+                torch.mul(
+                    value,
+                    float(term_cfg.weight) * scale,
+                    out=weighted,
+                )
             self._reward_buf += weighted
             step_value = self._term_step_scratch
             torch.div(weighted, scale, out=step_value)
@@ -275,8 +284,10 @@ class RewardManager(ManagerBase):
         torch.eq(finite_value, 0.0, out=finite)
         torch.all(finite, out=self._finite_valid)
         if self._defer_finite_validation:
+            # _reward_buf is the weighted sum of all non-zero _step_reward columns;
+            # NaN/Inf in any active term propagates into _reward_buf, so checking
+            # _reward_buf once avoids a second full-table isfinite scan.
             self._finite_verdict.logical_and_(self._finite_valid)
-            self._finite_verdict.logical_and_(torch.isfinite(self._step_reward).all())
         elif not bool(self._finite_valid):
             finite = torch.isfinite(self._step_reward)
             for term_idx, name in enumerate(self._term_names):
@@ -333,6 +344,39 @@ class RewardManager(ManagerBase):
         """Latest full-width per-term weighted rewards on the Manager device."""
         return self._step_reward
 
+    @property
+    def weight_tensor(self) -> torch.Tensor:
+        """Fixed-address device vector of reward term weights in active-term order."""
+        return self._weight_tensor
+
+    @property
+    def device_weights_authoritative(self) -> bool:
+        """Whether a device-resident curriculum owns live ``weight_tensor`` updates."""
+        return self._device_weights_authoritative
+
+    def sync_device_weights(self, weights: torch.Tensor) -> None:
+        """Update fixed-address device reward weights in place without host sync."""
+        if weights.shape != self._weight_tensor.shape:
+            raise ValueError(
+                f"RewardManager expected weight tensor shape {tuple(self._weight_tensor.shape)}, "
+                f"got {tuple(weights.shape)}"
+            )
+        self._weight_tensor.copy_(weights)
+        self._device_weights_authoritative = True
+
+    def refresh_weight_tensor_from_cfg(self) -> None:
+        """Refresh fixed-address ``weight_tensor`` from Python float ``term_cfg.weight``s."""
+        if self._device_weights_authoritative or not self._term_cfgs:
+            return
+        if self._device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+            return
+        updated = torch.tensor(
+            [float(term_cfg.weight) for term_cfg in self._term_cfgs],
+            dtype=torch.float32,
+            device=self._device,
+        )
+        self._weight_tensor.copy_(updated)
+
     def get_term_cfg(self, term_name: str) -> RewardTermCfg:
         if term_name not in self._term_names:
             raise ValueError(f"Term '{term_name}' not found in active terms.")
@@ -368,13 +412,9 @@ class RewardManager(ManagerBase):
                 f"RewardManager term '{name}' returned device {value.device}, "
                 f"expected {self._device}."
             )
-        if getattr(term_cfg.func, "returns_transient_tensor", False):
-            result = value
-        else:
-            result = value.clone()
-        if result.shape != (self.num_envs,):
+        if value.shape != (self.num_envs,):
             raise ValueError(
-                f"RewardManager term '{name}' returned shape {tuple(result.shape)}; "
+                f"RewardManager term '{name}' returned shape {tuple(value.shape)}; "
                 f"expected ({self.num_envs},)."
             )
-        return result
+        return value

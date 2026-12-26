@@ -214,7 +214,7 @@ class EventManager(ManagerBase):
     def apply(
         self,
         mode: EventMode,
-        env_ids: torch.Tensor | slice | None = None,
+        env_ids: torch.Tensor | ResetSelection | slice | None = None,
         dt: float | None = None,
         global_env_step_count: int | None = None,
     ):

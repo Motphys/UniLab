@@ -3,6 +3,7 @@ from __future__ import annotations
 import queue
 import statistics
 import threading
+import time
 from collections import deque
 from types import SimpleNamespace
 from typing import Any
@@ -1413,6 +1414,170 @@ def test_inference_request_publish_timeout_is_explicit() -> None:
 
     with pytest.raises(TimeoutError, match="publishing off-policy inference tick 1"):
         _publish_inference_tick(requests, 1, threading.Event(), timeout=0.01)
+
+
+def test_collector_passes_coordination_to_inference_tick_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unilab.rl.runtime.offpolicy.coordination import LearnerCoordinationState
+
+    captured: dict[str, Any] = {}
+    state = LearnerCoordinationState()
+
+    class _Env:
+        state = None
+
+        def init_state(self) -> None:
+            self.state = SimpleNamespace(
+                obs={"obs": torch.zeros((1, 2)), "critic": torch.zeros((1, 2))}, info={}
+            )
+
+        def close(self) -> None:
+            return None
+
+    class _ReplayBuffer:
+        trace_recorder = None
+        trace_thread_time = False
+
+        def attach_stop_event(self, stop) -> None:
+            del stop
+
+        def add_batch(self, *args, **kwargs) -> bool:
+            del args, kwargs
+            return True
+
+        def release_ipc(self) -> None:
+            return None
+
+    class _Slot:
+        device = torch.device("cpu")
+        capacity = 1
+        diagnostics = {
+            "published_tick": 0,
+            "observation_tick": 0,
+            "action_tick": 0,
+            "consumed_tick": 0,
+        }
+
+        def try_publish_observation(self, **kwargs) -> bool:
+            return True
+
+        def close(self) -> None:
+            return None
+
+    def publish_tick(coordination_queue, tick_id, stop_event, **kwargs) -> bool:
+        captured.update(kwargs)
+        return True
+
+    monkeypatch.setattr(worker_module, "apply_torch_thread_runtime", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_module, "apply_worker_seed", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_module, "_publish_collector_ready", lambda *args: True)
+    monkeypatch.setattr(worker_module, "_publish_inference_tick", publish_tick)
+    monkeypatch.setattr(worker_module, "_wait_for_inference_tick", lambda *args, **kwargs: False)
+
+    worker_module._run_collector(
+        stop_event=threading.Event(),
+        env_factory=lambda num_envs, env_cfg_override=None: _Env(),
+        num_envs=1,
+        replay_buffer=_ReplayBuffer(),
+        inference_slot=_Slot(),
+        inference_request_queue=queue.Queue(),
+        inference_response_queue=queue.Queue(),
+        algo_type="sac",
+        actor_adapter_modules=None,
+        metrics_queue=None,
+        inference_transport="host",
+        sim_backend="mujoco",
+        backend_device=None,
+        env_cfg_override=None,
+        seed=None,
+        trace_enabled=False,
+        trace_thread_time=False,
+        learner_coordination=state,
+        learner_pid=12345,
+    )
+
+    assert captured == {"learner_coordination": state, "learner_pid": 12345}
+
+
+def test_inference_request_publish_waits_while_learner_busy_beyond_deadline() -> None:
+    from unilab.rl.runtime.offpolicy.coordination import LearnerCoordinationState
+
+    requests: queue.Queue[int] = queue.Queue(maxsize=1)
+    requests.put_nowait(-1)  # COLLECTOR_READY_TICK occupies the single queue slot.
+    state = LearnerCoordinationState()
+    state.mark_busy()
+    received: list[int] = []
+
+    def slow_learner() -> None:
+        time.sleep(0.05)
+        state.mark_waiting()
+        received.append(requests.get(timeout=2.0))
+        received.append(requests.get(timeout=2.0))
+
+    thread = threading.Thread(target=slow_learner)
+    thread.start()
+    try:
+        assert _publish_inference_tick(
+            requests,
+            1,
+            threading.Event(),
+            learner_coordination=state,
+            learner_pid=None,
+            timeout=0.01,
+        )
+    finally:
+        thread.join(timeout=2.0)
+
+    assert not thread.is_alive()
+    assert received == [-1, 1]
+
+
+def test_inference_request_publish_times_out_when_learner_waiting_without_progress() -> None:
+    from unilab.rl.runtime.offpolicy.coordination import LearnerCoordinationState
+
+    requests: queue.Queue[int] = queue.Queue(maxsize=1)
+    requests.put_nowait(0)
+    state = LearnerCoordinationState()
+    state.mark_waiting()
+
+    with pytest.raises(TimeoutError, match="learner is waiting"):
+        _publish_inference_tick(
+            requests,
+            1,
+            threading.Event(),
+            learner_coordination=state,
+            learner_pid=None,
+            timeout=0.02,
+        )
+
+
+def test_inference_request_publish_raises_when_learner_stopped_or_releases_on_stop_event() -> None:
+    from unilab.rl.runtime.offpolicy.coordination import LearnerCoordinationState
+
+    requests: queue.Queue[int] = queue.Queue(maxsize=1)
+    requests.put_nowait(0)
+    state = LearnerCoordinationState()  # initial phase is STOPPED
+
+    with pytest.raises(RuntimeError, match="stopped while publishing"):
+        _publish_inference_tick(
+            requests,
+            1,
+            threading.Event(),
+            learner_coordination=state,
+            learner_pid=None,
+            timeout=0.02,
+        )
+
+    stop_event = threading.Event()
+    stop_event.set()
+    assert not _publish_inference_tick(
+        requests,
+        1,
+        stop_event,
+        learner_coordination=state,
+        learner_pid=None,
+    )
 
 
 def test_inference_response_wait_timeout_is_explicit() -> None:
