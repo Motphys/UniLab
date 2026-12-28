@@ -195,6 +195,12 @@ class _PackedTensorResetBackend(_TensorResetBackend):
             packed_reset_mocap=True,
         )
 
+    def bind_packed_reset(self, *, device=None):
+        composer = super().bind_packed_reset(device=device)
+        if not hasattr(composer, "write_mocap_pose_mask"):
+            composer.write_mocap_pose_mask = self.set_mocap_pose_tensor_mask
+        return composer
+
     def bind_mocap_pose(self, body_name: str):
         return MocapPoseBinding(
             self.backend_type,
@@ -1335,9 +1341,7 @@ def test_packed_tensor_transaction_commits_fixed_width_mocap_mask() -> None:
     )
 
     with transaction.scoped_device_event_tensor(reset_mask):
-        transaction.write_mocap_pose_tensor_mask(
-            "palm", reset_mask, poses, term_name="mocap_reset"
-        )
+        transaction.write_mocap_pose_tensor_mask("palm", reset_mask, poses, term_name="mocap_reset")
 
     assert backend.tensor_mocap_calls == []
     assert len(backend.tensor_mocap_mask_calls) == 1

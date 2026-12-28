@@ -1811,7 +1811,13 @@ class ResetStateTransaction:
             raise RuntimeError(f"Mocap body {body_name!r} must be bound before writing")
         effective_mask = self._tensor_mask_scope(reset_mask, capability="mocap pose")
         transaction = self._require_packed_transaction()
-        transaction.write_mocap_pose_mask(body_name, effective_mask, poses)
+        write_mask = getattr(transaction, "write_mocap_pose_mask", None)
+        if not callable(write_mask):
+            raise NotImplementedError(
+                f"EventManager term '{term_name}' masked mocap mutation requires a packed "
+                "reset composer implementing write_mocap_pose_mask"
+            )
+        write_mask(body_name, effective_mask, poses)
         self._mocap_mask_pending.add(body_name)
         self._requesting_terms.add(term_name)
 
