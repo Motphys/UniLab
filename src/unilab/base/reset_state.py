@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import torch
@@ -45,6 +45,15 @@ from unilab.utils.math import quat_apply_inverse
 
 if TYPE_CHECKING:
     from unisim.backend.packed_reset import PackedResetTransaction
+
+
+class _PackedResetMocapMaskProtocol(Protocol):
+    """Packed composer extension declared by ``packed_reset_mocap_mask``."""
+
+    def write_mocap_pose_mask(
+        self, body_name: str, reset_mask: torch.Tensor, poses: torch.Tensor
+    ) -> None: ...
+
 
 # Concrete trailing widths for the two-dimensional canonical model tables.
 # ``RESET_TERM_SPECS`` is the single source for term names, canonical table
@@ -162,6 +171,7 @@ class ResetStateTransaction:
         self._last_set_state_timing_ms: dict[str, float] = {}
         self._mocap_bindings: dict[str, MocapPoseBinding] = {}
         self._mocap_pending: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._mocap_mask_pending: set[str] = set()
         self._packed_reset_device: torch.device | None = None
         self._packed_reset_transaction: PackedResetTransaction | None = None
         # Backend packed-reset validation mode mirrors the env's finite
@@ -556,6 +566,23 @@ class ResetStateTransaction:
             column_ids,
             values,
             value_tail=(3,),
+            term_name=term_name,
+        )
+
+    def write_geom_size_tensor_mask(
+        self,
+        reset_mask: torch.Tensor,
+        column_ids: np.ndarray,
+        values: torch.Tensor,
+        *,
+        term_name: str,
+    ) -> None:
+        """Stage full-width geom_size values selected by the active device mask."""
+        self.write_randomization_tensor_mask(
+            RESET_TERM_GEOM_SIZE,
+            reset_mask,
+            column_ids,
+            values,
             term_name=term_name,
         )
 
@@ -1743,7 +1770,7 @@ class ResetStateTransaction:
             requested_mask = self._requested_rows_mask
             assert requested_mask is not None
             requested_mask.zero_()
-            requested_mask[ids] = True
+            requested_mask.index_fill_(0, ids, True)
             outside = self._tensor_mask_has_outside_rows(requested_mask, active_mask)
         else:
             begin_ids = self._begin_ids
@@ -1777,13 +1804,39 @@ class ResetStateTransaction:
             )
         self._requesting_terms.add(term_name)
 
+    def write_mocap_pose_tensor_mask(
+        self,
+        body_name: str,
+        reset_mask: torch.Tensor,
+        poses: torch.Tensor,
+        *,
+        term_name: str,
+    ) -> None:
+        """Stage full-width mocap poses selected by the active device mask."""
+        self._require_active()
+        if not self._tensor_active:
+            raise RuntimeError("fixed-width mocap pose writes require a tensor reset transaction")
+        if body_name not in self._mocap_bindings:
+            raise RuntimeError(f"Mocap body {body_name!r} must be bound before writing")
+        effective_mask = self._tensor_mask_scope(reset_mask, capability="mocap pose")
+        capabilities = self._backend.get_tensor_capabilities()
+        if not getattr(capabilities, "packed_reset_mocap_mask", False):
+            raise NotImplementedError(
+                f"EventManager term '{term_name}' masked mocap mutation requires a backend "
+                "declaring 'packed_reset_mocap_mask'"
+            )
+        transaction = cast(_PackedResetMocapMaskProtocol, self._require_packed_transaction())
+        transaction.write_mocap_pose_mask(body_name, effective_mask, poses)
+        self._mocap_mask_pending.add(body_name)
+        self._requesting_terms.add(term_name)
+
     def commit(self) -> dict | None:
         """Commit all staged rows through the packed composer boundary."""
         self._require_active()
         if self.scene_layout is not None:
             try:
                 self._commit_entities()
-                if self._host_has_writes or self._mocap_pending:
+                if self._host_has_writes or self._mocap_pending or self._mocap_mask_pending:
                     raise NotImplementedError(
                         "mapped scene DR writes need a public entity transaction"
                     )
@@ -1791,7 +1844,7 @@ class ResetStateTransaction:
             finally:
                 self._finish()
         has_writes = self._host_has_writes
-        mocap_staged = bool(self._mocap_pending)
+        mocap_staged = bool(self._mocap_pending or self._mocap_mask_pending)
         self._last_commit_had_writes = has_writes or mocap_staged
         try:
             transaction = self._require_packed_transaction()
@@ -1834,7 +1887,7 @@ class ResetStateTransaction:
     def commit_tensor(self) -> dict | None:
         """Commit the fixed-width reset through the packed composer boundary."""
         self._require_active()
-        mocap_staged = bool(self._mocap_pending)
+        mocap_staged = bool(self._mocap_pending or self._mocap_mask_pending)
         has_writes = self._tensor_has_writes or self._host_has_writes
         self._last_commit_had_writes = has_writes or mocap_staged
         if self._tensor_active_mask is None:
@@ -2032,7 +2085,12 @@ class ResetStateTransaction:
 
     def _validate_tensor_root_quaternions(self, values: torch.Tensor, *, term_name: str) -> None:
         norms = torch.linalg.vector_norm(values, dim=-1)
-        if not bool(torch.isclose(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-6).all()):
+        valid = torch.isclose(norms, torch.ones_like(norms), rtol=1e-5, atol=1e-6).all()
+        sink = self._finite_verdict_sink
+        if sink is not None:
+            sink.logical_and_(valid)
+            return
+        if not bool(valid):
             raise ValueError(
                 f"EventManager term '{term_name}' tensor root quaternion must be unit length"
             )
@@ -2330,7 +2388,7 @@ class ResetStateTransaction:
         requested_mask = self._requested_rows_mask
         assert requested_mask is not None
         requested_mask.zero_()
-        requested_mask[ids] = True
+        requested_mask.index_fill_(0, ids, True)
         if self._tensor_mask_has_outside_rows(requested_mask, active_mask):
             raise ValueError(
                 f"EventManager term '{term_name}' attempted {capability} mutation "
@@ -2477,10 +2535,10 @@ class ResetStateTransaction:
     def _validate_ids(self, env_ids: torch.Tensor, *, capability: str) -> torch.Tensor:
         """Validate env IDs on their device and return packed-device int64 rows.
 
-        Torch IDs on any device are validated in place (range and duplicate
-        checks run as device reductions); the result moves straight to the
-        packed-composer device, so a device reset performs no D2H→H2D round
-        trip through this boundary.
+        Fixed-shape reset transactions latch range and uniqueness verdicts on
+        device. Invalid rows are clamped after recording the failed verdict so
+        the remaining captured writes stay in range until the owner publishes
+        that failure at its validation boundary.
         """
         if not isinstance(env_ids, torch.Tensor):
             raise TypeError(
@@ -2499,20 +2557,40 @@ class ResetStateTransaction:
                 f"tensor, got shape={tuple(env_ids.shape)}, dtype={env_ids.dtype}"
             )
         rows = env_ids.to(dtype=torch.int64)
-        if rows.numel() and not bool(((rows >= 0) & (rows < self._num_envs)).all()):
-            raise IndexError(
-                f"ManagerBased reset-state {capability} env_ids out of range for "
-                f"{self._num_envs} environments: {rows.tolist()}"
-            )
-        # Duplicate check via bincount instead of a sort-based unique: identical
-        # semantics (ids are already range-checked above) at a fraction of the
-        # cost, and it runs on whatever device the IDs live on. This runs on
-        # every reset-state write (~6x per env step), so the sort cost was
-        # measurable in the collector host phase (issue #1352).
-        if rows.numel() > 1 and int(torch.bincount(rows, minlength=self._num_envs).max()) > 1:
-            raise ValueError(
-                f"ManagerBased reset-state {capability} env_ids contain duplicates: {rows.tolist()}"
-            )
+        require = self._deferred_mask_require
+        if rows.numel():
+            in_range = ((rows >= 0) & (rows < self._num_envs)).all()
+            if require is not None:
+                require(
+                    in_range,
+                    f"reset_state.{capability}.env_ids_range",
+                    f"ManagerBased reset-state {capability} env_ids out of range for "
+                    f"{self._num_envs} environments",
+                )
+                safe_rows = rows.clamp(0, max(0, self._num_envs - 1))
+                if rows.numel() > 1:
+                    sorted_rows = safe_rows.sort().values
+                    unique = (sorted_rows[1:] != sorted_rows[:-1]).all()
+                    require(
+                        unique,
+                        f"reset_state.{capability}.env_ids_unique",
+                        f"ManagerBased reset-state {capability} env_ids contain duplicates",
+                    )
+                rows = safe_rows
+            else:
+                if not bool(in_range):
+                    raise IndexError(
+                        f"ManagerBased reset-state {capability} env_ids out of range for "
+                        f"{self._num_envs} environments: {rows.tolist()}"
+                    )
+                if (
+                    rows.numel() > 1
+                    and int(torch.bincount(rows, minlength=self._num_envs).max()) > 1
+                ):
+                    raise ValueError(
+                        f"ManagerBased reset-state {capability} env_ids contain duplicates: "
+                        f"{rows.tolist()}"
+                    )
         device = self._packed_reset_device
         if device is not None and rows.device != device:
             rows = rows.to(device)
@@ -2606,7 +2684,10 @@ class ResetStateTransaction:
                     f"EventManager term '{term_name}' {capability} must be floating, "
                     f"got {values.dtype}"
                 )
-            if not bool(torch.isfinite(values).all()):
+            sink = self._finite_verdict_sink
+            if sink is not None:
+                sink.logical_and_(torch.isfinite(values).all())
+            elif not bool(torch.isfinite(values).all()):
                 raise ValueError(
                     f"EventManager term '{term_name}' {capability} contains NaN or Inf"
                 )
@@ -2653,6 +2734,7 @@ class ResetStateTransaction:
         self._host_has_writes = False
         self._startup_randomization_fields.clear()
         self._mocap_pending.clear()
+        self._mocap_mask_pending.clear()
         self._requesting_terms.clear()
         self._tensor_active = False
         self._tensor_active_mask = None

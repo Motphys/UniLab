@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -186,13 +187,22 @@ class _PackedTensorResetBackend(_TensorResetBackend):
         super().__init__()
         self.mocap_poses = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (self.num_envs, 1))
         self.tensor_mocap_calls: list[tuple[str, torch.Tensor, torch.Tensor]] = []
+        self.tensor_mocap_mask_calls: list[tuple[str, torch.Tensor, torch.Tensor]] = []
 
     def get_tensor_capabilities(self):
         capabilities = super().get_tensor_capabilities()
-        return replace(
+        compatible = replace(
             capabilities,
             packed_reset_mocap=True,
         )
+        values = vars(compatible).copy()
+        values["packed_reset_mocap_mask"] = True
+        return SimpleNamespace(**values)
+
+    def bind_packed_reset(self, *, device=None):
+        composer = super().bind_packed_reset(device=device)
+        composer.write_mocap_pose_mask = self.set_mocap_pose_tensor_mask
+        return composer
 
     def bind_mocap_pose(self, body_name: str):
         return MocapPoseBinding(
@@ -209,6 +219,12 @@ class _PackedTensorResetBackend(_TensorResetBackend):
         self.tensor_mocap_calls.append((body_name, env_indices.clone(), poses.clone()))
         ids = env_indices.detach().cpu().numpy()
         self.mocap_poses[ids] = poses.detach().cpu().numpy()
+
+    def set_mocap_pose_tensor_mask(self, body_name, reset_mask, poses):
+        poses = poses.as_subclass(torch.Tensor)
+        self.tensor_mocap_mask_calls.append((body_name, reset_mask.clone(), poses.clone()))
+        mask = reset_mask.detach().cpu().numpy()
+        self.mocap_poses[mask] = poses.detach().cpu().numpy()[mask]
 
 
 class _RecordingPackedTensorResetBackend(_PackedTensorResetBackend):
@@ -1309,6 +1325,35 @@ def test_packed_tensor_transaction_commits_mocap_only_through_public_composer() 
     np.testing.assert_allclose(backend.mocap_poses[[1, 3]], expected_poses.numpy(), rtol=0.0)
     assert transaction.last_commit_had_writes
     assert transaction.last_set_state_timing_ms["packed_reset_total_ms"] >= 0.0
+
+
+def test_packed_tensor_transaction_commits_fixed_width_mocap_mask() -> None:
+    backend = _PackedTensorResetBackend()
+    transaction = _transaction(backend)
+    transaction.declare_packed_reset_device(torch.device("cpu"))
+    transaction.bind_mocap_pose("palm")
+    reset_mask = torch.tensor([False, True, False, True])
+    poses = torch.tensor(
+        [
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=torch.float32,
+    )
+
+    with transaction.scoped_device_event_tensor(reset_mask):
+        transaction.write_mocap_pose_tensor_mask("palm", reset_mask, poses, term_name="mocap_reset")
+
+    assert backend.tensor_mocap_calls == []
+    assert len(backend.tensor_mocap_mask_calls) == 1
+    body_name, committed_mask, committed_poses = backend.tensor_mocap_mask_calls[0]
+    assert body_name == "palm"
+    torch.testing.assert_close(committed_mask, reset_mask)
+    torch.testing.assert_close(committed_poses, poses)
+    np.testing.assert_allclose(backend.mocap_poses[reset_mask], poses[reset_mask].numpy())
+    assert transaction.last_commit_had_writes
 
 
 def test_packed_transaction_owns_dr_merge_and_baselines() -> None:
