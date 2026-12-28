@@ -8,8 +8,10 @@ import pytest
 import torch
 
 import unilab.base.backend_factory as backend_factory
+from unilab.base.base import EnvCfg
 from unilab.base.process_device import (
     configure_backend_process_device,
+    requested_cuda_only_device,
     resolve_backend_process_device,
 )
 from unilab.base.scene import SceneCfg
@@ -50,6 +52,28 @@ def backend_calls(monkeypatch: pytest.MonkeyPatch):
         lambda *args, **kwargs: calls.append({"args": args, "kwargs": kwargs}) or object(),
     )
     return calls
+
+
+@pytest.mark.parametrize("engine", ["newton", "libuipc", "isaacsim"])
+def test_coupled_scene_uses_normal_adapter_options(engine):
+    import unisim
+
+    if not hasattr(unisim, "DeformableMesh"):
+        pytest.skip("Requires paired UniSim FEM contract")
+    mesh = unisim.DeformableMesh(
+        "tet", [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 2, 3]]
+    )
+    cfg = EnvCfg(
+        scene=SceneCfg(model_file="arm.xml"),
+        newton_device="cuda:0",
+        libuipc_device_id=0,
+        isaacsim_device_id=0,
+        isaacsim_worker_timeout_s=45,
+    )
+    expected = backend_factory.env_backend_kwargs(cfg, engine)
+    cfg.scene = SceneCfg(model_file="arm.xml", deformable_meshes=(mesh,))
+    assert expected and all(key.startswith(engine + "_") for key in expected)
+    assert backend_factory.env_backend_kwargs(cfg, engine) == expected
 
 
 def test_host_bridge_backends_do_not_require_torch_cuda(
@@ -117,6 +141,38 @@ def test_missing_paired_adapter_fails_before_construction(
     monkeypatch.setattr(backend_factory, "get_tensor_platform_profiles", lambda: {})
     with pytest.raises(RuntimeError, match=f"paired UniSim build with the {backend} adapter"):
         backend_factory.create_backend(backend, _Scene(), 1, 0.005)
+    assert backend_calls == []
+
+
+@pytest.mark.parametrize("option", ["enjade_ignore_armature", "libuipc_ignore_armature"])
+def test_armature_requires_explicit_opt_in(option: str) -> None:
+    cfg = EnvCfg(scene=SceneCfg(model_file="robot.xml"))
+    assert option not in backend_factory.env_backend_kwargs(cfg)
+    setattr(cfg, option, True)
+    cfg.validate()
+    assert backend_factory.env_backend_kwargs(cfg)[option] is True
+    setattr(cfg, option, "false")
+    with pytest.raises(TypeError, match=option):
+        cfg.validate()
+
+
+def test_enjade_preflight_uses_the_fixed_ordinal(monkeypatch, fake_cuda, backend_calls) -> None:
+    profile = backend_factory.get_tensor_platform_profiles()["mjwarp"]
+    monkeypatch.setattr(
+        backend_factory, "get_tensor_platform_profiles", lambda: {"enjade": profile}
+    )
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
+    assert requested_cuda_only_device("enjade", {}) == "cuda:0"
+    with pytest.raises(RuntimeError, match="CUDA_VISIBLE_DEVICES"):
+        backend_factory.create_backend("enjade", _Scene(), 1, 0.005, enjade_device="cuda:1")
+    assert backend_calls == []
+    assert fake_cuda == []
+
+
+def test_newton_rejects_explicit_selective_tracking(monkeypatch, backend_calls) -> None:
+    monkeypatch.setattr(backend_factory, "_validate_cuda_only_backend_platform", lambda *_: None)
+    with pytest.raises(TypeError, match="does not support selective tracked_body_names"):
+        backend_factory.create_backend("newton", _Scene(), 1, 0.005, tracked_body_names=("tip",))
     assert backend_calls == []
 
 

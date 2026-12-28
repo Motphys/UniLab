@@ -9,9 +9,9 @@ adding backend code.
 Concrete adapters and their public contracts live in `unisim-core`. UniLab's
 `create_backend(...)` resolves hosted assets and translates owner options, then
 delegates construction to `unisim.create_backend(...)`. The backend names
-accepted by task registration and the top-level CLI are declared separately in
-`_SUPPORTED_SIM_BACKENDS` (`src/unilab/base/registry.py`) and `SUPPORTED_SIMS`
-(`src/unilab/cli.py`).
+accepted by the registry, factory, support matrix and CLI come from
+`SUPPORTED_SIMS` in `src/unilab/base/backend_names.py`. Only adapters listed
+in `DEFAULT_BACKEND_ORDER` participate in automatic backend selection.
 
 Adding a backend therefore crosses the upstream adapter contract and UniLab's
 registry, config, dependency, and device-routing owners; it is not just a new

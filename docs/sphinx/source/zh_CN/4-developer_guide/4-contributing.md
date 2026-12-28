@@ -27,7 +27,7 @@ make sync-xpu
 
 ## 开发规则
 
-目前软体训练仅支持有限元（FEM）网格。锁定的 `unisim-core` 2.13.0 尚未提供 FEM 契约和 EnJade 适配器。开发时请配套使用 UniSim 的 `codex/enjade-g1` 分支。完成环境配置后执行 `uv pip install --no-deps -e ../unisim`，再通过 `uv run --no-sync` 运行配套测试。执行 `uv sync --extra mujoco` 可恢复已发布的依赖。 参见 {doc}`/adr/ADR-0003-task-owner-and-config-compose-contract` 和 {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`。
+目前软体训练仅支持有限元（FEM）网格。锁定的 `unisim-core` 2.13.0 尚未提供 FEM 契约和 EnJade 适配器。开发时请配套使用 支持 FEM 的 UniSim 源码。完成环境配置后执行 `uv pip install --no-deps -e ../unisim`，再通过 `uv run --no-sync` 运行配套测试。执行 `uv sync --extra mujoco` 可恢复已发布的依赖。 参见 {doc}`/adr/ADR-0003-task-owner-and-config-compose-contract` 和 {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`。
 
 - 始终使用 `uv run`。任何代码相关提交前先运行 `make check`。
 - 不要提交备份或临时文件：不要 `*.bak`、`*.tmp`、`*.old`、`*.orig`，也不要以

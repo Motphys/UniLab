@@ -304,6 +304,16 @@ def _uses_native_mujoco_viewer_launch() -> bool:
     return module_name.startswith("mujoco")
 
 
+def _marker_position(values: np.ndarray) -> tuple[float, float, float]:
+    x, y, z = values
+    return float(x), float(y), float(z)
+
+
+def _marker_quaternion(values: np.ndarray) -> tuple[float, float, float, float]:
+    w, x, y, z = values
+    return float(w), float(x), float(y), float(z)
+
+
 def _motion_target_primitives(
     motion_data,
     selected_indices: np.ndarray,
@@ -327,11 +337,11 @@ def _motion_target_primitives(
         if idx < 0 or idx >= body_pos.shape[0]:
             continue
 
-        p = body_pos[idx]
+        position = _marker_position(body_pos[idx])
         primitives.append(
             DebugPrimitive(
                 kind="sphere",
-                pos=tuple(float(v) for v in p),
+                pos=position,
                 size=(float(marker_radius),),
                 rgba=point_rgba,
             )
@@ -340,8 +350,8 @@ def _motion_target_primitives(
             primitives.append(
                 DebugPrimitive(
                     kind="frame",
-                    pos=tuple(float(v) for v in p),
-                    quat=tuple(float(v) for v in body_quat[idx]),
+                    pos=position,
+                    quat=_marker_quaternion(body_quat[idx]),
                     size=(float(axis_length),),
                     rgba=frame_rgba,
                 )
@@ -405,7 +415,7 @@ def _reward_debug_primitives(
     def _sphere(p: np.ndarray, radius: float, rgba: tuple) -> DebugPrimitive:
         return DebugPrimitive(
             kind="sphere",
-            pos=tuple(float(v) for v in p),
+            pos=_marker_position(p),
             size=(float(radius),),
             rgba=rgba,
         )
@@ -413,8 +423,8 @@ def _reward_debug_primitives(
     def _frame(p: np.ndarray, q: np.ndarray, length: float) -> DebugPrimitive:
         return DebugPrimitive(
             kind="frame",
-            pos=tuple(float(v) for v in p),
-            quat=tuple(float(v) for v in q),
+            pos=_marker_position(p),
+            quat=_marker_quaternion(q),
             size=(float(length),),
             rgba=frame_rgba,
         )

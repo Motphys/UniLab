@@ -1429,10 +1429,26 @@ def test_step_publishes_fixed_width_reward_components_for_tensor_collectors() ->
     env.close()
 
 
-def test_recovered_simulation_failure_resets_manager_and_reward_components(monkeypatch) -> None:
-    env, backend = _make_env()
+@pytest.mark.parametrize("mode", ["strict", "deferred"])
+def test_recovered_simulation_failure_resets_manager_and_reward_components(
+    monkeypatch, mode
+) -> None:
+    monkeypatch.setattr(_FakeBackend, "publishes_simulation_errors", True, raising=False)
+
+    def reward(env):
+        value = _reward(env).clone()
+        value[0] = float("nan")
+        return value
+
+    cfg = _make_cfg(
+        metrics={"length": MetricsTermCfg(func=_metric, reduce="last")},
+        rewards={"track": RewardTermCfg(func=reward, weight=1.0)},
+    )
+    cfg.finite_validation_mode = mode
+    cfg.terminations["time_out"] = TerminationTermCfg(func=mdp.time_out, time_out=True)
+    env, backend = _make_env(cfg)
     env.reset()
-    env.set_episode_length_buf(torch.zeros(2, dtype=torch.int64))
+    env.set_episode_length_buf(torch.tensor([env.max_episode_length - 1, 0]))
     step = backend.step_tensor
 
     def recover(ctrl, nsteps):
@@ -1449,7 +1465,29 @@ def test_recovered_simulation_failure_resets_manager_and_reward_components(monke
     assert state.reward[0] == 0 and state.reward[1] > 0
     assert state.info["reward_components"].tolist() == [[0.0], [0.75]]
     assert state.info["simulation_error"].tolist() == [32, 0]
+    assert not state.truncated.any()
+    assert not env.termination_manager.time_outs.any()
+    assert state.info["log"]["Episode_Termination/time_out"] == 0
+    assert state.info["log"]["Episode_Termination/simulation_error"] == 1
+    assert env.metrics_manager.step_values("length").tolist() == [0.0, 1.0]
+    assert state.info["log"]["Episode_Metrics/length"] == 0.0
+    codes = state.info["simulation_error"]
+    env.reset(env_ids=torch.tensor([1]))
+    assert env.state.info["simulation_error"].tolist() == [32, 0]
+    _, reset_info = env.reset()
+    assert not reset_info["log"].get("Episode_Termination/simulation_error", 0)
+    assert not env.state.info["simulation_error"].any()
+    assert not env.state.info["failed_frame"].any()
+    assert codes.tolist() == [32, 0]
     env.close()
+
+
+def test_recoverable_physics_rejects_incompatible_compiler(monkeypatch) -> None:
+    monkeypatch.setattr(_FakeBackend, "publishes_simulation_errors", True, raising=False)
+    cfg = _make_cfg()
+    cfg.compile.mode = "inductor"
+    with pytest.raises(NotImplementedError, match="env.compile.mode=eager"):
+        _make_env(cfg)
 
 
 def test_deferred_episode_metrics_flush_at_fixed_step_without_reset() -> None:
@@ -2412,7 +2450,7 @@ def test_generic_factory_routes_only_public_backend_contract(
     assert kwargs["body_state_required"] is True
     assert kwargs["tracked_body_names"] == ("base", "box")
     assert "add_body_sensors" not in kwargs
-    for key, value in env_backend_kwargs(cfg).items():
+    for key, value in env_backend_kwargs(cfg, backend_type).items():
         assert kwargs[key] == value
 
 
@@ -2631,9 +2669,14 @@ def test_generic_factory_preserves_backend_construction_error(
         make_manager_based_rl_env(cfg, num_envs=2, backend_type="mjwarp")
 
 
+@pytest.mark.parametrize("g1", [False, True])
 def test_generic_factory_cleans_backend_when_env_construction_fails(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, g1: bool
 ) -> None:
+    from unilab.tasks.locomotion.g1 import manager_terms
+
+    module = manager_terms if g1 else manager_env_module
+    factory = manager_terms.make_g1_walk_env if g1 else make_manager_based_rl_env
     cfg = _make_cfg(include_optional_managers=False)
     assert cfg.scene is not None
     cfg.scene.entities["robot"] = EntityCfg(
@@ -2641,9 +2684,13 @@ def test_generic_factory_cleans_backend_when_env_construction_fails(
         actuator_names=("motor",),
     )
     backend = _FakeBackend(2)
+    closed = []
+    monkeypatch.setattr(
+        backend, "close", lambda: closed.append(backend.cleanup_calls), raising=False
+    )
 
     monkeypatch.setattr(
-        manager_env_module,
+        module,
         "create_backend",
         lambda *args, **kwargs: cast(SimBackend, backend),
     )
@@ -2651,10 +2698,13 @@ def test_generic_factory_cleans_backend_when_env_construction_fails(
     def fail_env_construction(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("manager initialization failed")
 
-    monkeypatch.setattr(manager_env_module, "ManagerBasedRlEnv", fail_env_construction)
+    monkeypatch.setattr(
+        module, "G1WalkManagerBasedEnv" if g1 else "ManagerBasedRlEnv", fail_env_construction
+    )
 
     with pytest.raises(RuntimeError, match="manager initialization failed"):
-        make_manager_based_rl_env(cfg, num_envs=2, backend_type="mujoco")
+        factory(cfg, num_envs=2, backend_type="mujoco")
+    assert closed == [0]
     assert backend.cleanup_calls == 1
 
 
@@ -3411,6 +3461,18 @@ def test_scene_read_plan_refreshes_once_per_phase_and_after_mutations() -> None:
         env.close()
 
 
+def test_reward_tensor_read_uses_configured_entity() -> None:
+    env = object.__new__(_TestEnv)
+    term = RewardTermCfg(
+        func=SimpleNamespace(tensor_sensor_names=("tip",)),
+        weight=1.0,
+        params={"entity_name": "arm"},
+    )
+    (spec,) = env._term_tensor_read_specs("reward", "reach", term)
+    assert spec.entity == "arm"
+    assert spec.sensor_names == ("tip",)
+
+
 def test_scene_read_plan_compiles_named_sensor_observation_requests() -> None:
     cfg = _make_cfg(include_optional_managers=False)
     cfg.scene.entities["robot"] = EntityCfg(
@@ -3457,6 +3519,113 @@ def test_scene_read_plan_compiles_named_sensor_observation_requests() -> None:
         if env.scene.read_plan is not None:
             env.scene.read_plan.close()
             env.scene.read_plan = None
+        env.close()
+
+
+def test_mtxwarp_preserves_shared_motrix_iterations() -> None:
+    cfg = _make_cfg()
+    cfg.motrix_max_iterations = 10
+    for backend in ("motrix", "mtxwarp"):
+        assert env_backend_kwargs(cfg, backend)["motrix_max_iterations"] == 10
+    assert "motrix_max_iterations" not in env_backend_kwargs(cfg, "newton")
+
+
+def test_scene_read_plan_compiles_nodal_term_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    def observe(env: ManagerBasedRlEnv, mesh_name: str) -> torch.Tensor:
+        return env.scene.deformable_views(mesh_name)["positions"][:, 0]
+
+    cfg = _make_cfg(include_optional_managers=False)
+    cfg.observations = {
+        "actor": ObservationGroupCfg(
+            terms={
+                "nodes": ObservationTermCfg(
+                    func=observe, params={"mesh_name": "sheet"}, tensor_deformable_names=("sheet",)
+                )
+            }
+        ),
+        "value": ObservationGroupCfg(
+            terms={"critic": ObservationTermCfg(func=_episode_step_observation)}
+        ),
+    }
+    cfg.critic_observation_group = "value"
+    backend = _ScenePlanBackend(2)
+    positions = torch.zeros(2, 4, 3)
+
+    def views(name: str, device: torch.device) -> dict[str, torch.Tensor]:
+        assert name == "sheet" and device == positions.device
+        return {"positions": positions, "velocities": torch.zeros_like(positions)}
+
+    monkeypatch.setattr(backend, "get_deformable_views", views, raising=False)
+    env = _TestEnv(cfg, cast(SimBackend, backend), 2)
+    try:
+        positions[1, 0, 2] = 0.5
+        obs, _ = env.reset()
+        torch.testing.assert_close(obs["obs"], positions[:, 0])
+    finally:
+        env.close()
+
+
+def test_mesh_name_parameter_alone_does_not_bind_nodes() -> None:
+    def observe(env: ManagerBasedRlEnv, mesh_name: str) -> torch.Tensor:
+        return _episode_step_observation(env)
+
+    env = object.__new__(ManagerBasedRlEnv)
+    term = ObservationTermCfg(func=observe, params={"mesh_name": "visual"})
+    assert env._term_tensor_read_specs("observation", "visual", term) == []
+
+
+def test_event_and_metric_compile_their_own_nodal_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    positions = {"a": torch.zeros(2, 4, 3), "b": torch.ones(2, 4, 3)}
+    reads = []
+
+    def read_before_reset(env, env_ids):
+        nodes = env.scene.deformable_views("b")["positions"]
+        reads.append(nodes[env_ids, 0, 2].tolist())
+
+    def height(env):
+        return env.scene.deformable_views("a")["positions"][:, 0, 2]
+
+    cfg = _make_cfg(metrics={"height": MetricsTermCfg(func=height, tensor_deformable_names=("a",))})
+    cfg.events = {
+        "reset": EventTermCfg(func=read_before_reset, mode="reset", tensor_deformable_names=("b",))
+    }
+    backend = _ScenePlanBackend(2)
+
+    def views(name: str, device: torch.device) -> dict[str, torch.Tensor]:
+        return {"positions": positions[name], "velocities": torch.zeros_like(positions[name])}
+
+    monkeypatch.setattr(backend, "get_deformable_views", views, raising=False)
+    env = _TestEnv(cfg, cast(SimBackend, backend), 2)
+    try:
+        env.reset()
+        positions["b"][1, 0, 2] = 3.0
+        env.reset(torch.tensor([1]))
+        assert reads == [[1.0, 1.0], [3.0]]
+        positions["a"][:, 0, 2] = 2.0
+        env.step(torch.zeros(2, 1))
+        torch.testing.assert_close(env.metrics_manager.step_values("height"), torch.full((2,), 2.0))
+    finally:
+        env.close()
+
+
+def test_reset_event_reads_initial_rigid_sensor_packet() -> None:
+    reads = []
+
+    def read_before_reset(env, env_ids):
+        plan = env.scene.read_plan
+        sensor = plan.sensor_tensor_views("robot", ("track_pos_w_ball",))
+        reads.append(sensor.values["track_pos_w_ball"].clone())
+
+    read_before_reset.tensor_sensor_names = ("track_pos_w_ball",)
+    cfg = _make_cfg(include_optional_managers=False)
+    cfg.events = {"reset": EventTermCfg(func=read_before_reset, mode="reset")}
+    backend = _ScenePlanBackend(2)
+    env = _TestEnv(cfg, cast(SimBackend, backend), 2)
+    try:
+        env.reset()
+        assert len(reads) == 1
+        torch.testing.assert_close(reads[0], backend.sensors["track_pos_w_ball"])
+    finally:
         env.close()
 
 
@@ -3696,6 +3865,8 @@ def test_host_bridge_sensor_negotiation_handles_missing_sensor_runtime_error() -
 
 
 def test_scene_read_plan_pairs_reset_with_selected_packed_transfer() -> None:
+    from unittest.mock import patch
+
     cfg = _make_cfg(include_optional_managers=False)
     cfg.actions = {
         "tilt": _TensorBodyActionCfg(
@@ -3718,7 +3889,10 @@ def test_scene_read_plan_pairs_reset_with_selected_packed_transfer() -> None:
         assert plan is not None
         assert plan.host_plan is None
 
-        env.reset()
+        # This reset only writes state. Only the post-commit refresh is needed.
+        with patch.object(plan, "refresh", wraps=plan.refresh) as refresh:
+            env.reset()
+            refresh.assert_called_once_with()
 
         assert len(backend.set_state_calls) == 1
         committed_rows, qpos, qvel = backend.set_state_calls[0]

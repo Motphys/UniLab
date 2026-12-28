@@ -211,8 +211,7 @@ def _prepare_dataclass(
     from unilab.base.scene import SceneCfg
 
     fields = {field.name: field for field in dataclasses.fields(target) if field.init}
-    if issubclass(target, SceneCfg) and "deformable_meshes" in values:
-        SceneCfg.require_fem()
+    physical_fields = target.physical_fields(values) if issubclass(target, SceneCfg) else ()
     unknown = [name for name in values if name not in fields]
     if unknown:
         raise ValueError(
@@ -222,11 +221,7 @@ def _prepare_dataclass(
     hints = _hints(target)
     prepared: dict[str, Any] = {HYDRA_TARGET_KEY: reference}
     for name, raw_value in values.items():
-        if issubclass(target, SceneCfg) and name in (
-            "entity_assets",
-            "entity_variant",
-            "deformable_meshes",
-        ):
+        if name in physical_fields:
             prepared[name] = _plain(raw_value)
             continue
         field = fields[name]
@@ -372,19 +367,16 @@ def apply_cfg_overrides(
     )
     owner_path = _path or type(target_obj).__name__
 
-    for key, raw_value in overrides.items():
-        from unilab.base.scene import SceneCfg
+    from unilab.base.scene import SceneCfg
 
-        if key == "deformable_meshes" and isinstance(target_obj, SceneCfg):
-            SceneCfg.require_fem()
+    physical_fields = (
+        target_obj.physical_fields(overrides) if isinstance(target_obj, SceneCfg) else ()
+    )
+    for key, raw_value in overrides.items():
         if not isinstance(key, str) or not hasattr(target_obj, key):
             raise ValueError(f"Config class '{type(target_obj).__name__}' has no attribute '{key}'")
         value = _plain(raw_value)
-        if isinstance(target_obj, SceneCfg) and key in (
-            "entity_assets",
-            "entity_variant",
-            "deformable_meshes",
-        ):
+        if key in physical_fields:
             setattr(target_obj, key, value)
             continue
         existing = getattr(target_obj, key)
@@ -429,8 +421,6 @@ def apply_cfg_overrides(
                     ) from exc
                 continue
         setattr(target_obj, key, _prepare_value(value, annotation=Any, path=path))
-
-    from unilab.base.scene import SceneCfg
 
     if isinstance(target_obj, SceneCfg):
         target_obj.__post_init__()

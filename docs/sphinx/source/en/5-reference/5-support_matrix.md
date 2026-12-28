@@ -7,7 +7,7 @@ support beyond the evidence grade shown below.
 
 ## Backend Selection Rules
 
-The tables cover the published dependency set. The paired development build additionally supports FEM cloth and tetrahedral ball tasks on EnJade, and tetrahedral `soft_gripper_lift` on Newton, Isaac Sim and libuipc, all through the backend-neutral derived deformable sensors. UniLab 1.8.0 does not register Genesis as a training backend, so the paired UniSim Genesis FEM profile has no UniLab task entry until that wiring is restored. See {doc}`../4-developer_guide/4-contributing`.
+The tables cover published dependencies. A paired UniSim checkout supports Franka cloth grasping, Wuji ball grasping and SoftGripper on Newton, Isaac Sim, libuipc and EnJade. Genesis 1.3.3 FEM is unsupported because the public importer cannot preserve declared topology. See {doc}`../4-developer_guide/4-contributing`.
 
 - The tensor-only Manager runtime supports `mujoco`, `mjwarp`, `genesis`,
   `newton`, `motrix`, the scoped Drake owner, and the explicit external-worker
@@ -109,8 +109,6 @@ Pairing contract (issue #2483, ADR-0019): with a CUDA learner on a non-ROCm Torc
 | PPO (torch) | `franka_pick_cube_state` (Franka pick cube (state)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | Configured | - | - |
-| PPO (torch) | `franka_grasp_cloth` (Franka grasp cloth) | - | - | - | Configured | Configured | Configured |
-| PPO (torch) | `wuji_grasp_ball` (WujiHand grasp ball) | - | - | - | Configured | Configured | Configured |
 | APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered | - | - |
 | APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered | - | - |
 | APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered | - | - |

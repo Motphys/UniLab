@@ -29,7 +29,7 @@ Use `uv run` for commands. Do not invoke `python` directly outside `uv run`.
 
 ## Development Rules
 
-Soft-body training currently supports finite element meshes (FEM) only. The locked `unisim-core` 2.13.0 lacks the FEM contract and EnJade adapter. For development, use the matching `codex/enjade-g1` checkout of UniSim. After environment setup, run `uv pip install --no-deps -e ../unisim` and use `uv run --no-sync` for paired tests. Run `uv sync --extra mujoco` to restore the published packages. See {doc}`/adr/ADR-0003-task-owner-and-config-compose-contract` and {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`.
+Soft-body training currently supports finite element meshes (FEM) only. The locked `unisim-core` 2.13.0 lacks the FEM contract and EnJade adapter. For development, use the matching UniSim checkout with FEM support. After environment setup, run `uv pip install --no-deps -e ../unisim` and use `uv run --no-sync` for paired tests. Run `uv sync --extra mujoco` to restore the published packages. See {doc}`/adr/ADR-0003-task-owner-and-config-compose-contract` and {doc}`/adr/ADR-0012-sole-tensor-manager-and-scoped-backends`.
 
 - Always use `uv run`. Run `make check` before any code-related commit.
 - Do not commit backup or scratch files: no `*.bak`, `*.tmp`, `*.old`, `*.orig`,

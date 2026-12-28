@@ -10,7 +10,7 @@ training:
   no_play: true
 
 env:
-  # Solver tuning only: the hand is bridged from the vendor MJCF, the ball
-  # comes from deformable_meshes, and the fingertips are tracked-body sensors.
-  enjade_sweeps: 8
-  enjade_solver_inner: 5
+  enjade_analytic: true
+  enjade_self_collision: false
+  # EnJade does not include reflected motor inertia.
+  enjade_ignore_armature: true

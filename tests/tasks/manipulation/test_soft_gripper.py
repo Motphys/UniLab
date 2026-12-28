@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -12,6 +14,7 @@ from unilab.base import registry
 from unilab.base.backend_factory import env_backend_kwargs
 from unilab.base.config_adapter import EnvConfigAdapter
 from unilab.base.config_materialization import apply_cfg_overrides
+from unilab.base.entity import EntityScene, SceneTensorReadPlan
 from unilab.envs import ManagerBasedRlEnvCfg
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,7 +25,7 @@ def _owner_config(backend: str):
         return compose("config", overrides=[f"task=soft_gripper_lift/{backend}"])
 
 
-@pytest.mark.parametrize("backend", ["newton", "isaacsim", "libuipc"])
+@pytest.mark.parametrize("backend", ["enjade", "newton", "isaacsim", "libuipc"])
 def test_deformable_meshes_materialize_from_hydra(backend: str) -> None:
     from unisim import scene as scene_api
 
@@ -42,6 +45,10 @@ def test_deformable_meshes_materialize_from_hydra(backend: str) -> None:
     (mesh,) = scene.deformable_meshes
     assert isinstance(mesh, DeformableMesh)
     assert mesh.name == "object"
+    assert tuple(env_cfg.observations["policy"].terms["nodes"].tensor_deformable_names) == (
+        mesh.name,
+    )
+    assert tuple(env_cfg.rewards["lift"].tensor_deformable_names) == (mesh.name,)
     assert mesh.vertices.shape == (4, 3)
     assert mesh.elements.shape == (1, 4)
     assert not mesh.vertices.flags.writeable
@@ -56,10 +63,72 @@ def test_deformable_meshes_materialize_from_hydra(backend: str) -> None:
     assert scene.deformable_meshes == ()
 
 
+def test_nodal_views_reject_misaligned_velocities():
+    views = {"positions": torch.zeros(2, 4, 3), "velocities": torch.zeros(2, 3, 3)}
+    scene = EntityScene(
+        {}, SimpleNamespace(num_envs=2, get_deformable_views=Mock(return_value=views))
+    )
+    with pytest.raises(ValueError, match="velocities shape"):
+        scene.deformable_views("part")
+
+
+def test_nodal_views_are_shared_until_the_read_plan_closes():
+    from unilab.tasks.manipulation.soft_gripper import lift_reward, node_state
+
+    nodes = torch.zeros(2, 4, 3)
+    read = Mock(return_value={"positions": nodes, "velocities": torch.ones_like(nodes)})
+    backend = SimpleNamespace(
+        num_envs=2,
+        get_deformable_views=read,
+        get_state_views=lambda names, device: {name: torch.zeros(2, 1) for name in names},
+    )
+    scene = EntityScene({}, backend)
+    env = SimpleNamespace(scene=scene)
+    assert node_state(env, "part").shape == (2, 24)
+    read.reset_mock()
+    plan = scene.read_plan = SceneTensorReadPlan(
+        scene=scene,
+        device=torch.device("cpu"),
+        entities={},
+        sensor_names={},
+        body_names={},
+        body_fields={},
+        packet_names=(),
+        packet_sensor_owners={},
+        packet_body_axes={},
+        packet_body_blocks=False,
+        host_plan=None,
+        body_pair_contact_names={},
+        deformable_names=("part",),
+    )
+    with pytest.raises(RuntimeError, match="must be refreshed"):
+        node_state(env, "part")
+    read.assert_not_called()
+    plan.refresh()
+    read.assert_called_once()
+    with pytest.raises(ValueError, match="not compiled"):
+        node_state(env, "unknown")
+    assert lift_reward(env, "part", 0.1).tolist() == [0.0, 0.0]
+    nodes[0, :, 2] = 0.1
+    plan.refresh()
+    assert lift_reward(env, "part", 0.1).tolist() == [1.0, 0.0]
+    torch.testing.assert_close(node_state(env, "part")[:, :12], nodes.flatten(1))
+    read.assert_called_once_with("part", device=torch.device("cpu"))
+    plan.close()
+    assert not plan._deformable_views
+    with pytest.raises(RuntimeError, match="closed"):
+        node_state(env, "part")
+    read.assert_called_once()
+    scene.read_plan = None
+    node_state(env, "part")
+    assert read.call_count == 2
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("backend", "device_io"),
     [
+        pytest.param("enjade", False, id="enjade"),
         pytest.param("newton", False, id="newton"),
         pytest.param("isaacsim", False, id="isaacsim"),
         pytest.param("libuipc", False, id="libuipc"),
@@ -72,8 +141,8 @@ def test_soft_gripper_manager_rollout_and_selected_reset(backend: str, device_io
 
     if not torch.cuda.is_available():
         pytest.skip("Coupled simulation requires a CUDA GPU")
-    if backend == "newton":
-        pytest.importorskip("newton")
+    if backend in {"newton", "enjade"}:
+        pytest.importorskip(backend)
     elif backend == "isaacsim":
         from unisim.backend.isaacsim.dependencies import isaacsim_runtime_available
 
@@ -121,7 +190,7 @@ def test_soft_gripper_manager_rollout_and_selected_reset(backend: str, device_io
         assert rigid_initial["qpos"].shape == (2, widths.nq)
         assert rigid_initial["qvel"].shape == (2, widths.nv)
 
-        capabilities = env.backend.get_deformable_capabilities()
+        capabilities = env.backend.get_capabilities()
         force_support = capabilities.get("deformable.force.tensor").support
         if backend in {"newton", "libuipc"}:
             assert force_support is SupportLevel.EXACT
@@ -145,7 +214,11 @@ def test_soft_gripper_manager_rollout_and_selected_reset(backend: str, device_io
             forces = torch.zeros_like(initial)
             forces[1, :, 2] = 0.1
             env.backend.set_deformable_force_tensor("object", forces)
-        else:
+            if device_io:
+                after_force = env.backend.get_tensor_transfer_stats()
+                assert after_force["d2h_count"] == transfers_before["d2h_count"] + 1
+                assert after_force["d2h_bytes"] == transfers_before["d2h_bytes"] + 1
+        elif capabilities.get("deformable.state.write_tensor").support is SupportLevel.EXACT:
             # PhysX 5.1 supports nodal state commits but no tensor nodal loads.
             velocities = torch.zeros_like(initial[1:])
             velocities[..., 2] = 0.2
@@ -154,20 +227,34 @@ def test_soft_gripper_manager_rollout_and_selected_reset(backend: str, device_io
             )
         actions = torch.zeros((2, 3), device=env.device)
         actions[1] = 0.5
-        result = env.step(actions)
-        assert torch.isfinite(result.obs["obs"]).all()
-        assert torch.isfinite(result.reward).all()
+        # Exercise the landing for read-only meshes without external loads.
+        writable = capabilities.get("deformable.state.write_tensor").support is SupportLevel.EXACT
+        for _ in range(1 if writable else 16):
+            result = env.step(actions)
+            errors = result.info.get("simulation_error")
+            if errors is not None:
+                assert not errors.any(), (errors, result.info["failed_frame"])
+            assert torch.isfinite(result.obs["obs"]).all()
+            assert torch.isfinite(result.reward).all()
         if host_plan is not None:
             transfers_after = host_plan.transfer_stats
             assert transfers_after["d2h_count"] > transfers_before["d2h_count"]
             assert transfers_after["d2d_count"] > transfers_before["d2d_count"]
         elif device_io:
             transfers_after = env.backend.get_tensor_transfer_stats()
-            assert transfers_after["d2h_count"] == transfers_before["d2h_count"]
+            # Exactly one validation byte per control batch, independent of
+            # substep count. Force, control and state payloads stay on device.
+            assert transfers_after["d2h_count"] == after_force["d2h_count"] + 1
+            assert transfers_after["d2h_bytes"] == after_force["d2h_bytes"] + 1
             assert transfers_after["d2d_count"] > transfers_before["d2d_count"]
         before, updated_addresses = node_snapshot()
         assert updated_addresses == addresses
-        assert not torch.equal(before[0], before[1])
+        if force_support is SupportLevel.EXACT or writable:
+            assert not torch.equal(before[0], before[1])
+        else:
+            # Read-only nodes still advance under gravity in both worlds.
+            assert not torch.equal(before, initial)
+            assert before[..., 2].min() >= -1e-5
         rigid_before = {
             name: value.clone()
             for name, value in env.backend.get_state_views(("qpos", "qvel")).items()

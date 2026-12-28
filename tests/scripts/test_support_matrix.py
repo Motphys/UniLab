@@ -297,8 +297,8 @@ def test_generated_support_matrix_exposes_manager_owner_backends() -> None:
 @pytest.mark.parametrize(
     ("backend", "tasks"),
     [
-        ("enjade", {"g1_walk_flat", "franka_grasp_cloth", "wuji_grasp_ball"}),
-        ("libuipc", {"soft_gripper_lift"}),
+        ("enjade", {"g1_walk_flat", "franka_grasp_cloth", "soft_gripper_lift", "wuji_grasp_ball"}),
+        ("libuipc", {"soft_gripper_lift", "franka_grasp_cloth", "wuji_grasp_ball"}),
     ],
 )
 def test_paired_ppo_owners_follow_installed_inventory(backend, tasks) -> None:

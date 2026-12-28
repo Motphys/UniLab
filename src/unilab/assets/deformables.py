@@ -21,12 +21,12 @@ def cloth_grid(
     poisson_ratio: float = 0.3,
     density: float = 300.0,
     thickness: float = 0.001,
+    flex_radius: float | None = None,
 ):
     """Return a square triangular cloth mesh centred at ``position`` in the XY plane.
 
-    Mirrors EnJade's ``ClothGridCfg``: ``vertices_per_side`` nodes on each edge
-    of a ``size``-metre square, two triangles per cell, consistently oriented
-    so the normal points along +Z.
+    Each edge has ``vertices_per_side`` nodes. Each cell has two triangles
+    with normals along +Z.
     """
     from unilab.base.scene import SceneCfg
 
@@ -44,9 +44,7 @@ def cloth_grid(
     b = index[:-1, 1:].ravel()
     c = index[1:, :-1].ravel()
     d = index[1:, 1:].ravel()
-    elements = np.vstack((np.column_stack((a, b, c)), np.column_stack((b, d, c)))).astype(
-        np.int32
-    )
+    elements = np.vstack((np.column_stack((a, b, c)), np.column_stack((b, d, c)))).astype(np.int32)
     return mesh_type(
         name,
         vertices,
@@ -55,31 +53,38 @@ def cloth_grid(
         poisson_ratio=poisson_ratio,
         density=density,
         thickness=thickness,
+        flex_radius=flex_radius,
     )
 
 
 def delaunay_ball(
     name: str,
     *,
-    radius: float = 0.032,
-    position: tuple[float, float, float] = (0.103, 0.002, 0.0325),
+    radius: float,
+    outer_rings: int,
+    inner_rings: int,
+    inner_radius_ratio: float,
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0),
     youngs_modulus: float = 1.0e5,
     poisson_ratio: float = 0.3,
     density: float = 300.0,
+    flex_radius: float | None = None,
 ):
-    """Return a tetrahedral ball: two staggered spherical shells plus the centre, Delaunay-tetrahedralized.
+    """Tetrahedralize two staggered spherical shells and the centre point.
 
-    Mirrors the EnJade grasp ball: a 41-node outer shell with a pole, an
-    11-node inner shell rotated by 60 degrees so no tetrahedron is coplanar,
-    and the centre point, giving 158 nodes with threefold symmetry so a level
-    triangle supports the centre of mass at rest. ``density`` is the EnJade
-    prepared mass scale; ``DeformableMesh`` lumps it over the tetrahedra.
+    Each ring contains three points. The inner shell is rotated by 60 degrees.
+    Threefold symmetry leaves a level support triangle at the bottom.
     """
-    from scipy.spatial import Delaunay
-
     from unilab.base.scene import SceneCfg
 
     mesh_type = SceneCfg.require_fem()
+    from scipy.spatial import Delaunay
+
+    if not np.isfinite(radius) or radius <= 0 or not 0 < inner_radius_ratio < 1:
+        raise ValueError("Expected a positive radius and inner_radius_ratio in (0, 1)")
+    for count in (outer_rings, inner_rings):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("Ring counts must be positive integers")
 
     def shell(count: int, *, phase: float = 0.0, pole: bool = False) -> np.ndarray:
         i = np.arange(count)
@@ -94,8 +99,8 @@ def delaunay_ball(
             rings.append(np.array([[0.0, 0.0, 1.0]]))
         return np.vstack(rings)
 
-    outer = shell(41, pole=True)
-    inner = 0.56 * shell(11, phase=np.pi / 3)
+    outer = shell(outer_rings, pole=True)
+    inner = inner_radius_ratio * shell(inner_rings, phase=np.pi / 3)
     vertices = np.vstack((outer, inner, np.zeros(3))) * radius + np.asarray(position)
     cells = Delaunay(vertices).simplices.copy()
     corners = vertices[cells]
@@ -105,6 +110,7 @@ def delaunay_ball(
         name,
         vertices.astype(np.float32),
         cells.astype(np.int32),
+        flex_radius=flex_radius,
         youngs_modulus=youngs_modulus,
         poisson_ratio=poisson_ratio,
         density=density,

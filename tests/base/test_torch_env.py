@@ -633,6 +633,18 @@ def _failure(codes: list[int], frames: list[int]) -> dict[str, torch.Tensor]:
     }
 
 
+@pytest.mark.parametrize("missing", ["simulation_error", "failed_frame"])
+def test_incomplete_simulation_error_receipt_is_rejected(missing):
+    backend = _backend()
+    receipt = _failure([0, 32, 0], [0, 111, 0])
+    del receipt[missing]
+    backend.step_tensor.return_value = receipt
+    env = _StubTorchEnv(backend=backend, terminate=False)
+    env.init_state()
+    with pytest.raises(ValueError, match=f"missing {missing}"):
+        env.step(_actions(env))
+
+
 def test_recovered_simulation_error_resets_only_failed_row_and_clears_info() -> None:
     backend = _backend()
     backend.step_tensor.side_effect = [_failure([0, 32, 0], [0, 111, 0]), None]
@@ -687,6 +699,35 @@ def test_substeps_retain_first_failure_and_override_timeouts() -> None:
     assert state.reward.tolist() == [0.0, 0.0, 2.0]
     assert state.info["simulation_error"].tolist() == [2, 32, 0]
     assert state.info["failed_frame"].tolist() == [9, 111, 0]
+
+
+def test_feedback_waits_before_reading_each_failure_packet() -> None:
+    class _FeedbackEnv(_StubTorchEnv):
+        requires_substep_state_feedback = True
+
+        def apply_substep_action(self) -> torch.Tensor:
+            return _actions(self)
+
+    calls = []
+    packet = _failure([0, 0, 0], [0, 0, 0])
+
+    class _Deferred(_GateCompletion):
+        def wait_before_read(self, stream=None):
+            super().wait_before_read(stream)
+            packet["simulation_error"].zero_()[self.sequence] = 32
+            packet["failed_frame"].zero_()[self.sequence] = self.sequence + 1
+
+    backend = _backend()
+    backend.step_tensor.side_effect = [
+        {**packet, "completion": _Deferred(i, calls)} for i in range(3)
+    ]
+    env = _FeedbackEnv(cfg=_StubCfg(ctrl_dt=0.3), backend=backend, terminate=False)
+    env.init_state()
+    state = env.step(_actions(env))
+    assert calls == [(0, None), (1, None), (2, None)]
+    assert state.info["simulation_error"].tolist() == [32, 32, 32]
+    assert state.info["failed_frame"].tolist() == [1, 2, 3]
+    assert state.terminated.all()
 
 
 def test_manual_autoreset_disabled_keeps_terminal_state() -> None:
@@ -1009,12 +1050,14 @@ def test_close_preserves_active_error_and_cleans_backend() -> None:
     bad_action[1, 0] = torch.nan
     env.step(bad_action)
 
-    with pytest.raises(RuntimeError, match="original training failure"):
+    backend.close = MagicMock(side_effect=RuntimeError("native close failed"))
+    with pytest.raises(RuntimeError, match="original training failure") as exc:
         try:
             raise RuntimeError("original training failure")
         finally:
             env.close()
 
+    assert "native close failed" in exc.value.__notes__[0]
     backend.cleanup_scene_assets.assert_called_once()
 
 
@@ -1362,6 +1405,15 @@ def test_backend_reset_timing_hook_is_merged() -> None:
     state = env.step(_actions(env))
     assert state.info["timing"]["set_state_internal_gap_ms"] == 2.5
     assert state.info["timing"]["set_state_tensor_commit_forward_ms"] == 1.25
+
+
+def test_backend_cleanup_runs_when_native_close_fails() -> None:
+    backend = _backend()
+    backend.close = MagicMock(side_effect=RuntimeError("native close failed"))
+    env = _StubTorchEnv(backend=backend)
+    with pytest.raises(RuntimeError, match="native close failed"):
+        env.close()
+    backend.cleanup_scene_assets.assert_called_once_with()
 
 
 def test_training_state_round_trip_and_close() -> None:

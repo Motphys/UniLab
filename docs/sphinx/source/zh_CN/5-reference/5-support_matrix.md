@@ -10,7 +10,7 @@
 
 ## Backend 选择规则
 
-下表对应已发布的依赖。配套开发版另支持 EnJade 的 FEM 布料和四面体球任务，以及 Newton、Isaac Sim 和 libuipc 的四面体 `soft_gripper_lift` 任务，均通过后端无关的派生软体传感器读取。UniLab 1.8.0 未将 Genesis 注册为训练后端，因此配套 UniSim 的 Genesis FEM 配置在该接入恢复前没有 UniLab 任务入口。参见 {doc}`../4-developer_guide/4-contributing`。
+下表对应已发布的依赖。配套 UniSim 开发版支持在 Newton、Isaac Sim、libuipc 和 EnJade 上运行 Franka 抓布、Wuji 抓球和 SoftGripper 四面体任务。Genesis 1.3.3 的公开导入接口无法保留声明的拓扑，配套 UniSim 不支持 Genesis FEM。参见 {doc}`../4-developer_guide/4-contributing`。
 
 - 当前 tensor-only Manager runtime 支持 `mujoco`、`mjwarp`、`genesis`、
   `newton`、`motrix`、scoped Drake owner，以及下方显式 external-worker
@@ -99,8 +99,6 @@ uv run scripts/generate_support_matrix.py --write
 | PPO (torch) | `franka_pick_cube_state` (Franka pick cube (state)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | Configured | - | - |
 | PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | Configured | - | - |
-| PPO (torch) | `franka_grasp_cloth` (Franka grasp cloth) | - | - | - | Configured | Configured | Configured |
-| PPO (torch) | `wuji_grasp_ball` (WujiHand grasp ball) | - | - | - | Configured | Configured | Configured |
 | APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered | - | - |
 | APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered | - | - |
 | APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered | - | - |

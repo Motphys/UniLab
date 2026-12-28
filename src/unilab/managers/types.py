@@ -287,6 +287,10 @@ class ManagerScene(Protocol):
         """Return the entity registered under ``name``."""
         ...
 
+    def deformable_views(self, name: str) -> Mapping[str, torch.Tensor]:
+        """Return live positions and velocities for the declared FEM nodes."""
+        ...
+
     def bind_sensor_data(self, names: Sequence[str]) -> ManagerSensorView:
         """Bind a named-sensor view retained by a manager term."""
         ...

@@ -14,7 +14,7 @@ import torch
 from prettytable import PrettyTable
 
 from unilab.base.host_transitions import record_host_transition
-from unilab.base.reset_selection import ResetSelection, selection_blockers
+from unilab.base.reset_selection import ResetSelection, fill_rows_, selection_blockers
 from unilab.base.reset_selectors import resolve_reset_env_ids
 from unilab.managers.manager_base import ManagerBase, ManagerTermBaseCfg
 
@@ -40,7 +40,13 @@ class TerminationManager(ManagerBase):
 
     _env: ManagerBasedRlEnv
 
-    def __init__(self, cfg: dict[str, TerminationTermCfg | None], env: ManagerBasedRlEnv):
+    def __init__(
+        self,
+        cfg: dict[str, TerminationTermCfg | None],
+        env: ManagerBasedRlEnv,
+        *,
+        simulation_errors: bool = False,
+    ):
         self._term_names: list[str] = list()
         self._term_cfgs: list[TerminationTermCfg] = list()
         self._class_term_cfgs: list[TerminationTermCfg] = list()
@@ -60,6 +66,12 @@ class TerminationManager(ManagerBase):
         self._truncated_buf = output
         self._terminated_buf = torch.zeros_like(self._truncated_buf)
         self._dones_buf = torch.zeros_like(self._truncated_buf)
+        self._simulation_errors = simulation_errors
+        if simulation_errors:
+            if "simulation_error" in self._term_dones:
+                raise ValueError("simulation_error is reserved for backend recovery")
+            # Include the cause in the same fixed-width reset and deferred counts.
+            self._term_dones["simulation_error"] = torch.zeros_like(self._terminated_buf)
         # Deferred finite validation moves the per-reset episode counts off the
         # host: counts accumulate on this device carrier and are published once
         # at the env's poll boundary via publish_pending_reset_metrics.
@@ -149,6 +161,8 @@ class TerminationManager(ManagerBase):
             host_counts = torch.stack(counts).detach().cpu().tolist() if counts else []
             for key, count in zip(keys, host_counts, strict=True):
                 extras["Episode_Termination/" + key] = int(count)
+        if self._simulation_errors:
+            fill_rows_(self._term_dones["simulation_error"], ids, False)
         for term_cfg in self._class_term_cfgs:
             if not callable(getattr(term_cfg.func, "reset", None)):
                 raise NotImplementedError(
@@ -175,14 +189,23 @@ class TerminationManager(ManagerBase):
     def _deferred_validation_enabled(self) -> bool:
         return bool(getattr(self._env, "defer_finite_validation", False))
 
-    def compute(self) -> torch.Tensor:
+    def compute(self, *, simulation_failure: torch.Tensor | None = None) -> torch.Tensor:
+        """Compute term causes, giving rejected physics rows precedence."""
         timing = getattr(self, "last_step_timing_ms", None)
         if timing is None:
             timing = {}
             self.last_step_timing_ms = timing
         timing.clear()
-        self._truncated_buf[:] = False
         self._terminated_buf[:] = False
+        if self._simulation_errors:
+            rejected = self._term_dones["simulation_error"]
+            if simulation_failure is None:
+                rejected.zero_()
+            else:
+                rejected.copy_(simulation_failure)
+                self._terminated_buf.copy_(rejected)
+        elif simulation_failure is not None:
+            raise RuntimeError("Backend published undeclared simulation errors")
         dispatch_ms = 0.0
         aggregation_ms = 0.0
         for name, term_cfg in zip(self._term_names, self._term_cfgs, strict=False):
@@ -190,12 +213,21 @@ class TerminationManager(ManagerBase):
             value = self._compute_term(name, term_cfg)
             dispatch_ms += time.perf_counter() - dispatch_started
             aggregation_started = time.perf_counter()
-            if term_cfg.time_out:
-                self._truncated_buf |= value
-            else:
-                self._terminated_buf |= value
             self._term_dones[name][:] = value
             aggregation_ms += time.perf_counter() - aggregation_started
+        # Terms can overwrite the timeout scratch. Reduce their saved results
+        # after dispatch, using the current curriculum's routing.
+        aggregation_started = time.perf_counter()
+        self._truncated_buf.zero_()
+        for name, term_cfg in zip(self._term_names, self._term_cfgs, strict=True):
+            target = self._truncated_buf if term_cfg.time_out else self._terminated_buf
+            target.logical_or_(self._term_dones[name])
+        aggregation_ms += time.perf_counter() - aggregation_started
+        if simulation_failure is not None:
+            # Suppress causes inferred from the recovered state after all terms.
+            self._truncated_buf.masked_fill_(simulation_failure, False)
+            for name in self._term_names:
+                self._term_dones[name].masked_fill_(simulation_failure, False)
         timing["update_state_termination_term_dispatch_ms"] = dispatch_ms * 1000.0
         timing["update_state_termination_aggregation_ms"] = aggregation_ms * 1000.0
         torch.logical_or(self._truncated_buf, self._terminated_buf, out=self._dones_buf)

@@ -13,20 +13,11 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Sequence
 
+from unilab.base.backend_names import SUPPORTED_SIMS
 from unilab.demo import run_demo
 from unilab.interruption import run_process_with_graceful_interrupt
 
 SUPPORTED_ALGOS = ("ppo", "appo", "sac", "flashsac")
-SUPPORTED_SIMS = (
-    "mujoco",
-    "mjwarp",
-    "motrix",
-    "mtxwarp",
-    "newton",
-    "enjade",
-    "libuipc",
-    "isaacsim",
-)
 SUPPORTED_RENDER_MODES = ("auto", "interactive", "record", "viser", "none")
 SUPPORTED_LIVE_RENDER_MODES = ("none", "viser")
 OFFPOLICY_ALGOS = {"sac", "flashsac"}
@@ -124,14 +115,14 @@ def _check_runtime_requirements(algo: str, sim: str) -> None:
             "capability, parity, and support-matrix evidence; see issue #1811."
         )
     if sim in {"newton", "isaacsim"} and algo != "ppo":
-        raise SystemExit(f"sim={sim} is temporarily outside the {algo} runtime. Use PPO for FEM.")
+        raise SystemExit(f"sim={sim} is temporarily outside the {algo} runtime. Use PPO.")
     if sim == "newton" and find_spec("newton") is None:
         raise SystemExit("sim=newton requires the Newton SDK and the paired FEM adapter.")
     if sim == "enjade":
         if find_spec("unisim.backend.enjade") is None or find_spec("enjade") is None:
             raise SystemExit(
                 "sim=enjade requires the EnJade-enabled UniSim adapter and the EnJade CUDA SDK. "
-                "See docs/enjade.md for the G1 training setup."
+                "See docs/enjade.md for the training setup."
             )
     if sim == "libuipc":
         from unisim.capabilities.inventory import get_tensor_platform_profiles

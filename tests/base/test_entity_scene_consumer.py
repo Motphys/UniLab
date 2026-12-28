@@ -18,6 +18,19 @@ from unilab.base.scene import SceneCfg
 from unilab.envs.manager_based_rl_env import make_manager_based_rl_env
 
 
+def test_rigid_scene_does_not_resolve_fem(monkeypatch):
+    def unexpected_lookup():
+        pytest.fail("Rigid scene requested the optional FEM contract")
+
+    monkeypatch.setattr(SceneCfg, "require_fem", staticmethod(unexpected_lookup))
+    scene = SceneCfg()
+    apply_cfg_overrides(
+        scene, {"entity_assets": [{"name": "arm", "source": {"model_file": "arm.xml"}}]}
+    )
+    scene.materialize_entities()
+    assert scene.entity_assets[0].name == "arm"
+
+
 def test_hydra_materializes_entity_sources_binding_and_immutable_assignment():
     scene = SceneCfg()
     apply_cfg_overrides(

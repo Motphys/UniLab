@@ -19,17 +19,34 @@ algo:
 
 env:
   scene:
-    # The vendor Wuji right hand (MJCF, unmodified) mounted on a vertical rail;
+    primary_entity: robot
+    default_keyframe_name: home
+    # The Wuji right hand with a grasp keyframe mounted on a vertical rail;
     # the rail is the task's lift joint. The soft ball is a DeformableMesh.
     entity_assets:
       - name: robot
         source: {model_file: src/unilab/assets/robots/wuji/mjcf/right.xml}
         root_mode: prismatic
+        initial_state:
+          position: [0.0, 0.0, 0.102]
+          quaternion: [0.7071067811865476, 0.0, 0.7071067811865476, 0.0]
         root_axis: [-1.0, 0.0, 0.0]
         root_range: [-0.03, 0.15]
+        root_drive:
+          name: lift
+          kp: 2000.0
+          kv: 80.0
+          force_limit: 100.0
+          # Fixed 60 mm cubic mount. PhysX requires positive link inertias.
+          mount_mass: 0.5
+          mount_inertia: [0.0003, 0.0003, 0.0003]
+      - name: floor
+        source: {model_file: src/unilab/assets/scenes/wuji_floor.xml}
+        kind: rigid
+        root_mode: fixed
     entities:
       robot:
-        root_body_name: robot/lift
+        root_body_name: robot/lift_mount
         joint_names: &joints
           - robot/lift
           - robot/right_finger1_joint1
@@ -74,17 +91,20 @@ env:
           - robot/right_finger5_joint2_actuator
           - robot/right_finger5_joint3_actuator
           - robot/right_finger5_joint4_actuator
-        # Fingertip bodies are tracked so their world positions reach the
-        # policy and the reward through the backend-neutral tracked-body sensors.
+        # The fingertip sites on these links are shared by policy and reward.
         body_names: [robot/right_finger1_link4, robot/right_finger3_link4]
     # Two staggered shells plus the centre: the 158-node ball the EnJade
     # prepared scene used, Delaunay-tetrahedralized.
     deformable_meshes:
-      - _target_: unilab.base.deformables.delaunay_ball
+      - _target_: unilab.assets.deformables.delaunay_ball
         name: ball
         radius: 0.032
+        outer_rings: 41
+        inner_rings: 11
+        inner_radius_ratio: 0.56
+        flex_radius: 0.0005
         position: [0.103, 0.002, 0.0325]
-        youngs_modulus: 1.0e5
+        youngs_modulus: 100000.0
         poisson_ratio: 0.3
         density: 300.0
   sim_dt: 0.005
@@ -104,17 +124,17 @@ env:
         object:
           func: unilab.envs.mdp.builtin_sensor
           # Backend-neutral derived sensor: 12-value nodal summary of the mesh.
-          params: {sensor_name: "deformable:ball", entity_name: robot}
+          params: {sensor_name: "deformable:${env.scene.deformable_meshes.0.name}", entity_name: "${env.scene.primary_entity}"}
         first:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: track_pos_w_robot/right_finger1_link4, entity_name: robot}
+          params: {sensor_name: robot/right_finger1_tip, entity_name: "${env.scene.primary_entity}"}
         second:
           func: unilab.envs.mdp.builtin_sensor
-          params: {sensor_name: track_pos_w_robot/right_finger3_link4, entity_name: robot}
+          params: {sensor_name: robot/right_finger3_tip, entity_name: "${env.scene.primary_entity}"}
   actions:
     joints:
       _target_: unilab.tasks.manipulation.deformable_grasp.GraspActionCfg
-      entity_name: robot
+      entity_name: "${env.scene.primary_entity}"
       actuator_names: [".*"]
       use_default_offset: true
       max_increment: 0.025
@@ -136,15 +156,22 @@ env:
       time_out: true
   metrics:
     success:
-      func: unilab.tasks.manipulation.deformable_grasp.GraspSuccess
+      func: unilab.tasks.manipulation.deformable_grasp.grasp_success
       reduce: last
-      params: &goal {mesh_name: ball, radius: 0.032, height: 0.04, first_sensor: track_pos_w_robot/right_finger1_link4, second_sensor: track_pos_w_robot/right_finger3_link4}
+      params: {reward_name: grasp}
 
 reward:
   grasp:
     func: unilab.tasks.manipulation.deformable_grasp.GraspReward
     weight: 1.0
-    params: *goal
+    params:
+      entity_name: "${env.scene.primary_entity}"
+      radius: ${env.scene.deformable_meshes.0.radius}
+      height: 0.04
+      sensor_names:
+        - ${env.observations.policy.terms.object.params.sensor_name}
+        - ${env.observations.policy.terms.first.params.sensor_name}
+        - ${env.observations.policy.terms.second.params.sensor_name}
   action_rate:
     func: unilab.envs.mdp.action_rate_l2
     weight: -0.002

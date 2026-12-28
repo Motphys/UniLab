@@ -55,6 +55,7 @@
             <geom type="mesh" rgba="0.6 0.8 0.9 1" mesh="right_finger1_link4" contype="1" conaffinity="1" />
             <geom pos="-0.00105 -0.0002 0.0313" type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.6 0.8 0.9 1" mesh="right_finger1_tip_link" />
             <geom pos="-0.00105 -0.0002 0.0313" type="mesh" rgba="0.6 0.8 0.9 1" mesh="right_finger1_tip_link" contype="1" conaffinity="1" />
+            <site name="right_finger1_tip" pos="-0.001045 -0.000196 0.025218" size="0.001" rgba="0 0 0 0"/>
           </body>
         </body>
       </body>
@@ -107,6 +108,7 @@
             <geom type="mesh" rgba="0.6 0.8 0.9 1" mesh="right_finger3_link4" contype="1" conaffinity="1" />
             <geom pos="-0.00104909 0.00020104 0.0267" type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.6 0.8 0.9 1" mesh="right_finger3_tip_link" />
             <geom pos="-0.00104909 0.00020104 0.0267" type="mesh" rgba="0.6 0.8 0.9 1" mesh="right_finger3_tip_link" contype="1" conaffinity="1" />
+            <site name="right_finger3_tip" pos="-0.001049 0.000200 0.019850" size="0.001" rgba="0 0 0 0"/>
           </body>
         </body>
       </body>
@@ -186,4 +188,13 @@
     <position name="right_finger5_joint3_actuator" joint="right_finger5_joint3" kp="0.22729367621965954" kv="0.00951005441616486" ctrlrange="-0.4768 1.549" forcerange="-0.2384 0.2384" />
     <position name="right_finger5_joint4_actuator" joint="right_finger5_joint4" kp="0.1964723550341816" kv="0.009017295241756363" ctrlrange="-0.4683 1.573" forcerange="-0.1866 0.1866" />
   </actuator>
+  <sensor>
+    <framepos name="right_finger1_tip" objtype="site" objname="right_finger1_tip"/>
+    <framepos name="right_finger3_tip" objtype="site" objname="right_finger3_tip"/>
+  </sensor>
+  <keyframe>
+    <key name="home"
+         qpos=".65 0 .1 .1  .32 0 .4 .35  .32 0 .4 .35  .32 0 .4 .35  .32 0 .4 .35"
+         ctrl=".65 0 .1 .1  .32 0 .4 .35  .32 0 .4 .35  .32 0 .4 .35  .32 0 .4 .35"/>
+  </keyframe>
 </mujoco>

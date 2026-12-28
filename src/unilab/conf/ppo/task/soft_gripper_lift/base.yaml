@@ -54,7 +54,8 @@ env:
           func: unilab.envs.mdp.joint_vel_rel
         nodes:
           func: unilab.tasks.manipulation.soft_gripper.node_state
-          params: {mesh_name: object}
+          tensor_deformable_names: ["${..params.mesh_name}"]
+          params: {mesh_name: "${env.scene.deformable_meshes.0.name}"}
   actions:
     joints:
       _target_: unilab.envs.mdp.JointPositionActionCfg
@@ -76,7 +77,8 @@ reward:
   lift:
     func: unilab.tasks.manipulation.soft_gripper.lift_reward
     weight: 1.0
-    params: {mesh_name: object, target_height: 0.10}
+    tensor_deformable_names: ["${..params.mesh_name}"]
+    params: {mesh_name: "${env.scene.deformable_meshes.0.name}", target_height: 0.10}
   action_rate:
     func: unilab.envs.mdp.action_rate_l2
     weight: -0.001

@@ -342,6 +342,7 @@ class SceneTensorReadSpec:
         "ang_vel_w",
     )
     site_names: tuple[str, ...] = ()
+    deformable_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.entity, str) or not self.entity:
@@ -354,6 +355,9 @@ class SceneTensorReadSpec:
             raise TypeError("Scene tensor read body_fields must be a sequence of strings")
         if isinstance(self.site_names, (str, bytes)):
             raise TypeError("Scene tensor read site_names must be a sequence of strings")
+        if isinstance(self.deformable_names, (str, bytes)):
+            raise TypeError("Scene tensor deformable_names must be a sequence of strings")
+        meshes = tuple(self.deformable_names)
         sensors = tuple(self.sensor_names)
         bodies = tuple(self.body_names)
         fields = tuple(self.body_fields)
@@ -363,7 +367,12 @@ class SceneTensorReadSpec:
             # packet without named sensors or body-projected state. This is a
             # state-only request and remains valid for a runtime read phase.
             pass
-        for label, names in (("sensor", sensors), ("body", bodies), ("site", sites)):
+        for label, names in (
+            ("sensor", sensors),
+            ("body", bodies),
+            ("site", sites),
+            ("deformable", meshes),
+        ):
             if any(not isinstance(name, str) or not name for name in names):
                 raise TypeError(f"Scene tensor read {label} names must be non-empty strings")
             if len(set(names)) != len(names):
@@ -382,6 +391,7 @@ class SceneTensorReadSpec:
         object.__setattr__(self, "body_names", bodies)
         object.__setattr__(self, "body_fields", fields)
         object.__setattr__(self, "site_names", sites)
+        object.__setattr__(self, "deformable_names", meshes)
 
 
 @dataclass(frozen=True)
@@ -513,6 +523,7 @@ class SceneTensorReadPlan:
         body_pair_contact_names: Mapping[str, tuple[str, ...]],
         body_pair_contact_batches: Mapping[str, BodyPairContactBatch] | None = None,
         site_names: Mapping[str, tuple[str, ...]] | None = None,
+        deformable_names: tuple[str, ...] = (),
     ) -> None:
         self._scene = scene
         self._device = torch.device(device)
@@ -548,6 +559,8 @@ class SceneTensorReadPlan:
                         owners.setdefault(prefix + body_name, entity_name)
         self._packet_sensor_owners = MappingProxyType(owners)
         self._aggregate_body_views: dict[str, EntityTensorBodyStateView] = {}
+        self._deformable_views: dict[str, Mapping[str, torch.Tensor]] = {}
+        self._deformable_names = deformable_names
         self._cached_joint_views: dict[
             str, tuple[torch.Tensor, torch.Tensor, EntityTensorStateView]
         ] = {}
@@ -1283,6 +1296,25 @@ class SceneTensorReadPlan:
         self._joint_column_indices[owner.name] = indices
         return indices
 
+    def deformable_views(self, name: str) -> Mapping[str, torch.Tensor]:
+        """Bind stable nodal tensors once per mesh for this plan's lifetime."""
+        self._require_open()
+        if name not in self._deformable_views:
+            raise ValueError(f"Deformable {name!r} was not compiled into the scene read plan")
+        views = self._deformable_views[name]
+        if self._active_graph_capture is not None:
+
+            def current(field: str) -> torch.Tensor:
+                return self._scene._bind_deformable_views(name, self._device)[field]
+
+            for field, value in views.items():
+                self._record_capture_read(
+                    f"deformable:{name}:{field}",
+                    value,
+                    partial(current, field),
+                )
+        return views
+
     def sensor_tensor_views(
         self, entity: "str | Entity", names: Sequence[str]
     ) -> EntityTensorSensorViews:
@@ -1668,6 +1700,7 @@ class SceneTensorReadPlan:
                 self._host_plan_value.close()
         finally:
             self._aggregate_body_views.clear()
+            self._deformable_views.clear()
             self._cached_joint_views.clear()
             self._body_packet_buffers.clear()
             self._body_packet_sources.clear()
@@ -1798,6 +1831,11 @@ class SceneTensorReadPlan:
         return dict(raw)
 
     def _publish_packet(self, packet: dict[str, torch.Tensor]) -> None:
+        if self._deformable_names and not self._deformable_views:
+            self._deformable_views = {
+                name: self._scene._bind_deformable_views(name, self._device)
+                for name in self._deformable_names
+            }
         backend = self._scene._backend
         expected_keys = {"qpos", "qvel", *self._packet_names}
         missing = sorted(expected_keys - set(packet))
@@ -5289,9 +5327,9 @@ class EntityScene(Mapping[str, Entity]):
                         "body_fields": ("pos_w", "quat_w"),
                     }
                 )
-            spec = TensorIOSpec(**tensor_io_options)
+            io_spec = TensorIOSpec(**tensor_io_options)
             try:
-                host_plan = self._backend.bind_host_bridge_io(spec)
+                host_plan = self._backend.bind_host_bridge_io(io_spec)
             except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError) as exc:
                 raise type(exc)(
                     "Manager scene packed tensor read compilation on backend "
@@ -5353,6 +5391,9 @@ class EntityScene(Mapping[str, Entity]):
             body_pair_contact_names=body_pair_contact_names,
             body_pair_contact_batches=body_pair_batches,
             site_names=per_entity_sites,
+            deformable_names=tuple(
+                dict.fromkeys(name for spec in normalized for name in spec.deformable_names)
+            ),
         )
 
     @staticmethod
@@ -5553,6 +5594,35 @@ class EntityScene(Mapping[str, Entity]):
                 "EntityScene was materialized without an env-owned reset transaction"
             )
         self._reset_state.write_gravity(env_ids, values, term_name=term_name)
+
+    def deformable_views(self, name: str) -> Mapping[str, torch.Tensor]:
+        """Read through the active plan, or probe observation shapes before binding."""
+        if self.read_plan is not None:
+            return self.read_plan.deformable_views(name)
+        return self._bind_deformable_views(name, self.terrain.env_origins.device)
+
+    def _bind_deformable_views(self, name: str, device: torch.device) -> Mapping[str, torch.Tensor]:
+        read = getattr(self._backend, "get_deformable_views", None)
+        if read is None:
+            raise NotImplementedError("FEM node reads require SimBackend.get_deformable_views")
+        views: Mapping[str, torch.Tensor] = read(name, device=device)
+        for field in ("positions", "velocities"):
+            value = views.get(field)
+            if not isinstance(value, torch.Tensor) or value.dtype != torch.float32:
+                raise TypeError(f"Deformable {name!r} {field} must be a float32 tensor")
+            if value.device != device:
+                raise ValueError(
+                    f"Deformable {name!r} {field} expected {device}, got {value.device}"
+                )
+            if (
+                value.ndim != 3
+                or value.shape[0] != self._backend.num_envs
+                or value.shape[1] == 0
+                or value.shape[2] != 3
+                or value.shape != views["positions"].shape
+            ):
+                raise ValueError(f"Invalid deformable {name!r} {field} shape {tuple(value.shape)}")
+        return MappingProxyType(dict(views))
 
     def bind_sensor_data(self, names: Sequence[str]) -> SensorView:
         """Bind existing backend sensors for a manager term on the cold path.

@@ -12,4 +12,6 @@ training:
 env:
   libuipc_device_id: 0
   libuipc_device_io: false
+  # Native libuipc lacks joint armature. Explicitly opt into this approximation.
+  libuipc_ignore_armature: true
   collector_tensor_device: cuda:0

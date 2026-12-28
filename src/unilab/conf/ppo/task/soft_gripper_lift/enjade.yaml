@@ -1,0 +1,23 @@
+# @package _global_
+defaults:
+  - /task/soft_gripper_lift/base
+  - _self_
+
+training:
+  task_name: SoftGripperLift
+  sim_backend: enjade
+  device: cuda:0
+  no_play: true
+
+env:
+  scene:
+    entity_assets:
+      - name: robot
+        source: {model_file: src/unilab/assets/scenes/soft_gripper.xml}
+        root_mode: fixed
+      - name: floor
+        source: {model_file: src/unilab/assets/scenes/ground_plane.xml}
+        kind: rigid
+        root_mode: fixed
+  enjade_analytic: true
+  enjade_self_collision: false

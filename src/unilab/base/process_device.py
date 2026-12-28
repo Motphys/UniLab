@@ -10,9 +10,7 @@ translation on the cold path, next to the backend process binding contract.
 
 from __future__ import annotations
 
-import os
-import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, cast
 
 from unisim.backend.base import TensorExecution, validate_torch_device
@@ -42,6 +40,10 @@ BACKEND_ENV_DEVICE_STR_FIELDS: dict[str, str] = {
     "newton": "newton_device",
 }
 
+# These runtimes always address the first visible GPU. Resolve both
+# preflight and process binding in the same rank-local namespace.
+FIXED_CUDA_DEVICES = {"enjade": "cuda:0"}
+
 # UniLab backend names that differ from the UniSim adapter name they consume.
 # The upstream adapter keeps the ``motrix_gpu`` name until
 # unilabsim/unisim#578 renames it; UniLab exposes the backend as ``mtxwarp``.
@@ -61,9 +63,6 @@ def unilab_backend_name(adapter_name: str) -> str:
     return adapter_name
 
 
-_EXTERNAL_CUDA_IPC_BACKENDS = {"isaacsim"}
-
-
 def _normalize_backend(backend_type: str) -> str:
     if not isinstance(backend_type, str) or not backend_type.strip():
         raise ValueError(f"backend_type must be a non-empty string, got {backend_type!r}")
@@ -80,31 +79,27 @@ def _host_bridge_profile(backend_type: str) -> TensorPlatformProfile | None:
     return profile
 
 
+def _uses_device_io(backend_type: str, overrides: Mapping[str, Any] | None) -> bool:
+    """Native libuipc I/O bypasses the default host bridge."""
+    return (
+        _normalize_backend(backend_type) == "libuipc"
+        and overrides is not None
+        and overrides.get("libuipc_device_io") is True
+    )
+
+
 def is_host_bridge_backend(
     backend_type: str, env_cfg_override: Mapping[str, Any] | None = None
 ) -> bool:
-    """Return whether the backend executes through the packed HOST_BRIDGE plane.
-
-    Only HOST_BRIDGE backends route ``training.collector_tensor_device``;
-    callers that record or display the resolved device use this predicate
-    instead of naming individual backends.
-    """
-
-    if (
-        _normalize_backend(backend_type) == "libuipc"
-        and (env_cfg_override or {}).get("libuipc_device_io") is True
-    ):
-        return False
-    return _host_bridge_profile(backend_type) is not None
+    """Check the effective host bridge after applying the scene options."""
+    return (
+        not _uses_device_io(backend_type, env_cfg_override)
+        and _host_bridge_profile(backend_type) is not None
+    )
 
 
 def _cuda_device_index(device: str | None) -> int | None:
-    """Extract an integer CUDA index from a device string.
-
-    ``cuda`` without an explicit suffix is resolved through the current CUDA
-    device when possible.  This is deliberately a cold-path helper; it is not
-    used from environment ``step``/``reset`` loops.
-    """
+    """Extract an integer CUDA index from a device string."""
 
     if device is None:
         return None
@@ -139,12 +134,7 @@ def resolve_backend_env_device_id(
     *,
     learner_device: str | None = None,
 ) -> int | None:
-    """Resolve the simulator payload id from the rank-local CUDA namespace.
-
-    ``None`` means the backend has no payload device field. With CUDA visible,
-    exactly one rank-local entry is required and the payload id is always ``0``;
-    otherwise the explicit learner device fallback remains valid.
-    """
+    """Resolve the simulator payload id from the rank-local CUDA namespace."""
 
     backend = _normalize_backend(backend_type)
     field = BACKEND_ENV_DEVICE_FIELDS.get(backend) or BACKEND_ENV_DEVICE_STR_FIELDS.get(backend)
@@ -168,20 +158,12 @@ def apply_backend_env_device_override(
     *,
     learner_device: str | None = None,
 ) -> dict[str, Any]:
-    """Return an env override carrying the rank-selected simulator device.
-
-    The input mapping is never mutated.  If no topology/device can be
-    resolved, the owner-configured value is preserved.  This lets one helper
-    serve training, playback, and custom entrypoints while retaining the
-    historical default (device zero) for single-process calls.
-    """
+    """Return an env override carrying the rank-selected simulator device."""
 
     result = dict(env_cfg_override) if env_cfg_override is not None else {}
     backend = _normalize_backend(backend_type)
     int_field = BACKEND_ENV_DEVICE_FIELDS.get(backend)
     str_field = BACKEND_ENV_DEVICE_STR_FIELDS.get(backend)
-    if int_field is None and str_field is None:
-        return result
     device_id = resolve_backend_env_device_id(backend, learner_device=learner_device)
     if device_id is None:
         return result
@@ -220,24 +202,7 @@ def apply_collector_tensor_device_override(
     collector_tensor_device: str | None = None,
     learner_device: str | None = None,
 ) -> dict[str, Any]:
-    """Return an env override selecting optional HOST_BRIDGE Torch carriers.
-
-    The input mapping is never mutated. ``training.collector_tensor_device`` is
-    the explicit training contract: ``cpu`` remains on CPU and unindexed ``cuda``
-    is resolved to the current device by the environment. ``auto`` follows the learner
-    device: a CUDA learner routes the rank-local (indexed) learner device string,
-    while a CPU learner routes CPU and a torch.mps learner retains the owner/default
-    CPU placement. Eligibility comes from the public SDK-free backend capability
-    inventory: only a ``HOST_BRIDGE`` backend may route this key, and the requested
-    device family/index must be in its declared ``torch_devices``. ``auto`` is a
-    no-op for backends outside that scope and when no learner device is known. The
-    ``learner_device`` argument is the fallback for callers that do not compose a
-    training configuration.
-
-    An explicit ``cpu`` request with a known CUDA learner fails closed (issue
-    #2483) unless the build is ROCm/HIP or the run carries the
-    ``UNILAB_ALLOW_CUDA_LEARNER_CPU_CARRIER`` attribution-baseline/debug opt-in.
-    """
+    """Return an env override selecting optional HOST_BRIDGE Torch carriers."""
 
     result = dict(env_cfg_override) if env_cfg_override is not None else {}
     if "manager_torch_device" in result:
@@ -250,7 +215,7 @@ def apply_collector_tensor_device_override(
             "env.sim_carrier_device was removed; use env.collector_tensor_device "
             "(accepted values: cpu, cuda, or cuda:<index>)"
         )
-    if _normalize_backend(backend_type) == "libuipc" and result.get("libuipc_device_io") is True:
+    if _uses_device_io(backend_type, result):
         # The ordinary libuipc owner supplies a CUDA carrier for host ingress.
         # Native device I/O instead owns its Torch state on the rank-local solver.
         result.pop("collector_tensor_device", None)
@@ -372,18 +337,47 @@ def canonicalize_collector_tensor_device(requested_device: str | None) -> str:
     return f"cuda:{index}"
 
 
+def requested_cuda_only_device(backend_type: str, kwargs: dict[str, Any]) -> str:
+    if backend_type in FIXED_CUDA_DEVICES:
+        fixed = FIXED_CUDA_DEVICES[backend_type]
+        resolve_backend_process_device(backend_type, kwargs.get(f"{backend_type}_device", fixed))
+        return fixed
+    if backend_type == "mjwarp":
+        return "cuda"
+    if backend_type in BACKEND_ENV_DEVICE_STR_FIELDS:
+        device = kwargs.get(BACKEND_ENV_DEVICE_STR_FIELDS[backend_type])
+        return "cuda" if device is None else str(device)
+
+    if backend_type not in BACKEND_ENV_DEVICE_FIELDS:
+        raise ValueError(
+            f"{backend_type} is a CUDA-only tensor backend without a UniLab "
+            "EnvCfg device binding; it is shelved out of the Manager runtime "
+            "(issue #1811)."
+        )
+    field = BACKEND_ENV_DEVICE_FIELDS[backend_type]
+    device_id = kwargs.get(field)
+    if device_id is None:
+        return "cuda:0"
+    if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id < 0:
+        raise ValueError(f"{field} must be a non-negative integer or None, got {device_id!r}")
+    return f"cuda:{device_id}"
+
+
 def resolve_backend_process_device(backend_type: str, learner_device: str | None) -> str | None:
     backend = _normalize_backend(backend_type)
     if (
-        backend not in {"mjwarp", "mtxwarp", "newton", "enjade", "libuipc"}
-        and backend not in _EXTERNAL_CUDA_IPC_BACKENDS
+        backend != "mjwarp"
+        and backend not in FIXED_CUDA_DEVICES
+        and backend not in BACKEND_ENV_DEVICE_FIELDS
+        and backend not in BACKEND_ENV_DEVICE_STR_FIELDS
     ):
         return None
     if learner_device is None:
         raise ValueError(f"{backend} requires an explicit CUDA process device")
     resolved = str(learner_device).strip()
-    if backend == "enjade" and resolved not in {"cuda", "cuda:0"}:
-        raise ValueError("EnJade requires cuda:0. Select one GPU with CUDA_VISIBLE_DEVICES.")
+    fixed = FIXED_CUDA_DEVICES.get(backend)
+    if fixed is not None and resolved not in {"cuda", fixed}:
+        raise ValueError(f"{backend} requires {fixed}. Select one GPU with CUDA_VISIBLE_DEVICES.")
     if resolved.split(":", 1)[0].lower() != "cuda":
         raise ValueError(
             f"{backend} requires a CUDA process device shared with its learner; got {resolved!r}"
@@ -391,7 +385,7 @@ def resolve_backend_process_device(backend_type: str, learner_device: str | None
     return resolved
 
 
-def _bind_external_cuda_ipc_process_device(
+def _bind_torch_cuda_device(
     backend_type: str,
     resolved: str,
     *,
@@ -419,7 +413,7 @@ def _bind_external_cuda_ipc_process_device(
             raise ValueError(
                 f"{backend_type} learner device {resolved!r} does not match its backend "
                 f"payload device id {backend_device_id}; refusing to construct cross-device "
-                "CUDA IPC"
+                "CUDA configuration"
             )
     if not torch.cuda.is_available():
         raise ValueError(
@@ -429,7 +423,8 @@ def _bind_external_cuda_ipc_process_device(
     visible_count = int(torch.cuda.device_count())
     if learner_index >= visible_count:
         raise ValueError(
-            f"{backend_type} device index {learner_index} is out of range; "
+            f"{backend_type} requires an available CUDA process device; "
+            f"device index {learner_index} is out of range; "
             f"torch.cuda.device_count()={visible_count}"
         )
     torch.cuda.set_device(learner_index)
@@ -445,44 +440,29 @@ def configure_backend_process_device(
     resolved = resolve_backend_process_device(backend_type, learner_device)
     if resolved is None:
         return None
+    return bind_backend_process_device(backend_type, resolved, backend_device_id=backend_device_id)
+
+
+def bind_backend_process_device(
+    backend_type: str, resolved: str, *, backend_device_id: int | None = None
+) -> str | None:
+    """Bind one backend's process-global accelerator device."""
     backend = _normalize_backend(backend_type)
-    if backend in _EXTERNAL_CUDA_IPC_BACKENDS:
-        return _bind_external_cuda_ipc_process_device(
-            backend,
-            resolved,
-            backend_device_id=backend_device_id,
-        )
-    return bind_backend_process_device(backend_type, resolved)
-
-
-def bind_backend_process_device(backend_type: str, resolved: str) -> str | None:
-    """Bind one backend's process-global accelerator device.
-
-    This top-level callable is intentionally backend-aware and lazy.  It can
-    be wrapped with :func:`functools.partial` and injected into the RL
-    runtime's spawn-based collectors while remaining pickleable by module
-    reference.
-    """
-    backend = _normalize_backend(backend_type)
-    if backend == "enjade":
+    if backend in FIXED_CUDA_DEVICES:
         import torch
 
-        if resolved not in {"cuda", "cuda:0"}:
-            raise ValueError("EnJade requires cuda:0. Select one GPU with CUDA_VISIBLE_DEVICES.")
-        torch.cuda.set_device(0)
-        return "cuda:0"
+        resolve_backend_process_device(backend, resolved)
+        fixed = FIXED_CUDA_DEVICES[backend]
+        index = _cuda_device_index(fixed)
+        assert index is not None
+        torch.cuda.set_device(index)
+        return fixed
     if backend == "newton":
         from unisim.backend.newton.runtime import bind_newton_process_device
 
         return cast(str | None, bind_newton_process_device(resolved))
-    if backend == "libuipc":
-        import torch
-
-        index = _cuda_device_index(resolved)
-        if index is None or not torch.cuda.is_available() or index >= torch.cuda.device_count():
-            raise ValueError(f"libuipc requires an available CUDA process device, got {resolved!r}")
-        torch.cuda.set_device(index)
-        return f"cuda:{index}"
+    if backend in BACKEND_ENV_DEVICE_FIELDS:
+        return _bind_torch_cuda_device(backend, resolved, backend_device_id=backend_device_id)
     if backend == "mjwarp":
         from unisim.backend.mjwarp.runtime import bind_mjwarp_process_device
 
@@ -493,6 +473,7 @@ def bind_backend_process_device(backend_type: str, resolved: str) -> str | None:
 __all__ = [
     "BACKEND_ENV_DEVICE_FIELDS",
     "BACKEND_ENV_DEVICE_STR_FIELDS",
+    "FIXED_CUDA_DEVICES",
     "apply_backend_env_device_override",
     "apply_collector_tensor_device_override",
     "bind_backend_process_device",

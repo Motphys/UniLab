@@ -32,7 +32,7 @@ def test_isaac_backend_symbols_stay_behind_owner_boundaries() -> None:
         "base/base.py",
         "base/config_adapter.py",
         "base/process_device.py",
-        "base/registry.py",
+        "base/backend_names.py",
         "cli.py",
     }
     for path in SRC_ROOT.rglob("*.py"):

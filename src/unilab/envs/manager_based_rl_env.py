@@ -33,6 +33,7 @@ from unisim.backend.graph_capture import ExternalGraphCapture, GraphCaptureError
 
 from unilab.base.backend_factory import (
     SELECTIVE_TRACKED_BODY_BACKENDS,
+    close_backend,
     create_backend,
     env_backend_kwargs,
 )
@@ -41,7 +42,7 @@ from unilab.base.config_overrides import (
     CONFIG_MAPPING_POLICY_KEY,
     MANAGER_TERM_MAPPING_POLICY,
 )
-from unilab.base.contracts.env import EnvAlgoCapabilities
+from unilab.base.contracts.env import SIMULATION_ERROR_FIELDS, EnvAlgoCapabilities
 from unilab.base.contracts.observations import ImageTermLayout
 from unilab.base.contracts.rollout import CompiledStepRuntime, RolloutTensorBuffers
 from unilab.base.cpu_runtime import apply_cpu_confinement
@@ -98,6 +99,7 @@ from unilab.managers import (
     TerminationManager,
     TerminationTermCfg,
 )
+from unilab.managers.manager_base import ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 
 
@@ -641,6 +643,12 @@ class ManagerBasedRlEnv(TorchEnv):
                 f"'{backend.backend_type}' num_envs={backend.num_envs}"
             )
 
+        self._publishes_simulation_errors = getattr(backend, "publishes_simulation_errors", False)
+        if self._publishes_simulation_errors and cfg.compile.mode != "eager":
+            raise NotImplementedError(
+                "Recoverable simulation errors require env.compile.mode=eager. "
+                "Compiled rollouts cannot consume per-row simulation diagnostics."
+            )
         initial_capabilities = backend.get_tensor_capabilities()
         runtime_device = self._resolve_runtime_device(
             initial_capabilities, cfg.collector_tensor_device
@@ -874,9 +882,23 @@ class ManagerBasedRlEnv(TorchEnv):
         body_pair_specs: list[SceneBodyPairContactReadSpec] = []
         specs.extend(self._observation_pose_read_specs())
         specs.extend(self._action_tensor_read_specs())
-        specs.extend(self._observation_tensor_read_specs())
+        narrow = (
+            self._backend.get_tensor_capabilities().execution is TensorExecution.DEVICE_RESIDENT
+        )
+        specs.extend(self._observation_tensor_read_specs(narrow=narrow))
         specs.extend(self._task_tensor_state_read_specs())
-        specs.extend(self._manager_term_tensor_read_specs())
+        self._reset_events_read_state = False
+        for name, term_cfg in self.event_manager.term_cfgs.items():
+            reads = self._term_tensor_read_specs("event", name, term_cfg, narrow=narrow)
+            reads.extend(self._manager_term_body_read_specs("event", name, term_cfg.func))
+            contacts = self._body_pair_contact_read_specs(
+                "event", name, term_cfg.func, term_cfg.params
+            )
+            if term_cfg.mode == "reset" and (reads or contacts):
+                self._reset_events_read_state = True
+            specs.extend(reads)
+            body_pair_specs.extend(contacts)
+        specs.extend(self._manager_term_tensor_read_specs(narrow=narrow))
         specs.extend(self._command_tensor_read_specs())
         specs.extend(self._site_tensor_read_specs())
         body_pair_specs.extend(self._manager_term_body_pair_contact_read_specs())
@@ -939,47 +961,26 @@ class ManagerBasedRlEnv(TorchEnv):
             )
         return specs
 
-    def _observation_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
+    def _observation_tensor_read_specs(self, *, narrow: bool) -> list[SceneTensorReadSpec]:
         specs: list[SceneTensorReadSpec] = []
         for group_name, terms in self.observation_manager.active_terms.items():
             for name in terms:
                 term_cfg = self.observation_manager.get_term_cfg(group_name, name)
-                sensor_names = getattr(term_cfg.func, "tensor_sensor_names", None)
-                if sensor_names is not None:
-                    if (
-                        not isinstance(sensor_names, (tuple, list))
-                        or any(
-                            not isinstance(sensor_name, str) or not sensor_name
-                            for sensor_name in sensor_names
-                        )
-                        or len(set(sensor_names)) != len(sensor_names)
-                    ):
-                        raise TypeError(
-                            "ManagerBasedRlEnv tensor read declaration for observation "
-                            f"term '{group_name}/{name}' must be a unique sequence of "
-                            f"sensor names; got {sensor_names!r}"
-                        )
-                    if (
-                        self._backend.get_tensor_capabilities().execution
-                        is TensorExecution.DEVICE_RESIDENT
-                    ):
-                        self._require_device_resident_sensors(
-                            tuple(sensor_names),
-                            f"observation term '{group_name}/{name}'",
-                        )
-                    specs.append(
-                        SceneTensorReadSpec(
-                            entity=self._observation_tensor_entity(term_cfg),
-                            sensor_names=tuple(sensor_names),
-                        )
+                specs.extend(
+                    self._term_tensor_read_specs(
+                        "observation",
+                        f"{group_name}/{name}",
+                        term_cfg,
+                        narrow=narrow,
                     )
+                )
                 if term_cfg.func in (
                     mdp.joint_pos_rel,
                     mdp.joint_vel_rel,
                 ):
                     specs.append(
                         SceneTensorReadSpec(
-                            entity=self._observation_tensor_entity(term_cfg), body_names=()
+                            entity=self._tensor_term_entity(term_cfg), body_names=()
                         )
                     )
                 term = term_cfg.func
@@ -1064,13 +1065,13 @@ class ManagerBasedRlEnv(TorchEnv):
                     )
         return specs
 
-    def _manager_term_tensor_read_specs(self) -> list[SceneTensorReadSpec]:
+    def _manager_term_tensor_read_specs(self, *, narrow: bool) -> list[SceneTensorReadSpec]:
         specs: list[SceneTensorReadSpec] = []
-        narrow = (
-            self._backend.get_tensor_capabilities().execution is TensorExecution.DEVICE_RESIDENT
-        )
-        for name, term_cfg in self.event_manager.term_cfgs.items():
-            specs.extend(self._manager_term_body_read_specs("event", name, term_cfg.func))
+        for name, metric_cfg in (self.metrics_manager.cfg or {}).items():
+            if metric_cfg is not None:
+                specs.extend(
+                    self._term_tensor_read_specs("metric", name, metric_cfg, narrow=narrow)
+                )
         for manager_name, manager in (
             ("reward", self.reward_manager),
             ("termination", self.termination_manager),
@@ -1095,7 +1096,7 @@ class ManagerBasedRlEnv(TorchEnv):
                     mdp.root_height_below_minimum,
                     mdp.nan_detection,
                 ):
-                    entity_name = self._manager_term_entity_name(manager, name)
+                    entity_name = self._tensor_term_entity(manager.get_term_cfg(name))
                     specs.append(
                         SceneTensorReadSpec(
                             entity=entity_name,
@@ -1108,10 +1109,6 @@ class ManagerBasedRlEnv(TorchEnv):
         self,
     ) -> list[SceneBodyPairContactReadSpec]:
         specs: list[SceneBodyPairContactReadSpec] = []
-        for name, term_cfg in self.event_manager.term_cfgs.items():
-            specs.extend(
-                self._body_pair_contact_read_specs("event", name, term_cfg.func, term_cfg.params)
-            )
         for manager_name, manager in (
             ("reward", self.reward_manager),
             ("termination", self.termination_manager),
@@ -1180,11 +1177,6 @@ class ManagerBasedRlEnv(TorchEnv):
                 f"'{entity_name}' requires a declared root_body_name"
             )
         return root_body_name
-
-    @staticmethod
-    def _manager_term_entity_name(manager: RewardManager | TerminationManager, name: str) -> str:
-        asset_cfg = manager.get_term_cfg(name).params.get("asset_cfg")
-        return asset_cfg.name if isinstance(asset_cfg, SceneEntityCfg) else "robot"
 
     def _task_tensor_state_read_specs(self) -> list[SceneTensorReadSpec]:
         """Collect explicit task-owned state-only packed reads."""
@@ -1451,13 +1443,15 @@ class ManagerBasedRlEnv(TorchEnv):
         self,
         manager_name: str,
         term_name: str,
-        term_cfg: EventTermCfg | RewardTermCfg | TerminationTermCfg,
+        term_cfg: ManagerTermBaseCfg,
         *,
         narrow: bool = False,
     ) -> list[SceneTensorReadSpec]:
         sensor_names = getattr(term_cfg.func, "tensor_sensor_names", None)
-        if sensor_names is None:
+        if sensor_names is None and not term_cfg.tensor_deformable_names:
             return []
+        if sensor_names is None:
+            sensor_names = ()
         if (
             not isinstance(sensor_names, (tuple, list))
             or any(not isinstance(name, str) or not name for name in sensor_names)
@@ -1468,11 +1462,17 @@ class ManagerBasedRlEnv(TorchEnv):
                 f"'{term_name}' must be a unique sequence of sensor names; got "
                 f"{sensor_names!r}"
             )
-        if narrow:
+        if narrow and sensor_names:
             self._require_device_resident_sensors(
                 tuple(sensor_names), f"{manager_name} term '{term_name}'"
             )
-        return [SceneTensorReadSpec(entity="robot", sensor_names=tuple(sensor_names))]
+        return [
+            SceneTensorReadSpec(
+                entity=self._tensor_term_entity(term_cfg),
+                sensor_names=tuple(sensor_names),
+                deformable_names=term_cfg.tensor_deformable_names,
+            )
+        ]
 
     def _initial_backend_control(self) -> torch.Tensor:
         """Return mapped-scene initial control without assuming a ctrl state view."""
@@ -1485,7 +1485,7 @@ class ManagerBasedRlEnv(TorchEnv):
             return torch.zeros_like(self._control)
 
     @staticmethod
-    def _observation_tensor_entity(term_cfg: ObservationTermCfg) -> str:
+    def _tensor_term_entity(term_cfg: ManagerTermBaseCfg) -> str:
         asset_cfg = term_cfg.params.get("asset_cfg")
         if isinstance(asset_cfg, SceneEntityCfg):
             return asset_cfg.name
@@ -1494,8 +1494,7 @@ class ManagerBasedRlEnv(TorchEnv):
             return "robot"
         if not isinstance(entity_name, str) or not entity_name:
             raise TypeError(
-                "Manager tensor observation entity_name must be a non-empty string; "
-                f"got {entity_name!r}"
+                f"Manager tensor term entity_name must be a non-empty string; got {entity_name!r}"
             )
         return entity_name
 
@@ -1655,7 +1654,9 @@ class ManagerBasedRlEnv(TorchEnv):
         )
         self.action_manager = ActionManager(self._cfg.actions, self)
         self.observation_manager = ObservationManager(self._cfg.observations, self)
-        self.termination_manager = TerminationManager(self._cfg.terminations, self)
+        self.termination_manager = TerminationManager(
+            self._cfg.terminations, self, simulation_errors=self._publishes_simulation_errors
+        )
         self.reward_manager = RewardManager(
             self._cfg.rewards,
             self,
@@ -2121,6 +2122,8 @@ class ManagerBasedRlEnv(TorchEnv):
     def _update_state_in_read_phase(self, state: TorchEnvState) -> TorchEnvState:
         timing = state.info.setdefault("timing", {})
         timer = PhaseTimer(cpu=False, enabled=self._enable_diagnostics)
+        codes = state.info.get("simulation_error")
+        failed = None if codes is None else codes != 0
         timer.mark("update_state_queue")
         with timer.phase("update_state_termination"):
             with timer.phase("update_state_prelude"):
@@ -2134,7 +2137,7 @@ class ManagerBasedRlEnv(TorchEnv):
 
             with timer.phase("update_state_termination_host"):
                 self._advance_episode_steps(state.info["steps"])
-                self._compute_termination_and_reset_flags()
+                self._compute_termination_and_reset_flags(failed)
             termination_timing = getattr(self.termination_manager, "last_step_timing_ms", {})
             timing.update(termination_timing)
             state.info["update_state_timing"] = dict(termination_timing)
@@ -2150,11 +2153,7 @@ class ManagerBasedRlEnv(TorchEnv):
         timing["update_state_reset_flags_ms"] = timer.wall_ms("update_state_reset_flags")
 
         with timer.phase("update_state_reward"):
-            self.reward_buf = self._compute_rewards()
-            if "simulation_error" in state.info:
-                failed = state.info["simulation_error"] != 0
-                self.reward_buf.masked_fill_(failed, 0.0)
-                self.reward_manager.step_rewards.masked_fill_(failed[:, None], 0.0)
+            self.reward_buf = self._compute_rewards(failed)
             reward_timing = getattr(self.reward_manager, "last_step_timing_ms", {})
             state.info["update_state_timing"].update(reward_timing)
             timing.update(reward_timing)
@@ -2165,8 +2164,8 @@ class ManagerBasedRlEnv(TorchEnv):
             self._reward_log_means = self.reward_manager.step_reward_means
 
             if self._cfg.sim_substeps == 1:
-                self.metrics_manager.compute_substep()
-            self._compute_metrics()
+                self.metrics_manager.compute_substep(simulation_failure=failed)
+            self._compute_metrics(failed)
         timing["update_state_metrics_ms"] = timer.wall_ms("update_state_metrics")
 
         with timer.phase("update_state_command"):
@@ -2266,9 +2265,9 @@ class ManagerBasedRlEnv(TorchEnv):
         """Advance the fixed-width device episode-step carrier by one."""
         self.episode_length_buf.copy_(steps).add_(1)
 
-    def _compute_termination_and_reset_flags(self) -> None:
+    def _compute_termination_and_reset_flags(self, failed: torch.Tensor | None = None) -> None:
         """Compute termination and publish fixed-width reset-flag carriers."""
-        self.termination_manager.compute()
+        self.termination_manager.compute(simulation_failure=failed)
         terminated = self.termination_manager.terminated
         time_outs = self.termination_manager.time_outs
         if self._cfg.is_finite_horizon:
@@ -2277,19 +2276,15 @@ class ManagerBasedRlEnv(TorchEnv):
         else:
             self.reset_terminated.copy_(terminated)
             self.reset_time_outs.copy_(time_outs)
-        if "simulation_error" in self.extras:
-            failed = self.extras["simulation_error"] != 0
-            self.reset_terminated.logical_or_(failed)
-            self.reset_time_outs.masked_fill_(failed, False)
         torch.logical_or(self.reset_terminated, self.reset_time_outs, out=self.reset_buf)
 
-    def _compute_rewards(self) -> torch.Tensor:
+    def _compute_rewards(self, failed: torch.Tensor | None = None) -> torch.Tensor:
         """Compute and return the persistent full-width reward carrier."""
-        return self.reward_manager.compute(dt=self.step_dt)
+        return self.reward_manager.compute(dt=self.step_dt, simulation_failure=failed)
 
-    def _compute_metrics(self) -> None:
+    def _compute_metrics(self, failed: torch.Tensor | None = None) -> None:
         """Advance Manager metric carriers after the step boundary."""
-        self.metrics_manager.compute()
+        self.metrics_manager.compute(simulation_failure=failed)
 
     def _apply_runtime_events(self) -> None:
         """Apply runtime events and repack any backend state they mutate."""
@@ -2395,8 +2390,9 @@ class ManagerBasedRlEnv(TorchEnv):
         state.terminated.copy_(self.reset_terminated)
         state.truncated.copy_(self.reset_time_outs)
 
-    def _compute_truncated(self, state: TorchEnvState) -> torch.Tensor:
-        return state.truncated
+    def _compute_truncated(self, state: TorchEnvState) -> None:
+        """TerminationManager already resolved time limits and rejected rows."""
+        return None
 
     def _collect_reset_backend_timing_ms(self) -> dict[str, float]:
         timing = dict(super()._collect_reset_backend_timing_ms())
@@ -2488,6 +2484,13 @@ class ManagerBasedRlEnv(TorchEnv):
         with self.measure_reset_done("reset_done_command_event_ms"):
             with reset_context:
                 if "reset" in self.event_manager.available_modes:
+                    # The first reset has no post-physics packet to reuse.
+                    if (
+                        self._reset_events_read_state
+                        and read_plan is not None
+                        and not read_plan.ready
+                    ):
+                        read_plan.refresh()
                     self.event_manager.apply(
                         mode="reset", env_ids=env_ids, global_env_step_count=self.step_counter
                     )
@@ -2605,12 +2608,16 @@ class ManagerBasedRlEnv(TorchEnv):
                 f"participants: {sorted(log)}"
             )
         step_log = self._state.info.get("log")
-        if step_log:
+        if self._autoreset_reset_active and step_log:
             log = {**step_log, **log}
         self._state.info["log"] = log
         if not self._autoreset_reset_active:
             self._state.terminated.logical_and_(~reset_mask)
             self._state.truncated.logical_and_(~reset_mask)
+            for key in SIMULATION_ERROR_FIELDS:
+                if key in self._state.info:
+                    # Never mutate the backend receipt or a prior policy packet.
+                    self._state.info[key] = self._state.info[key].masked_fill(reset_mask, 0)
         self.reset_buf.masked_fill_(reset_mask, False)
         self.reset_terminated.masked_fill_(reset_mask, False)
         self.reset_time_outs.masked_fill_(reset_mask, False)
@@ -2737,16 +2744,18 @@ class ManagerBasedRlEnv(TorchEnv):
         self._sim_step_counter = self.step_counter * self._cfg.sim_substeps
 
     def close(self) -> None:
-        if self._compiled_runtime is not None:
-            self._compiled_runtime.release_graphs()
-        self._release_external_rollout_captures()
-        self.observation_manager.close()
-        read_plan = self.scene.read_plan
-        if read_plan is not None:
-            read_plan.close()
-            self.scene.read_plan = None
-        self.recorder_manager.close()
-        super().close()
+        try:
+            if self._compiled_runtime is not None:
+                self._compiled_runtime.release_graphs()
+            self._release_external_rollout_captures()
+            self.observation_manager.close()
+            read_plan = self.scene.read_plan
+            if read_plan is not None:
+                read_plan.close()
+                self.scene.read_plan = None
+            self.recorder_manager.close()
+        finally:
+            super().close()
 
 
 def make_manager_based_rl_env(
@@ -2761,9 +2770,7 @@ def make_manager_based_rl_env(
     The subclass shares the backend allocation and cleanup lifecycle and must
     accept the same (cfg, backend, num_envs) constructor contract.
     """
-    from unilab.base.registry import (
-        _SUPPORTED_SIM_BACKENDS,
-    )
+    from unilab.base.backend_names import SUPPORTED_SIMS
 
     if env_cls is not None and (
         not isinstance(env_cls, type) or not issubclass(env_cls, ManagerBasedRlEnv)
@@ -2783,10 +2790,10 @@ def make_manager_based_rl_env(
             "make_manager_based_rl_env backend_type must be a non-empty string, "
             f"got {backend_type!r}"
         )
-    if backend_type not in _SUPPORTED_SIM_BACKENDS:
+    if backend_type not in SUPPORTED_SIMS:
         raise ValueError(
             "make_manager_based_rl_env supports only the tensor Manager backends "
-            f"{', '.join(_SUPPORTED_SIM_BACKENDS)}; got {backend_type!r}."
+            f"{', '.join(SUPPORTED_SIMS)}; got {backend_type!r}."
         )
 
     cfg.validate()
@@ -2801,7 +2808,7 @@ def make_manager_based_rl_env(
         cfg, backend_type=backend_type
     )
     active_sensor_names = _resolve_active_sensor_names(cfg)
-    backend_kwargs = env_backend_kwargs(cfg)
+    backend_kwargs = env_backend_kwargs(cfg, backend_type)
     backend_kwargs["base_name"] = base_name
 
     backend = create_backend(
@@ -2821,7 +2828,7 @@ def make_manager_based_rl_env(
             )
         return (ManagerBasedRlEnv if env_cls is None else env_cls)(cfg, backend, num_envs)
     except Exception:
-        backend.cleanup_scene_assets()
+        close_backend(backend)
         raise
 
 

@@ -89,6 +89,11 @@ class EnvCfg:
     enjade_sensors: dict[str, dict[str, Any]] | None = None
     enjade_sweeps: int | None = None
     enjade_solver_inner: int | None = None
+    enjade_analytic: bool | None = None
+    enjade_analytic_static_boxes: bool | None = None
+    enjade_affine_stiffness: float | None = None
+    enjade_self_collision: bool | None = None
+    enjade_ignore_armature: bool = False
     # MotrixSim constraint-solver iterations per step. The default of 3 keeps
     # task owners on the historical adapter-side budget: unisim-core 2.9.0
     # preserves the authored/imported ``<option iterations>`` when this is
@@ -131,6 +136,7 @@ class EnvCfg:
     libuipc_device_id: Optional[int] = None
     # Explicitly require the extended native device state and effort setters.
     libuipc_device_io: bool = False
+    libuipc_ignore_armature: bool = False
     # IsaacSim/IsaacLab runs in an external Python 3.11 worker. CUDA IPC and
     # material sharing are explicit because released UniSim versions may not
     # understand these constructor options.
@@ -233,26 +239,17 @@ class EnvCfg:
             raise ValueError(
                 f"newton_use_cuda_graph must be bool, got {self.newton_use_cuda_graph!r}"
             )
-        if self.isaacsim_device_id is not None and (
-            isinstance(self.isaacsim_device_id, bool)
-            or not isinstance(self.isaacsim_device_id, int)
-            or self.isaacsim_device_id < 0
+        for name, value in (
+            ("isaacsim_device_id", self.isaacsim_device_id),
+            ("libuipc_device_id", self.libuipc_device_id),
         ):
-            raise ValueError(
-                "isaacsim_device_id must be a non-negative integer or None, "
-                f"got {self.isaacsim_device_id!r}"
-            )
-        if self.libuipc_device_id is not None and (
-            isinstance(self.libuipc_device_id, bool)
-            or not isinstance(self.libuipc_device_id, int)
-            or self.libuipc_device_id < 0
-        ):
-            raise ValueError(
-                "libuipc_device_id must be a non-negative integer or None, "
-                f"got {self.libuipc_device_id!r}"
-            )
-        if not isinstance(self.libuipc_device_io, bool):
-            raise TypeError("libuipc_device_io must be a bool")
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be a non-negative integer or None, got {value!r}")
+        for option in ("libuipc_device_io", "enjade_ignore_armature", "libuipc_ignore_armature"):
+            if not isinstance(getattr(self, option), bool):
+                raise TypeError(f"{option} must be a bool")
         if self.isaacsim_worker_timeout_s is not None and (
             not isinstance(self.isaacsim_worker_timeout_s, (int, float))
             or isinstance(self.isaacsim_worker_timeout_s, bool)
@@ -269,33 +266,18 @@ class EnvCfg:
                     "isaacsim_render_mode must be one of auto, interactive, record, "
                     f"none, or None; got {self.isaacsim_render_mode!r}"
                 )
-        if (
-            isinstance(self.isaacsim_render_width, bool)
-            or not isinstance(self.isaacsim_render_width, int)
-            or self.isaacsim_render_width <= 0
+        for name, value in (
+            ("isaacsim_render_width", self.isaacsim_render_width),
+            ("isaacsim_render_height", self.isaacsim_render_height),
         ):
-            raise ValueError(
-                "isaacsim_render_width must be a positive integer, "
-                f"got {self.isaacsim_render_width!r}"
-            )
-        if (
-            isinstance(self.isaacsim_render_height, bool)
-            or not isinstance(self.isaacsim_render_height, int)
-            or self.isaacsim_render_height <= 0
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        for name, value in (
+            ("isaacsim_tensor_cuda_ipc", self.isaacsim_tensor_cuda_ipc),
+            ("isaacsim_share_friction_materials", self.isaacsim_share_friction_materials),
         ):
-            raise ValueError(
-                "isaacsim_render_height must be a positive integer, "
-                f"got {self.isaacsim_render_height!r}"
-            )
-        if not isinstance(self.isaacsim_tensor_cuda_ipc, bool):
-            raise ValueError(
-                f"isaacsim_tensor_cuda_ipc must be bool, got {self.isaacsim_tensor_cuda_ipc!r}"
-            )
-        if not isinstance(self.isaacsim_share_friction_materials, bool):
-            raise ValueError(
-                "isaacsim_share_friction_materials must be bool, "
-                f"got {self.isaacsim_share_friction_materials!r}"
-            )
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be bool, got {value!r}")
         if self.isaacsim_env_spacing is not None:
             spacing = self.isaacsim_env_spacing
             if (

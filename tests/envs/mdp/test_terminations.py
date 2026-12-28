@@ -228,3 +228,24 @@ def test_state_check_stays_eager_fail_closed_without_defer() -> None:
 
     with pytest.raises(ValueError, match="NaN or Inf entity state"):
         mdp.root_height_below_minimum(env, minimum_height=0.5)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_multiple_timeouts_preserve_each_cause_when_a_term_uses_owner_scratch(reverse):
+    env = _env()
+    scratch = torch.empty(env.num_envs, dtype=torch.bool)
+    setattr(env, "time_out_scratch", scratch)
+    terms = {
+        "custom": TerminationTermCfg(func=lambda env: env.episode_length_buf == 9, time_out=True),
+        "limit": TerminationTermCfg(func=mdp.time_out, time_out=True),
+    }
+    if reverse:
+        terms = dict(reversed(tuple(terms.items())))
+    manager = TerminationManager(terms, env, simulation_errors=True)
+    assert manager.compute().tolist() == [True, True, True]
+    assert manager.time_outs is scratch
+    manager.compute(simulation_failure=torch.tensor([False, True, False]))
+    assert manager.time_outs.tolist() == [True, False, True]
+    assert manager.terminated.tolist() == [False, True, False]
+    env.episode_length_buf.zero_()
+    assert not manager.compute().any()

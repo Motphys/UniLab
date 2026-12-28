@@ -549,6 +549,25 @@ def test_ppo_multi_rank_routes_one_cpu_partition_to_the_env(
     assert override["cpu_ids"] == [8, 24]
 
 
+@pytest.mark.parametrize(
+    "builder", ["build_ppo_env_cfg_override", "build_ppo_play_env_cfg_override"]
+)
+def test_ppo_routes_the_bound_device_once(monkeypatch, builder):
+    mod = _train_rsl_rl(monkeypatch)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    cfg = _ppo_cfg(["task=soft_gripper_lift/libuipc", "training.device=null"])
+    monkeypatch.setattr(mod, "get_default_device", lambda: "cuda:1")
+    route = MagicMock(wraps=mod.apply_env_device_overrides)
+    monkeypatch.setattr(mod, "apply_env_device_overrides", route)
+    build = getattr(mod, builder)
+    for requested, ordinal in ((None, 1), ("cuda:2", 2)):
+        route.reset_mock()
+        result = build(cfg, learner_device=requested)
+        route.assert_called_once()
+        assert route.call_args.kwargs["learner_device"] == f"cuda:{ordinal}"
+        assert result["libuipc_device_id"] == ordinal
+
+
 def test_ppo_task_go2_training_defaults():
     cfg = _ppo_cfg(["task=go2_joystick_flat/mujoco"])
 
@@ -722,7 +741,7 @@ def _build_rsl_lifecycle_case(
     monkeypatch.setattr(mod, "ensure_registries", lambda: None)
     monkeypatch.setattr(mod, "apply_rsl_rl_rank_seed", lambda _cfg, _rank: 0)
     monkeypatch.setattr(mod, "apply_configured_training_seed", lambda *args, **kwargs: {})
-    monkeypatch.setattr(mod, "build_ppo_env_cfg_override", lambda _cfg: {})
+    monkeypatch.setattr(mod, "build_ppo_env_cfg_override", lambda _cfg, *, learner_device: {})
     monkeypatch.setattr(mod, "get_default_device", lambda: "cpu")
     monkeypatch.setattr(mod, "resolve_rsl_rl_device", lambda **kwargs: "cpu")
     monkeypatch.setattr(mod, "resolve_run_log_dir", lambda _cfg, world_size: str(tmp_path))
@@ -2603,7 +2622,7 @@ def test_train_rsl_rl_auto_play_is_interactive(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(
         mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
     )
-    monkeypatch.setattr(mod, "build_ppo_play_env_cfg_override", lambda cfg: {})
+    monkeypatch.setattr(mod, "build_ppo_play_env_cfg_override", lambda cfg, *, learner_device: {})
     monkeypatch.setattr(mod, "create_env", lambda *args, **kwargs: FakeEnv())
     create_session = mod.create_rsl_rl_playback_session
     monkeypatch.setattr(
@@ -2712,7 +2731,7 @@ def test_train_rsl_rl_record_play_uses_backend_plan(
     monkeypatch.setattr(
         mod, "resolve_configured_checkpoint_path", lambda *args, **kwargs: (checkpoint, run_dir)
     )
-    monkeypatch.setattr(mod, "build_ppo_play_env_cfg_override", lambda cfg: {})
+    monkeypatch.setattr(mod, "build_ppo_play_env_cfg_override", lambda cfg, *, learner_device: {})
     monkeypatch.setattr(mod, "create_env", lambda *args, **kwargs: FakeEnv())
     create_session = mod.create_rsl_rl_playback_session
     monkeypatch.setattr(
@@ -3713,15 +3732,24 @@ def test_ppo_parent_launches_one_worker_per_visible_device(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("rank", "mask", "expected"), [(0, "3,1", "3"), (1, "3,1", "1"), (1, "GPU-x", "GPU-x")]
+    ("rank", "local_rank", "world_size", "mask", "expected"),
+    [
+        (0, 0, 2, "3,1", "3"),
+        (1, 1, 2, "3,1", "1"),
+        (1, 1, 2, "GPU-x", "GPU-x"),
+        (3, 1, 4, "GPU-a,GPU-b", "GPU-b"),
+    ],
 )
-def test_ppo_worker_pins_before_cuda_without_relaunch(monkeypatch, rank, mask, expected):
+def test_ppo_worker_pins_before_cuda_without_relaunch(
+    monkeypatch, rank, local_rank, world_size, mask, expected
+):
     mod = _train_rsl_rl(monkeypatch)
     cfg = _ppo_cfg(["task=g1_walk_flat/mujoco"])
     for key, value in {
         "RANK": str(rank),
-        "LOCAL_RANK": str(rank),
-        "WORLD_SIZE": "2",
+        "LOCAL_RANK": str(local_rank),
+        "LOCAL_WORLD_SIZE": "2",
+        "WORLD_SIZE": str(world_size),
         "UNILAB_DP_LOG_DIR": "shared",
         "CUDA_VISIBLE_DEVICES": mask,
     }.items():
@@ -3733,7 +3761,7 @@ def test_ppo_worker_pins_before_cuda_without_relaunch(monkeypatch, rank, mask, e
     assert os.environ["CUDA_VISIBLE_DEVICES"] == expected
     assert os.environ["LOCAL_RANK"] == "0"
     assert os.environ["RANK"] == str(rank)
-    assert os.environ["WORLD_SIZE"] == "2"
+    assert os.environ["WORLD_SIZE"] == str(world_size)
 
 
 def test_flashsac_colocated_runner_rejects_cpu_collector_with_cuda_learner(

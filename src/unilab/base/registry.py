@@ -15,6 +15,7 @@ from typing import (
     TypeVar,
 )
 
+from .backend_names import DEFAULT_BACKEND_ORDER, SUPPORTED_SIMS
 from .base import EnvCfg
 from .config_materialization import apply_cfg_overrides
 from .config_overrides import (
@@ -41,23 +42,6 @@ class EnvFactory(Protocol):
 
 TEnvFactory = TypeVar("TEnvFactory", bound=EnvFactory)
 RewardOverrideField = Literal["rewards"]
-_SUPPORTED_SIM_BACKENDS = (
-    "mujoco",
-    "mjwarp",
-    "motrix",
-    "mtxwarp",
-    "newton",
-    "enjade",
-    "libuipc",
-    "isaacsim",
-)
-# FEM and EnJade backends are explicit owner selections; never
-# use them as implicit fallback backends.
-_DEFAULT_SIM_BACKEND_ORDER: tuple[str, ...] = tuple(
-    backend
-    for backend in _SUPPORTED_SIM_BACKENDS
-    if backend not in {"newton", "enjade", "libuipc", "isaacsim"}
-)
 _REGISTRY_MODULES_ATTR = "__unilab_registry_modules__"
 _DEFAULT_REGISTRY_PACKAGES = ("unilab.tasks",)
 # Environment variable used to extend ensure_registries() with extra packages.
@@ -81,7 +65,7 @@ class EnvMeta:
 
     def available_sim_backend(self) -> Optional[str]:
         """Return the explicit default simulation backend for this environment."""
-        for backend in _DEFAULT_SIM_BACKEND_ORDER:
+        for backend in DEFAULT_BACKEND_ORDER:
             if backend in self.env_factory_dict:
                 return backend
         return next(iter(self.env_factory_dict), None)
@@ -158,10 +142,10 @@ def materialize_env_config(name: str) -> EnvCfg:
 
 def register_env(name: str, env_factory: TEnvFactory, sim_backend: str) -> TEnvFactory:
     """Register and return an environment class or function factory."""
-    if sim_backend not in _SUPPORTED_SIM_BACKENDS:
+    if sim_backend not in SUPPORTED_SIMS:
         raise ValueError(
             f"Unsupported simulation backend: {sim_backend}. "
-            f"Supported backends: {', '.join(_SUPPORTED_SIM_BACKENDS)}."
+            f"Supported backends: {', '.join(SUPPORTED_SIMS)}."
         )
 
     if name not in _envs:

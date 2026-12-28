@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -84,84 +84,68 @@ def grasp_score(
 
 
 class GraspReward(ManagerTermBase):
-    """Use the two fingers and the measured cloth edge or solid centroid.
+    """Score the object summary, two fingertip positions and optional target point.
 
-    The deformable readings come from the backend-neutral derived sensor
-    namespace served by every UniSim coupled adapter: ``deformable:<mesh>``
-    publishes the 12-value summary (centroid, mean velocity, min, max) and
-    ``vertex:<mesh>:<i>`` one node position. ``mesh_name`` selects the mesh and
-    ``edge_vertex`` the node used as the grasp target when ``edge`` is set.
+    These are ordinary named sensors declared by the task. The optional fourth
+    reading replaces the object centroid as the grasp target.
     """
 
     supports_reset_selection = True
-    report_success: ClassVar[bool] = False
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
         super().__init__(env)
-        self._sensor_names = self._resolve_names(
-            bool(cfg.params.get("edge", False)),
-            cfg.params.get("mesh_name", "object"),
-            int(cfg.params.get("edge_vertex", 2)),
-            cfg.params.get("first_sensor", "first"),
-            cfg.params.get("second_sensor", "second"),
-        )
-        self.tensor_sensor_names = self._sensor_names
-        self.entity_name = "robot"
+        self.entity_name = cfg.params["entity_name"]
+        names = cfg.params["sensor_names"]
+        if not isinstance(names, (tuple, list)) or len(names) not in (3, 4):
+            raise ValueError("GraspReward requires an object, two fingertips and optional target")
+        self.tensor_sensor_names = tuple(names)
+        self._success: torch.Tensor | None = None
+        self._step = -1
 
     def reset(self, env_ids=None) -> None:
-        """No per-episode history is retained."""
+        """Invalidate the shared result after any scene mutation."""
+        self._success = None
 
     def __call__(
         self,
         env: ManagerBasedRlEnv,
         radius: float,
         height: float,
-        edge: bool = False,
-        mesh_name: str = "object",
-        edge_vertex: int = 2,
-        first_sensor: str = "first",
-        second_sensor: str = "second",
+        entity_name: str,
+        sensor_names: list[str] | tuple[str, ...],
     ) -> torch.Tensor:
-        """Evaluate one task step from the shared scene read plan."""
+        """Compute both values from one packet in the current read phase."""
         plan = env.scene.read_plan
         if plan is None:
             raise RuntimeError("Grasp rewards require the scene tensor read plan")
-        names = self._resolve_names(edge, mesh_name, edge_vertex, first_sensor, second_sensor)
-        if names != self._sensor_names:
-            raise ValueError(
-                "GraspReward call parameters must match the configured reward params; "
-                f"configured {self._sensor_names}, called {names}"
-            )
-        views = plan.sensor_tensor_views(env.scene["robot"], names).values
-        state = views[f"deformable:{mesh_name}"]
+        names = self.tensor_sensor_names
+        if entity_name != self.entity_name or tuple(sensor_names) != names:
+            raise ValueError("GraspReward selectors cannot change after binding the read plan")
+        views = plan.sensor_tensor_views(entity_name, names).values
+        state = views[names[0]]
         reward, success = grasp_score(
             state,
-            views[f"vertex:{mesh_name}:{edge_vertex}"] if edge else state[:, :3],
-            views[first_sensor],
-            views[second_sensor],
+            views[names[3]] if len(names) == 4 else state[:, :3],
+            views[names[1]],
+            views[names[2]],
             radius,
             height,
         )
-        return success.float() if self.report_success else reward
+        self._success = success.float()
+        self._step = env.common_step_counter
+        return reward
 
-    @staticmethod
-    def _resolve_names(
-        edge: bool,
-        mesh_name: str,
-        edge_vertex: int,
-        first_sensor: str = "first",
-        second_sensor: str = "second",
-    ) -> tuple[str, ...]:
-        for label, sensor in (("first_sensor", first_sensor), ("second_sensor", second_sensor)):
-            if not isinstance(sensor, str) or not sensor or ":" in sensor:
-                raise ValueError(f"GraspReward {label} must be a non-empty sensor name")
-        if not isinstance(mesh_name, str) or not mesh_name or ":" in mesh_name:
-            raise ValueError("GraspReward mesh_name must be a non-empty mesh name without ':'")
-        names = (f"deformable:{mesh_name}", first_sensor, second_sensor)
-        return (*names, f"vertex:{mesh_name}:{int(edge_vertex)}") if edge else names
+    def success(self, env: ManagerBasedRlEnv, cfg: ManagerTermBaseCfg) -> torch.Tensor:
+        """Read the current result even when a zero weight skipped the reward."""
+        if self._success is None or self._step != env.common_step_counter:
+            self(env, **cfg.params)
+        assert self._success is not None
+        return self._success
 
 
-class GraspSuccess(GraspReward):
-    """Report a stable grasp at the requested clearance at episode end."""
-
-    report_success = True
+def grasp_success(env: ManagerBasedRlEnv, reward_name: str) -> torch.Tensor:
+    """Report the stable hold computed by the named grasp reward."""
+    cfg = env.reward_manager.get_term_cfg(reward_name)
+    if not isinstance(cfg.func, GraspReward):
+        raise TypeError(f"Expected a GraspReward under {reward_name!r}")
+    return cfg.func.success(env, cfg)

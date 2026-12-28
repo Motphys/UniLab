@@ -399,6 +399,30 @@ def test_reward_nonfinite_is_an_error(fake_env: FakeEnv, bad: float) -> None:
         manager.compute(0.01)
 
 
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("packed", [False, True])
+def test_reward_rejects_nonfinite_only_on_valid_rows(fake_env, deferred, packed) -> None:
+    fake_env.defer_finite_validation = deferred
+    fake_env.value[0] = float("nan")
+    cfg = {"value": RewardTermCfg(func=lambda env: env.value, weight=1.0)}
+    if packed:
+        cfg["pack"] = RewardTermCfg(
+            func=lambda env: env.value[:, None], weight=0.0, reward_pack_names=("value",)
+        )
+    manager = RewardManager(cfg, fake_env)
+    failed = torch.tensor([True, False, False, False])
+    result = manager.compute(1.0, simulation_failure=failed)
+    assert result.tolist() == [0.0, 1.0, 2.0, 3.0]
+    assert not manager.step_rewards[0].any()
+    assert torch.isnan(fake_env.value[0])
+    assert manager.poll_finite_validation()
+    fake_env.value[1] = float("inf")
+    with pytest.raises(ValueError, match="RewardManager"):
+        manager.compute(1.0, simulation_failure=failed)
+        if deferred:
+            manager.poll_finite_validation()
+
+
 def test_reward_compute_publishes_phase_attribution(fake_env: FakeEnv) -> None:
     def ones(env: FakeEnv) -> torch.Tensor:
         return torch.ones(env.num_envs, dtype=torch.float32)

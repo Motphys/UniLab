@@ -76,7 +76,7 @@ Windows、macOS、CUDA、ROCm、XPU、可选后端和无头渲染的说明，请
 
 ## 训练与评估
 
-目前软体训练仅支持有限元（FEM）网格，需要配套的 UniSim 代码。参见 [Franka 抓布和 Wuji 抓球](docs/enjade.md) 与[四面体软体夹爪训练](docs/deformable.md)。
+目前软体训练仅支持有限元（FEM）网格，需要配套的 UniSim 代码。参见 [Franka 抓布和 Wuji 抓球](docs/deformable.md) 与[四面体软体夹爪训练](docs/deformable.md)。
 
 ```bash
 # 使用 MuJoCo 训练并回放 g1平地行走 任务

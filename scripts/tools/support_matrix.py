@@ -11,31 +11,21 @@ from omegaconf import OmegaConf
 from unisim.capabilities.inventory import TensorPlatformProfile, get_tensor_platform_profiles
 
 from unilab.base import registry
+from unilab.base.backend_names import SUPPORTED_SIMS
 from unilab.base.process_device import unilab_backend_name, unisim_adapter_name
 from unilab.base.registry import ensure_registries
 
 BEGIN_MARKER = "<!-- BEGIN GENERATED SUPPORT MATRIX -->"
 END_MARKER = "<!-- END GENERATED SUPPORT MATRIX -->"
-# UniSim owns the reviewed tensor adapter inventory. UniLab supports the four
-# core MuJoCo/Motrix backends (`mujoco`, `mjwarp`, `motrix`, `mtxwarp`) and
+# UniSim owns the reviewed tensor adapter inventory. UniLab
 # exposes UniSim's ``motrix_gpu`` adapter under the name ``mtxwarp`` (rename
 # tracked at unilabsim/unisim#578), so inventory keys are translated at the
 # matrix boundary.
 _ALL_BACKENDS: tuple[str, ...] = tuple(get_tensor_platform_profiles())
-_SUPPORTED_UNILAB_BACKENDS = {
-    "mujoco",
-    "mjwarp",
-    "motrix",
-    "mtxwarp",
-    "newton",
-    "enjade",
-    "libuipc",
-    "isaacsim",
-}
 BACKENDS: tuple[str, ...] = tuple(
     unilab_backend_name(backend)
     for backend in _ALL_BACKENDS
-    if unilab_backend_name(backend) in _SUPPORTED_UNILAB_BACKENDS
+    if unilab_backend_name(backend) in SUPPORTED_SIMS
 )
 SHELVED_BACKENDS = frozenset(_ALL_BACKENDS) - frozenset(
     unisim_adapter_name(backend) for backend in BACKENDS
@@ -114,6 +104,7 @@ class SupportRow:
     task_slug: str
     task_label: str
     cells: dict[str, SupportCell]
+    requires_fem: bool = False
 
 
 ENTRYPOINT_SPECS: tuple[EntrypointSpec, ...] = (
@@ -292,8 +283,13 @@ def build_support_rows(root: Path | None = None) -> list[SupportRow]:
                 )
                 for backend in BACKENDS
             }
+            base = resolved_root / spec.config_dir / task_slug / "base.yaml"
+            requires_fem = base.is_file() and bool(
+                OmegaConf.select(OmegaConf.load(base), "env.scene.deformable_meshes")
+            )
             rows.append(
                 SupportRow(
+                    requires_fem=requires_fem,
                     entrypoint_label=spec.label,
                     task_slug=task_slug,
                     task_label=_task_label(task_slug),
@@ -433,7 +429,7 @@ def render_support_matrix(root: Path | None = None, language: str = "zh") -> str
     )
 
     for row in build_support_rows(resolved_root):
-        if row.task_slug == "soft_gripper_lift" or not any(
+        if row.requires_fem or not any(
             row.cells[b].level >= EvidenceLevel.CONFIGURED for b in published
         ):
             continue

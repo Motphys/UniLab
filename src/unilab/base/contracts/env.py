@@ -61,6 +61,8 @@ import torch
 
 from unilab.base.contracts.observations import ImageTermLayout
 
+SIMULATION_ERROR_FIELDS = ("simulation_error", "failed_frame")
+
 
 @runtime_checkable
 class EnvStateProtocol(Protocol):
