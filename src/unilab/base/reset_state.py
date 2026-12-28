@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import torch
@@ -45,6 +45,15 @@ from unilab.utils.math import quat_apply_inverse
 
 if TYPE_CHECKING:
     from unisim.backend.packed_reset import PackedResetTransaction
+
+
+class _PackedResetMocapMaskProtocol(Protocol):
+    """Packed composer extension declared by ``packed_reset_mocap_mask``."""
+
+    def write_mocap_pose_mask(
+        self, body_name: str, reset_mask: torch.Tensor, poses: torch.Tensor
+    ) -> None: ...
+
 
 # Concrete trailing widths for the two-dimensional canonical model tables.
 # ``RESET_TERM_SPECS`` is the single source for term names, canonical table
@@ -1810,14 +1819,14 @@ class ResetStateTransaction:
         if body_name not in self._mocap_bindings:
             raise RuntimeError(f"Mocap body {body_name!r} must be bound before writing")
         effective_mask = self._tensor_mask_scope(reset_mask, capability="mocap pose")
-        transaction = self._require_packed_transaction()
-        write_mask = getattr(transaction, "write_mocap_pose_mask", None)
-        if not callable(write_mask):
+        capabilities = self._backend.get_tensor_capabilities()
+        if not getattr(capabilities, "packed_reset_mocap_mask", False):
             raise NotImplementedError(
-                f"EventManager term '{term_name}' masked mocap mutation requires a packed "
-                "reset composer implementing write_mocap_pose_mask"
+                f"EventManager term '{term_name}' masked mocap mutation requires a backend "
+                "declaring 'packed_reset_mocap_mask'"
             )
-        write_mask(body_name, effective_mask, poses)
+        transaction = cast(_PackedResetMocapMaskProtocol, self._require_packed_transaction())
+        transaction.write_mocap_pose_mask(body_name, effective_mask, poses)
         self._mocap_mask_pending.add(body_name)
         self._requesting_terms.add(term_name)
 

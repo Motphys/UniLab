@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -190,15 +191,17 @@ class _PackedTensorResetBackend(_TensorResetBackend):
 
     def get_tensor_capabilities(self):
         capabilities = super().get_tensor_capabilities()
-        return replace(
+        compatible = replace(
             capabilities,
             packed_reset_mocap=True,
         )
+        values = vars(compatible).copy()
+        values["packed_reset_mocap_mask"] = True
+        return SimpleNamespace(**values)
 
     def bind_packed_reset(self, *, device=None):
         composer = super().bind_packed_reset(device=device)
-        if not hasattr(composer, "write_mocap_pose_mask"):
-            composer.write_mocap_pose_mask = self.set_mocap_pose_tensor_mask
+        composer.write_mocap_pose_mask = self.set_mocap_pose_tensor_mask
         return composer
 
     def bind_mocap_pose(self, body_name: str):
