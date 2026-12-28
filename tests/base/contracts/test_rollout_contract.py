@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager, nullcontext
 
 import torch
 
-from unilab.base.contracts import CompiledRolloutEnv, RolloutTensorBuffers
+from unilab.base.contracts import CompiledRolloutEnv, CompiledStepRuntime, RolloutTensorBuffers
 
 
 class _DummyCompiledEnv:
@@ -57,6 +57,14 @@ class _DummyCompiledEnv:
         return None
 
 
+class _DummyStepRuntime(_DummyCompiledEnv):
+    def step_with_standalone_graph(self) -> None:
+        self.step_in_place()
+
+    def release_graphs(self) -> None:
+        return None
+
+
 class _NonCompiledEnv:
     pass
 
@@ -64,7 +72,13 @@ class _NonCompiledEnv:
 def test_rollout_tensor_buffers_and_protocol_compliance() -> None:
     env = _DummyCompiledEnv(num_envs=4, obs_dim=8, act_dim=3)
     assert isinstance(env, CompiledRolloutEnv)
+    assert not isinstance(env, CompiledStepRuntime)
     assert not isinstance(_NonCompiledEnv(), CompiledRolloutEnv)
+    assert not isinstance(_NonCompiledEnv(), CompiledStepRuntime)
+
+    runtime = _DummyStepRuntime(num_envs=4, obs_dim=8, act_dim=3)
+    assert isinstance(runtime, CompiledRolloutEnv)
+    assert isinstance(runtime, CompiledStepRuntime)
 
     buf = env.rollout_buffers
     assert buf.obs_critic is buf.obs_actor

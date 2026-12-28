@@ -53,6 +53,77 @@ PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完
   backend initialization.
   PPO 可为每个可见 CUDA 设备启动一个进程，并在后端初始化前绑定设备。
 
+## 1.8.1 (2026-12-26)
+
+### Added / 新增
+
+- Added the `CompiledStepRuntime` protocol (`unilab.base.contracts.rollout`),
+  `CompileCfg.mode="custom"`, and the protected
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)` hook
+  (along with protected external-capture helpers) so multi-entity and custom
+  `ManagerBasedRlEnv` subclasses can supply a task-owned compiled runtime under
+  `cfg.compile` without patching `CompiledTaskRuntime` or private attributes
+  (ADR-0025). 新增 `CompiledStepRuntime` 协议（`unilab.base.contracts.rollout`）、
+  `CompileCfg.mode="custom"` 与受保护钩子
+  `ManagerBasedRlEnv._build_compiled_runtime(compile_cfg, rollout_buffers)`
+  （及受保护外部图捕获辅助方法），使多实体与自定义 `ManagerBasedRlEnv` 子类可
+  通过 `cfg.compile` 注入任务自有编译运行时，无需修改 `CompiledTaskRuntime` 或
+  猴子补丁私有属性（ADR-0025）。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
+
+### Changed / 变更
+
+- Aligned `ColocatedOffPolicyRunner` admission with the full 7-member
+  `CompiledRolloutEnv` protocol (removing the partial 5-attribute duck-type
+  fallback); environments setting `supports_device_graph_capture=True` without
+  implementing `graph_generators` and `on_graph_replay` now fail closed with
+  `TypeError` instead of silently skipping RNG generator registration or
+  post-replay host-transition replay. 将 `ColocatedOffPolicyRunner` 的环境准入与
+  完整的 7 成员 `CompiledRolloutEnv` 协议对齐（移除仅检查 5 个属性的部分鸭子类型
+  回退）；声明 `supports_device_graph_capture=True` 但未实现 `graph_generators`
+  与 `on_graph_replay` 的环境现会 fail-closed 抛出 `TypeError`，不再静默跳过 RNG
+  生成器注册或重放后 host transition 重放。 ([#2771](https://github.com/Motphys/UniLab/issues/2771))
+
+### Fixed / 修复
+
+- Decouple `RolloutTensorBuffers.{terminated, truncated, done}` from
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` (and stop
+  rebinding `TerminationManager._*_buf` in `_allocate_rollout_buffers()` /
+  `allocate_rollout_buffers()`): autoreset now clears pending-reset flags on
+  `env.reset_*` (preserving curriculum semantics on subsequent explicit resets)
+  without wiping `rollout_buffers.{terminated, truncated, done}` for custom
+  `CompiledStepRuntime` implementations calling `_masked_autoreset_body()`,
+  while explicit resets clear both `env.reset_*` and `rollout_buffers` on reset
+  rows. 将 `RolloutTensorBuffers.{terminated, truncated, done}` 与
+  `ManagerBasedRlEnv.{reset_terminated, reset_time_outs, reset_buf}` 解耦（并不再在
+  `_allocate_rollout_buffers()` / `allocate_rollout_buffers()` 中重绑
+  `TerminationManager._*_buf`）：autoreset 在清空 `env.reset_*` 待重置标志（保持后续显式
+  `reset()` 的课程学习语义）时不再静默清空自定义 `CompiledStepRuntime` 调用
+  `_masked_autoreset_body()` 后的 `rollout_buffers.{terminated, truncated, done}`，
+  而显式 `reset()` 仍会同步清空对应行的 `env.reset_*` 与 `rollout_buffers`。
+  ([#2776](https://github.com/Motphys/UniLab/issues/2776))
+- Fix non-`CompiledTaskRuntime` `CompiledRolloutEnv` external graph capture on
+  `ManagerBasedRlEnv`: pass `capture_error_mode="thread_local"` to the backend
+  scope, bind `_active_graph_capture` so `record_host_transition()` records
+  callbacks, and replay them while syncing `step_counter_tensor` in
+  `on_graph_replay()`. Add the protected `_step_in_place_graph_capture` opt-in
+  for subclasses supplying their own fixed-shape `step_in_place()`. 修复
+  `ManagerBasedRlEnv` 非 `CompiledTaskRuntime` 分支的外部图捕获生命周期：向
+  backend scope 传入 `capture_error_mode="thread_local"`，绑定
+  `_active_graph_capture` 使 `record_host_transition()` 记录回调，并在
+  `on_graph_replay()` 中重放这些回调、同步 `step_counter_tensor`；同时新增受保护
+  的 `_step_in_place_graph_capture` 子类开关。 ([#2769](https://github.com/Motphys/UniLab/issues/2769))
+- Rebind FlashSAC whole-cycle device LR buffers, `RowRenormalizer`,
+  `TableLerp` Polyak tables, and `FusedAdamRenormPolyak` fused-step caches
+  independently per optimizer after optimizer replacement (pruning stale keys,
+  invalidating stale captured graphs, and materializing empty capturable
+  optimizer state before capture) instead of raising `KeyError` on
+  `id(optimizer)` or executing stale parameter/optimizer kernel tables; skip
+  cache refresh during CUDA graph capture. 优化器被替换后按优化器独立重新绑定
+  FlashSAC 整周期设备端 LR 缓冲、`RowRenormalizer`、`TableLerp` Polyak 表与
+  `FusedAdamRenormPolyak` 融合步缓存（清理过期键、失效旧图并在捕获前物化空优化器
+  状态），避免按 `id(optimizer)` 查询抛出 `KeyError` 或错误执行旧优化器/旧参数地址的
+  kernel 表；在 CUDA 图捕获期间跳过缓存刷新。 ([#2770](https://github.com/Motphys/UniLab/issues/2770))
+
 ## 1.8.0 (2026-12-25)
 
 ### Breaking Changes / 破坏性变更

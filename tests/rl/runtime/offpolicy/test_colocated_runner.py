@@ -1078,3 +1078,99 @@ def test_prepare_direct_update_cycle_cleans_dp_capture_hooks_on_warmup_error(
     assert hook_events == ["begin", "end"]
     assert int(learner.obs_normalizer.count.item()) == 0  # type: ignore[union-attr]
     assert learner._direct_cycle_graph is None
+
+
+def test_colocated_runner_enforces_full_compiled_rollout_env_protocol() -> None:
+    """Partial 5-member duck-typed envs claiming graph capture must fail closed."""
+
+    class _PartialGraphEnv:
+        def __init__(self, *, graph_capable: bool) -> None:
+            self.num_envs = 4
+            self.device = torch.device("cpu")
+            self.obs_groups_spec = {"obs": 6}
+            self.observation_space = _DummySpace((6,))
+            self.action_space = _DummySpace((3,))
+            self.play_capabilities = _DummyPlayCaps()
+            self.cfg = None
+            self.state = None
+            self._graph_capable = graph_capable
+            obs = torch.zeros(4, 6)
+            next_obs = torch.zeros(4, 6)
+            self.rollout_buffers = RolloutTensorBuffers(
+                action=torch.zeros(4, 3),
+                obs_actor=obs,
+                obs_critic=obs,
+                next_obs_actor=next_obs,
+                next_obs_critic=next_obs,
+                reward=torch.zeros(4),
+                terminated=torch.zeros(4, dtype=torch.bool),
+                truncated=torch.zeros(4, dtype=torch.bool),
+                done=torch.zeros(4, dtype=torch.bool),
+                finite_ok=torch.ones(1, dtype=torch.bool),
+                obs_groups={"obs": obs},
+                next_obs_groups={"obs": next_obs},
+            )
+
+        @property
+        def supports_device_graph_capture(self) -> bool:
+            return self._graph_capable
+
+        def bind_step_capture(self, stream: torch.cuda.Stream) -> AbstractContextManager[None]:
+            del stream
+            return nullcontext()
+
+        def reset_in_place(self) -> None:
+            return None
+
+        def step_in_place(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    learner = FlashSACLearner(
+        obs_dim=6,
+        action_dim=3,
+        critic_obs_dim=6,
+        device="cpu",
+        actor_hidden_dim=16,
+        critic_hidden_dim=16,
+        actor_num_blocks=1,
+        critic_num_blocks=1,
+        num_atoms=7,
+        use_compile=False,
+    )
+
+    partial_claiming_graph = _PartialGraphEnv(graph_capable=True)
+    assert not isinstance(partial_claiming_graph, CompiledRolloutEnv)
+    with pytest.raises(TypeError, match="CompiledRolloutEnv.*graph_generators.*on_graph_replay"):
+        ColocatedOffPolicyRunner(
+            learner=learner,
+            env=partial_claiming_graph,  # type: ignore[arg-type]
+            env_name="PartialGraph",
+            algo_type="flashsac",
+            num_envs=4,
+            replay_buffer_n=8,
+            batch_size=4,
+            device="cpu",
+            sim_backend="mujoco",
+        )
+
+    # Without graph capture opt-in, a partial env cleanly falls back to the legacy adapter.
+    partial_no_graph = _PartialGraphEnv(graph_capable=False)
+    runner = ColocatedOffPolicyRunner(
+        learner=learner,
+        env=partial_no_graph,  # type: ignore[arg-type]
+        env_name="PartialNoGraph",
+        algo_type="flashsac",
+        num_envs=4,
+        replay_buffer_n=8,
+        batch_size=4,
+        device="cpu",
+        sim_backend="mujoco",
+    )
+    try:
+        assert runner._compiled_env is None
+        assert runner.runtime_manifest["execution_mode"] == "single_process_host_bridge"
+    finally:
+        runner.close()
