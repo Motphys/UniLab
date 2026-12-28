@@ -16,6 +16,15 @@ Contract-driven infrastructure for robot learning across physics backends and ha
   <a href="https://github.com/unilabsim/UniLab/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red" alt="MITNC-1.0 License"></a>
 </p>
 
+<p align="center">
+  <a href="https://mitncpulse.dev/#repo/Motphys/UniLab">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://mitncpulse.dev/badges/trending/1149416836/rankings-lang-dark.svg"/>
+      <img src="https://mitncpulse.dev/badges/trending/1149416836/rankings-lang.svg" alt="Motphys/UniLab | MITNC Pulse" width="250" height="55"/>
+    </picture>
+  </a>
+</p>
+
 <h3 align="center">🎉 🎉 UniLab has been accepted to <b>CoRL 2026</b>! 🎉 🎉</h3>
 
 <p align="center">
