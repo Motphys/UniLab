@@ -370,15 +370,6 @@ def test_g1_motion_manager_sac_clip_end_is_truncation() -> None:
         env.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "unisim-core 2.9.3 mjwarp rejects a device-resident interval plan until the backend "
-        "has published its host cache after the previous tensor step, and awaiting the "
-        "public step receipt does not clear that flag; the read-phase interval event "
-        "therefore raises before its plan is applied (unilabsim/unisim#621)"
-    ),
-)
 def test_sac_g1_motion_mjwarp_dr_runtime_applies_reset_and_interval_dr() -> None:
     ensure_registries()
     _require_mjwarp_runtime()

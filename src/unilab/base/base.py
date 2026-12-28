@@ -85,24 +85,71 @@ class EnvCfg:
     ctrl_dt: float = 0.01
     render_spacing: float = 1.0
     render_offset_mode: str = "grid"
-    # Gate per-step host PhaseTimer and device ResetDoneDiagnostics off by
-    # default to eliminate os.times() syscalls and 33+ GPU clock kernels/step.
     enable_diagnostics: bool = False
-    # MotrixSim constraint-solver iterations per step.
+    enjade_sensors: dict[str, dict[str, Any]] | None = None
+    enjade_sweeps: int | None = None
+    enjade_solver_inner: int | None = None
+    enjade_analytic: bool | None = None
+    enjade_analytic_static_boxes: bool | None = None
+    enjade_affine_stiffness: float | None = None
+    enjade_self_collision: bool | None = None
+    enjade_ignore_armature: bool = False
+    # MotrixSim constraint-solver iterations per step. The default of 3 keeps
+    # task owners on the historical adapter-side budget: unisim-core 2.9.0
+    # preserves the authored/imported ``<option iterations>`` when this is
+    # None, while pre-2.9.0 adapters always forced 3. Set an explicit value
+    # per owner (or null to adopt the authored XML value).
     motrix_max_iterations: Optional[int] = 3
     # Explicit CPU block owned by this env's process (Linux affinity only).
+    # ``cpu_ids[i]`` pins MuJoCo BatchEnvPool worker thread ``i`` to one CPU,
+    # and likewise pins MotrixSim's shared worker pool to the listed cores
+    # (worker ``i`` takes ``cpu_ids[i % len(cpu_ids)]``); env construction
+    # also confines the owning process and its already-running native threads
+    # to the same block so host-side post-step compute stays inside the rank's
+    # partition. ``None`` keeps the default OS scheduling behavior.
     cpu_ids: Optional[list[int]] = None
-    # ``mjwarp`` contact/constraint storage capacities.
+    # ``mjwarp`` owns contact/constraint storage independently from MuJoCo.
+    # Keep its capacity knobs explicit in the task owner configuration so a
+    # device profile never relies on an implicit backend-wide allocation size.
     mjwarp_nconmax: Optional[int] = None
     mjwarp_njmax: Optional[int] = None
-    # Check MJWarp contact/constraint capacity every N physics steps.
+    # Check MJWarp contact/constraint capacity every N physics steps. When
+    # nonzero, the env publishes pending checks after every control step.
+    # Zero disables the monitor and preserves the default hot path.
     mjwarp_overflow_check_interval: int = 0
     # ``mtxwarp`` uses the rank-local CUDA device and owns its per-world
     # contact and constraint-row storage.
     mtxwarp_device: Optional[str] = None
+    # MotrixSim's conservative estimate is small for a contact-rich humanoid, so
+    # the owner profile declares the capacities explicitly like ``mjwarp``.
     mtxwarp_max_contacts: Optional[int] = None
     mtxwarp_max_contact_constraints: Optional[int] = None
     mtxwarp_max_convexhull_pairs: Optional[int] = None
+    # ``newton`` owns MuJoCo-Warp 3.11 capacity and requires explicit CUDA
+    # placement; the process binder supplies the rank-local device when unset.
+    newton_device: Optional[str] = None
+    newton_nconmax: Optional[int] = None
+    newton_njmax: Optional[int] = None
+    newton_capacity_check_steps: int = 1
+    newton_use_cuda_graph: bool = True
+    # libuipc selects the CUDA solver device before materializing its world.
+    libuipc_device_id: Optional[int] = None
+    # Explicitly require the extended native device state and effort setters.
+    libuipc_device_io: bool = False
+    libuipc_ignore_armature: bool = False
+    # IsaacSim/IsaacLab runs in an external Python 3.11 worker. CUDA IPC and
+    # material sharing are explicit because released UniSim versions may not
+    # understand these constructor options.
+    isaacsim_device_id: Optional[int] = None
+    isaacsim_worker_timeout_s: Optional[float] = None
+    isaacsim_render_mode: Optional[str] = None
+    isaacsim_render_width: int = 1280
+    isaacsim_render_height: int = 720
+    isaacsim_tensor_cuda_ipc: bool = False
+    isaacsim_share_friction_materials: bool = False
+    # Mapped IsaacSim scenes may need a grid wider than the worker default when
+    # an owner uses a large task-local support surface. ``None`` keeps 2 m.
+    isaacsim_env_spacing: Optional[float] = None
 
     @property
     def max_episode_steps(self) -> Optional[int]:
@@ -124,12 +171,12 @@ class EnvCfg:
         """
         validate the config
         """
-        if self.sim_dt > self.ctrl_dt:
-            raise ValueError("sim_dt must be less than or equal to ctrl_dt")
         if not isinstance(self.enable_diagnostics, bool):
             raise TypeError(
                 f"enable_diagnostics must be bool, got {type(self.enable_diagnostics).__name__}"
             )
+        if self.sim_dt > self.ctrl_dt:
+            raise ValueError("sim_dt must be less than or equal to ctrl_dt")
         if self.fixed_model_variants is not None and not isinstance(
             self.fixed_model_variants, FixedModelVariantCatalogCfg
         ):
@@ -141,7 +188,12 @@ class EnvCfg:
             ("mjwarp_nconmax", self.mjwarp_nconmax),
             ("mjwarp_njmax", self.mjwarp_njmax),
             ("mtxwarp_max_contacts", self.mtxwarp_max_contacts),
-            ("mtxwarp_max_contact_constraints", self.mtxwarp_max_contact_constraints),
+            (
+                "mtxwarp_max_contact_constraints",
+                self.mtxwarp_max_contact_constraints,
+            ),
+            ("newton_nconmax", self.newton_nconmax),
+            ("newton_njmax", self.newton_njmax),
         ):
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value <= 0
@@ -157,12 +209,22 @@ class EnvCfg:
                 "mtxwarp_max_convexhull_pairs must be a non-negative integer "
                 f"or None, got {max_convexhull_pairs!r}"
             )
-        if self.mtxwarp_device is not None and (
-            not isinstance(self.mtxwarp_device, str) or not self.mtxwarp_device.strip()
+        for name, value in (
+            ("mtxwarp_device", self.mtxwarp_device),
+            ("newton_device", self.newton_device),
+        ):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(
+                    f"{name} must be a non-empty CUDA device string or None, got {value!r}"
+                )
+        if (
+            isinstance(self.newton_capacity_check_steps, bool)
+            or not isinstance(self.newton_capacity_check_steps, int)
+            or self.newton_capacity_check_steps <= 0
         ):
             raise ValueError(
-                "mtxwarp_device must be a non-empty CUDA device string or None, "
-                f"got {self.mtxwarp_device!r}"
+                "newton_capacity_check_steps must be a positive integer, "
+                f"got {self.newton_capacity_check_steps!r}"
             )
         if (
             isinstance(self.mjwarp_overflow_check_interval, bool)
@@ -173,6 +235,60 @@ class EnvCfg:
                 "mjwarp_overflow_check_interval must be a non-negative integer, "
                 f"got {self.mjwarp_overflow_check_interval!r}"
             )
+        if not isinstance(self.newton_use_cuda_graph, bool):
+            raise ValueError(
+                f"newton_use_cuda_graph must be bool, got {self.newton_use_cuda_graph!r}"
+            )
+        for name, value in (
+            ("isaacsim_device_id", self.isaacsim_device_id),
+            ("libuipc_device_id", self.libuipc_device_id),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be a non-negative integer or None, got {value!r}")
+        for option in ("libuipc_device_io", "enjade_ignore_armature", "libuipc_ignore_armature"):
+            if not isinstance(getattr(self, option), bool):
+                raise TypeError(f"{option} must be a bool")
+        if self.isaacsim_worker_timeout_s is not None and (
+            not isinstance(self.isaacsim_worker_timeout_s, (int, float))
+            or isinstance(self.isaacsim_worker_timeout_s, bool)
+            or self.isaacsim_worker_timeout_s <= 0
+        ):
+            raise ValueError(
+                "isaacsim_worker_timeout_s must be a positive number or None, "
+                f"got {self.isaacsim_worker_timeout_s!r}"
+            )
+        if self.isaacsim_render_mode is not None:
+            mode = str(self.isaacsim_render_mode).strip().lower()
+            if mode not in {"auto", "interactive", "record", "none"}:
+                raise ValueError(
+                    "isaacsim_render_mode must be one of auto, interactive, record, "
+                    f"none, or None; got {self.isaacsim_render_mode!r}"
+                )
+        for name, value in (
+            ("isaacsim_render_width", self.isaacsim_render_width),
+            ("isaacsim_render_height", self.isaacsim_render_height),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        for name, value in (
+            ("isaacsim_tensor_cuda_ipc", self.isaacsim_tensor_cuda_ipc),
+            ("isaacsim_share_friction_materials", self.isaacsim_share_friction_materials),
+        ):
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be bool, got {value!r}")
+        if self.isaacsim_env_spacing is not None:
+            spacing = self.isaacsim_env_spacing
+            if (
+                isinstance(spacing, bool)
+                or not isinstance(spacing, (int, float))
+                or not np.isfinite(spacing)
+                or float(spacing) <= 0.0
+            ):
+                raise ValueError(
+                    f"isaacsim_env_spacing must be a finite positive number, got {spacing!r}"
+                )
         if self.cpu_ids is not None:
             ids = list(self.cpu_ids)
             if not ids:

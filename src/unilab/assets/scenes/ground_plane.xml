@@ -1,0 +1,7 @@
+<mujoco model="ground_plane">
+  <worldbody>
+    <body name="floor">
+      <geom name="ground" type="plane" size="1 1 0.025" friction="0.8 0.01 0.001"/>
+    </body>
+  </worldbody>
+</mujoco>

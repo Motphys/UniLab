@@ -1,0 +1,177 @@
+# @package _global_
+
+algo:
+  num_envs: 2
+  max_iterations: 1500
+  save_interval: 50
+  num_steps_per_env: 24
+  obs_groups:
+    actor: [actor]
+    critic: [actor]
+  actor:
+    hidden_dims: [128, 128]
+    obs_normalization: true
+    distribution_cfg:
+      init_std: 0.35
+  critic:
+    hidden_dims: [128, 128]
+    obs_normalization: true
+
+env:
+  scene:
+    primary_entity: robot
+    default_keyframe_name: home
+    # The Wuji right hand with a grasp keyframe mounted on a vertical rail;
+    # the rail is the task's lift joint. The soft ball is a DeformableMesh.
+    entity_assets:
+      - name: robot
+        source: {model_file: src/unilab/assets/robots/wuji/mjcf/right.xml}
+        root_mode: prismatic
+        initial_state:
+          position: [0.0, 0.0, 0.102]
+          quaternion: [0.7071067811865476, 0.0, 0.7071067811865476, 0.0]
+        root_axis: [-1.0, 0.0, 0.0]
+        root_range: [-0.03, 0.15]
+        root_drive:
+          name: lift
+          kp: 2000.0
+          kv: 80.0
+          force_limit: 100.0
+          # Fixed 60 mm cubic mount. PhysX requires positive link inertias.
+          mount_mass: 0.5
+          mount_inertia: [0.0003, 0.0003, 0.0003]
+      - name: floor
+        source: {model_file: src/unilab/assets/scenes/wuji_floor.xml}
+        kind: rigid
+        root_mode: fixed
+    entities:
+      robot:
+        root_body_name: robot/lift_mount
+        joint_names: &joints
+          - robot/lift
+          - robot/right_finger1_joint1
+          - robot/right_finger1_joint2
+          - robot/right_finger1_joint3
+          - robot/right_finger1_joint4
+          - robot/right_finger2_joint1
+          - robot/right_finger2_joint2
+          - robot/right_finger2_joint3
+          - robot/right_finger2_joint4
+          - robot/right_finger3_joint1
+          - robot/right_finger3_joint2
+          - robot/right_finger3_joint3
+          - robot/right_finger3_joint4
+          - robot/right_finger4_joint1
+          - robot/right_finger4_joint2
+          - robot/right_finger4_joint3
+          - robot/right_finger4_joint4
+          - robot/right_finger5_joint1
+          - robot/right_finger5_joint2
+          - robot/right_finger5_joint3
+          - robot/right_finger5_joint4
+        actuator_names:
+          - robot/lift
+          - robot/right_finger1_joint1_actuator
+          - robot/right_finger1_joint2_actuator
+          - robot/right_finger1_joint3_actuator
+          - robot/right_finger1_joint4_actuator
+          - robot/right_finger2_joint1_actuator
+          - robot/right_finger2_joint2_actuator
+          - robot/right_finger2_joint3_actuator
+          - robot/right_finger2_joint4_actuator
+          - robot/right_finger3_joint1_actuator
+          - robot/right_finger3_joint2_actuator
+          - robot/right_finger3_joint3_actuator
+          - robot/right_finger3_joint4_actuator
+          - robot/right_finger4_joint1_actuator
+          - robot/right_finger4_joint2_actuator
+          - robot/right_finger4_joint3_actuator
+          - robot/right_finger4_joint4_actuator
+          - robot/right_finger5_joint1_actuator
+          - robot/right_finger5_joint2_actuator
+          - robot/right_finger5_joint3_actuator
+          - robot/right_finger5_joint4_actuator
+        # The fingertip sites on these links are shared by policy and reward.
+        body_names: [robot/right_finger1_link4, robot/right_finger3_link4]
+    # Two staggered shells plus the centre: the 158-node ball the EnJade
+    # prepared scene used, Delaunay-tetrahedralized.
+    deformable_meshes:
+      - _target_: unilab.assets.deformables.delaunay_ball
+        name: ball
+        radius: 0.032
+        outer_rings: 41
+        inner_rings: 11
+        inner_radius_ratio: 0.56
+        flex_radius: 0.0005
+        position: [0.103, 0.002, 0.0325]
+        youngs_modulus: 100000.0
+        poisson_ratio: 0.3
+        density: 300.0
+  sim_dt: 0.005
+  ctrl_dt: 0.025
+  max_episode_seconds: 2.45
+  scale_rewards_by_dt: false
+  observations:
+    policy:
+      terms:
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        last_action:
+          func: unilab.envs.mdp.last_action
+          params: {action_name: joints}
+        object:
+          func: unilab.envs.mdp.builtin_sensor
+          # Backend-neutral derived sensor: 12-value nodal summary of the mesh.
+          params: {sensor_name: "deformable:${env.scene.deformable_meshes.0.name}", entity_name: "${env.scene.primary_entity}"}
+        first:
+          func: unilab.envs.mdp.builtin_sensor
+          params: {sensor_name: robot/right_finger1_tip, entity_name: "${env.scene.primary_entity}"}
+        second:
+          func: unilab.envs.mdp.builtin_sensor
+          params: {sensor_name: robot/right_finger3_tip, entity_name: "${env.scene.primary_entity}"}
+  actions:
+    joints:
+      _target_: unilab.tasks.manipulation.deformable_grasp.GraspActionCfg
+      entity_name: "${env.scene.primary_entity}"
+      actuator_names: [".*"]
+      use_default_offset: true
+      max_increment: 0.025
+      scale: {"robot/right_finger.*": 1.25, "robot/lift": 0.12}
+      clip:
+        "robot/lift": [-0.03, 0.15]
+        "robot/right_finger1_joint1": [0.048, 1.60]
+        "robot/right_finger1_joint2": [-0.13, 0.93]
+        "robot/right_finger[2-5]_joint1": [-0.15, 1.5]
+        "robot/right_finger[2-5]_joint2": [-0.35, 0.35]
+        "robot/right_finger.*_joint[34]": [-0.45, 1.5]
+  events:
+    reset_scene:
+      func: unilab.envs.mdp.reset_scene_to_default
+      mode: reset
+  terminations:
+    time_out:
+      func: unilab.envs.mdp.time_out
+      time_out: true
+  metrics:
+    success:
+      func: unilab.tasks.manipulation.deformable_grasp.grasp_success
+      reduce: last
+      params: {reward_name: grasp}
+
+reward:
+  grasp:
+    func: unilab.tasks.manipulation.deformable_grasp.GraspReward
+    weight: 1.0
+    params:
+      entity_name: "${env.scene.primary_entity}"
+      radius: ${env.scene.deformable_meshes.0.radius}
+      height: 0.04
+      sensor_names:
+        - ${env.observations.policy.terms.object.params.sensor_name}
+        - ${env.observations.policy.terms.first.params.sensor_name}
+        - ${env.observations.policy.terms.second.params.sensor_name}
+  action_rate:
+    func: unilab.envs.mdp.action_rate_l2
+    weight: -0.002

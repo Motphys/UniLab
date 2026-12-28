@@ -16,6 +16,8 @@ _TASK_REGISTRY_MODULES = (
     "unilab.tasks.locomotion.go2",
     "unilab.tasks.locomotion.g1",
     "unilab.tasks.manipulation.franka",
+    "unilab.tasks.manipulation.wuji",
+    "unilab.tasks.manipulation.soft_gripper",
     "unilab.tasks.motion_tracking.g1",
 )
 
@@ -32,6 +34,7 @@ _PRODUCTION_NUMPY_IMPORT_ALLOWLIST = {
     "src/unilab/base/torch_env.py",
     "src/unilab/base/variants.py",
     # Cold asset/materialization leaves.
+    "src/unilab/assets/deformables.py",
     "src/unilab/terrains/heightfield_terrains.py",
     "src/unilab/terrains/heightfield_utils.py",
     # Serialization and external interop.

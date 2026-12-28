@@ -14,6 +14,7 @@ from unilab.base.process_device import (
     apply_backend_env_device_override,
     apply_collector_tensor_device_override,
     configure_backend_process_device,
+    resolve_backend_env_device_id,
     resolve_backend_process_device,
 )
 from unilab.rl.runtime.distributed.context import visible_cuda_entries
@@ -42,6 +43,20 @@ class _FakeWarp:
         return self.selected
 
 
+def test_enjade_binds_only_the_first_visible_cuda_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    selected: list[int] = []
+    monkeypatch.setattr(torch.cuda, "set_device", selected.append)
+    for device in ("cuda", "cuda:0"):
+        assert resolve_backend_process_device("enjade", device) == device
+        assert process_device.bind_backend_process_device("enjade", device) == "cuda:0"
+    for device in ("cpu", "cuda:1"):
+        with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES"):
+            resolve_backend_process_device("enjade", device)
+        with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES"):
+            process_device.bind_backend_process_device("enjade", device)
+    assert selected == [0, 0]
+
+
 def test_mjwarp_process_device_follows_rank_learner_device(monkeypatch: pytest.MonkeyPatch) -> None:
     warp = _FakeWarp()
     monkeypatch.setattr(
@@ -54,12 +69,77 @@ def test_mjwarp_process_device_follows_rank_learner_device(monkeypatch: pytest.M
     assert warp.set_calls == ["cuda:3"]
 
 
+def test_newton_process_device_follows_rank_learner_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    newton_runtime = pytest.importorskip("unisim.backend.newton.runtime")
+    warp = _FakeWarp()
+    monkeypatch.setattr(
+        newton_runtime,
+        "load_newton_dependencies",
+        lambda: SimpleNamespace(warp=warp),
+    )
+
+    assert configure_backend_process_device("newton", "cuda:3") == "cuda:3"
+    assert warp.set_calls == ["cuda:3"]
+
+
+def test_libuipc_process_device_follows_rank_learner_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    selected: list[int] = []
+    monkeypatch.setattr(torch.cuda, "set_device", selected.append)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 4)
+    assert configure_backend_process_device("libuipc", "cuda:3") == "cuda:3"
+    with pytest.raises(ValueError, match="available CUDA process device"):
+        configure_backend_process_device("libuipc", "cuda:4")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3")
+    assert resolve_backend_env_device_id("libuipc", learner_device="cuda:0") == 0
+    assert selected == [3]
+
+
+@pytest.mark.usefixtures("cuda_host_bridge")
+def test_cuda_only_host_bridge_auto_rejects_cpu_carrier() -> None:
+    for device in ("cpu", "mps"):
+        with pytest.raises(ValueError, match="not supported"):
+            apply_collector_tensor_device_override(
+                {}, "libuipc", collector_tensor_device="auto", learner_device=device
+            )
+    routed = apply_collector_tensor_device_override(
+        {}, "libuipc", collector_tensor_device="auto", learner_device="cuda:3"
+    )
+    assert routed["collector_tensor_device"] == "cuda:3"
+
+
+@pytest.mark.usefixtures("cuda_host_bridge")
+def test_libuipc_device_io_uses_native_placement(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unilab.training.tensor_runtime import resolve_recorded_collector_tensor_device
+
+    env = {"libuipc_device_io": True, "collector_tensor_device": "cuda:0"}
+    assert apply_collector_tensor_device_override(
+        env, "libuipc", collector_tensor_device="auto", learner_device="cuda:3"
+    ) == {"libuipc_device_io": True}
+    assert env["collector_tensor_device"] == "cuda:0"
+    assert not process_device.is_host_bridge_backend("libuipc", env)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert resolve_recorded_collector_tensor_device("libuipc", env) is None
+    bridge_env = {"collector_tensor_device": "cuda:0"}
+    with pytest.raises(ValueError, match="requires CUDA"):
+        resolve_recorded_collector_tensor_device("libuipc", bridge_env)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    assert resolve_recorded_collector_tensor_device("libuipc", bridge_env) == "cuda:0"
+    with pytest.raises(ValueError, match="requires training.collector_tensor_device=auto"):
+        apply_collector_tensor_device_override(
+            env, "libuipc", collector_tensor_device="cpu", learner_device="cuda:3"
+        )
+
+
 @pytest.mark.parametrize("backend_type", ["mujoco", "motrix"])
 def test_host_or_backend_owned_devices_do_not_receive_runner_binding(backend_type: str) -> None:
     assert resolve_backend_process_device(backend_type, "cuda:2") is None
 
 
-@pytest.mark.parametrize("backend_type", ["mjwarp", "mtxwarp"])
+@pytest.mark.parametrize("backend_type", ["mjwarp", "mtxwarp", "newton", "isaacsim", "libuipc"])
 @pytest.mark.parametrize("device", [None, "cpu", "mps", "xpu:1"])
 def test_bound_process_device_fails_closed_without_cuda(
     backend_type: str, device: str | None

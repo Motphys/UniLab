@@ -7,9 +7,9 @@
 
 具体 adapter 及其公共契约位于 `unisim-core`。UniLab 的
 `create_backend(...)` 解析托管资产并转换 owner 选项，然后把构造委派给
-`unisim.create_backend(...)`。任务注册和顶层 CLI 接受的后端名称分别在
-`_SUPPORTED_SIM_BACKENDS`（`src/unilab/base/registry.py`）与
-`SUPPORTED_SIMS`（`src/unilab/cli.py`）中声明。
+`unisim.create_backend(...)`。任务注册、工厂、支持矩阵和顶层 CLI 共用
+`src/unilab/base/backend_names.py` 中的 `SUPPORTED_SIMS`。只有列入
+`DEFAULT_BACKEND_ORDER` 的适配器会参与后端自动选择。
 
 因此，新增后端会跨越上游 adapter 契约以及 UniLab 的 registry、config、依赖和
 设备路由 owner，而不只是新增一个任务包。

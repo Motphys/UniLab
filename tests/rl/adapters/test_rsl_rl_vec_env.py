@@ -48,6 +48,19 @@ class _CpuEnv:
         pass
 
 
+def test_simulation_error_reaches_policy_as_integer_diagnostics(policy_device):
+    env = _CpuEnv()
+    env.state.info = {
+        "simulation_error": torch.tensor([32, 0], dtype=torch.int32),
+        "failed_frame": torch.tensor([111, 0], dtype=torch.int32),
+    }
+    wrapped = RslRlVecEnvAdapter(env, device=policy_device)
+    _, _, _, info = wrapped.step(torch.zeros((2, 1), device=policy_device))
+    for key, value in env.state.info.items():
+        assert info[key].device.type == policy_device
+        torch.testing.assert_close(info[key].cpu(), value)
+
+
 def test_float64_cpu_observations_and_rewards_reach_policy_device(policy_device):
     env = _CpuEnv()
     wrapped = RslRlVecEnvAdapter(env, device=policy_device)

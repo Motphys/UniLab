@@ -1,0 +1,14 @@
+# @package _global_
+defaults:
+  - /task/soft_gripper_lift/base
+  - _self_
+
+training:
+  task_name: SoftGripperLift
+  sim_backend: newton
+  device: cuda:0
+  no_play: true
+
+env:
+  newton_device: cuda:0
+  newton_use_cuda_graph: false

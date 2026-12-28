@@ -11,27 +11,21 @@ from omegaconf import OmegaConf
 from unisim.capabilities.inventory import TensorPlatformProfile, get_tensor_platform_profiles
 
 from unilab.base import registry
+from unilab.base.backend_names import SUPPORTED_SIMS
 from unilab.base.process_device import unilab_backend_name, unisim_adapter_name
 from unilab.base.registry import ensure_registries
 
 BEGIN_MARKER = "<!-- BEGIN GENERATED SUPPORT MATRIX -->"
 END_MARKER = "<!-- END GENERATED SUPPORT MATRIX -->"
-# UniSim owns the reviewed tensor adapter inventory. UniLab supports the four
-# core MuJoCo/Motrix backends (`mujoco`, `mjwarp`, `motrix`, `mtxwarp`) and
+# UniSim owns the reviewed tensor adapter inventory. UniLab
 # exposes UniSim's ``motrix_gpu`` adapter under the name ``mtxwarp`` (rename
 # tracked at unilabsim/unisim#578), so inventory keys are translated at the
 # matrix boundary.
 _ALL_BACKENDS: tuple[str, ...] = tuple(get_tensor_platform_profiles())
-_SUPPORTED_UNILAB_BACKENDS = {
-    "mujoco",
-    "mjwarp",
-    "motrix",
-    "mtxwarp",
-}
 BACKENDS: tuple[str, ...] = tuple(
     unilab_backend_name(backend)
     for backend in _ALL_BACKENDS
-    if unilab_backend_name(backend) in _SUPPORTED_UNILAB_BACKENDS
+    if unilab_backend_name(backend) in SUPPORTED_SIMS
 )
 SHELVED_BACKENDS = frozenset(_ALL_BACKENDS) - frozenset(
     unisim_adapter_name(backend) for backend in BACKENDS
@@ -54,6 +48,8 @@ _TASK_ORDER = {
     "franka_pick_cube_state": 3,
     "franka_pick_cube_vision": 4,
     "franka_pick_cube_vision_privileged_critic": 5,
+    "franka_grasp_cloth": 6,
+    "wuji_grasp_ball": 7,
 }
 _TASK_LABELS = {
     "go2_joystick_flat": "Go2 joystick",
@@ -62,6 +58,8 @@ _TASK_LABELS = {
     "franka_pick_cube_state": "Franka pick cube (state)",
     "franka_pick_cube_vision": "Franka pick cube (vision)",
     "franka_pick_cube_vision_privileged_critic": "Franka pick cube (vision, privileged critic)",
+    "franka_grasp_cloth": "Franka grasp cloth",
+    "wuji_grasp_ball": "WujiHand grasp ball",
 }
 
 
@@ -106,6 +104,7 @@ class SupportRow:
     task_slug: str
     task_label: str
     cells: dict[str, SupportCell]
+    requires_fem: bool = False
 
 
 ENTRYPOINT_SPECS: tuple[EntrypointSpec, ...] = (
@@ -225,6 +224,8 @@ def _is_tested(spec: EntrypointSpec, task_slug: str, backend: str, root: Path) -
             spec.entrypoint_id,
             task_slug,
         ) in _MAINTAINER_VALIDATED_MJWARP_ENTRYPOINT_TASKS
+    if backend in {"newton", "isaacsim", "enjade", "libuipc"}:
+        return False
     return spec.generic_tested
 
 
@@ -282,8 +283,13 @@ def build_support_rows(root: Path | None = None) -> list[SupportRow]:
                 )
                 for backend in BACKENDS
             }
+            base = resolved_root / spec.config_dir / task_slug / "base.yaml"
+            requires_fem = base.is_file() and bool(
+                OmegaConf.select(OmegaConf.load(base), "env.scene.deformable_meshes")
+            )
             rows.append(
                 SupportRow(
+                    requires_fem=requires_fem,
                     entrypoint_label=spec.label,
                     task_slug=task_slug,
                     task_label=_task_label(task_slug),
@@ -318,11 +324,18 @@ def _backend_label(backend: str) -> str:
         "mjwarp": "mjwarp",
         "motrix": "Motrix",
         "mtxwarp": "Motrix Warp",
+        "isaacsim": "IsaacSim",
+        "newton": "Newton",
+        "enjade": "EnJade",
+        "libuipc": "libuipc",
     }[backend]
 
 
 def render_support_matrix(root: Path | None = None, language: str = "zh") -> str:
     resolved_root = repo_root(root)
+    # The checked-in matrix describes the registry lock, even when a developer
+    # has installed a paired FEM checkout. Keep runtime discovery unchanged.
+    published = tuple(b for b in BACKENDS if b not in {"enjade", "libuipc"})
     if language not in {"zh", "en"}:
         raise ValueError(f"Unsupported support-matrix language: {language!r}")
     profiles = get_tensor_platform_profiles()
@@ -375,7 +388,7 @@ def render_support_matrix(root: Path | None = None, language: str = "zh") -> str
             "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
 
-    for backend in BACKENDS:
+    for backend in published:
         profile = profiles[unisim_adapter_name(backend)]
         lines.append(
             f"| `{backend}` | {platform_display(profile, language)} | "
@@ -410,15 +423,19 @@ def render_support_matrix(root: Path | None = None, language: str = "zh") -> str
             "",
             "### Entrypoint x Task Owner",
             "",
-            f"| Entrypoint | Task owner | {' | '.join(_backend_label(b) for b in BACKENDS)} |",
-            f"|------------|------------|{'---|' * len(BACKENDS)}",
+            f"| Entrypoint | Task owner | {' | '.join(_backend_label(b) for b in published)} |",
+            f"|------------|------------|{'---|' * len(published)}",
         ]
     )
 
     for row in build_support_rows(resolved_root):
+        if row.requires_fem or not any(
+            row.cells[b].level >= EvidenceLevel.CONFIGURED for b in published
+        ):
+            continue
         lines.append(
             f"| {row.entrypoint_label} | `{row.task_slug}` ({row.task_label}) | "
-            + " | ".join(row.cells[backend].level.label for backend in BACKENDS)
+            + " | ".join(row.cells[backend].level.label for backend in published)
             + " |"
         )
 

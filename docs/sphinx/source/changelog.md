@@ -13,6 +13,52 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased / 未发布
+
+### Added / 新增
+
+- Franka and Wuji share each grasp score with the success metric. A recovered
+  simulation failure reports zero terminal success and excludes the restored
+  state from episode reductions. Both tasks and CUDA diagnostics use the
+  configured MJCF and FEM assets directly.
+  Franka 和 Wuji 复用抓取评分计算成功指标。仿真出错并恢复时，终帧成功值记零，
+  恢复后的状态不参与回合统计。任务和 CUDA 诊断直接使用配置中的 MJCF 和 FEM 资产。
+
+- The FEM task scenes now follow the existing Franka MJCF interaction pattern. `FrankaGraspCloth` uses `franka_fem.xml`, programmatic `cloth_grid` `DeformableMesh` construction, framepos fingertip sites and the same base YAML on EnJade, Newton, libuipc and Isaac Sim owners. `WujiGraspBall` vendors the MIT Wuji Hand MJCF with a home keyframe and fingertip sensors, mounts it through UniSim's new `root_mode="prismatic"` rail contract, and generates the 158-node/517-tet ball as a `DeformableMesh`.
+  FEM 任务场景现在遵循已有的 Franka MJCF 交互模式。`FrankaGraspCloth` 使用
+  `franka_fem.xml`、程序化 `cloth_grid` `DeformableMesh`、framepos 指尖 site，
+  并在 EnJade、Newton、libuipc 和 Isaac Sim owner 中复用同一 base YAML。
+  `WujiGraspBall` 为 MIT Wuji Hand MJCF 添加初始关键帧和指尖传感器，通过 UniSim 新增的
+  `root_mode="prismatic"` 滑轨契约挂载，并将 158 节点 / 517 四面体球生成为 `DeformableMesh`。
+
+- Added headless EnJade PPO for G1 walking and Franka cloth grasping with the matching UniSim development build.
+  配套使用 UniSim 开发版时，可通过 EnJade 进行 G1 行走和 Franka 抓布的无渲染 PPO 训练。
+- Added the `SoftGripperLift` PPO task for tetrahedral FEM meshes on Newton,
+  Isaac Sim and libuipc. The released UniSim 2.13.0 package lacks this contract.
+  新增基于四面体有限元网格的 `SoftGripperLift` PPO 任务，支持 Newton、Isaac Sim 和
+  libuipc。已发布的 UniSim 2.13.0 尚未提供该契约。
+
+### Changed / 变更
+
+- `FrankaGraspCloth` and `WujiGraspBall` now read the cloth and ball through
+  the backend-neutral `deformable:<mesh>` and `vertex:<mesh>:<i>` derived named
+  sensors served by every coupled UniSim adapter, so the deformable observation
+  path no longer depends on EnJade-private sensor kinds. Only the fingertip
+  offsets still use EnJade link sensors.
+  `FrankaGraspCloth` 和 `WujiGraspBall` 改为通过所有 UniSim 刚柔耦合适配器提供的
+  `deformable:<mesh>` / `vertex:<mesh>:<i>` 派生命名传感器读取布料和球，
+  软体观测路径不再依赖 EnJade 私有传感器类型；仅指尖偏移仍使用 EnJade 连杆传感器。
+
+- EnJade training now terminates only the affected rows on recoverable simulation
+  errors. These rows receive zero reward and report `simulation_error` and
+  `failed_frame` in step info. Fatal errors still stop the run.
+  EnJade 训练遇到可恢复的仿真错误时，仅终止出错环境并将该步奖励置零。
+  步进信息保留错误码和失败帧。不可恢复的错误仍会中断训练。
+
+- PPO can launch one worker per visible CUDA device and bind each worker before
+  backend initialization.
+  PPO 可为每个可见 CUDA 设备启动一个进程，并在后端初始化前绑定设备。
+
 ## 1.8.1 (2026-12-26)
 
 ### Added / 新增

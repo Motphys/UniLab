@@ -1,0 +1,16 @@
+# @package _global_
+defaults:
+  - /task/soft_gripper_lift/base
+  - _self_
+
+training:
+  task_name: SoftGripperLift
+  sim_backend: isaacsim
+  device: cuda:0
+  no_play: true
+
+env:
+  isaacsim_device_id: 0
+  isaacsim_tensor_cuda_ipc: true
+  isaacsim_env_spacing: 3.0
+  isaacsim_worker_timeout_s: 900.0

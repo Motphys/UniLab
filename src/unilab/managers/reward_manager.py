@@ -183,7 +183,8 @@ class RewardManager(ManagerBase):
             term_cfg.func.reset(ids)
         return {}
 
-    def compute(self, dt: float) -> torch.Tensor:
+    def compute(self, dt: float, *, simulation_failure: torch.Tensor | None = None) -> torch.Tensor:
+        """Aggregate terms, excluding rejected physics rows before finite validation."""
         timing = getattr(self, "last_step_timing_ms", None)
         if timing is None:
             timing = {}
@@ -278,6 +279,11 @@ class RewardManager(ManagerBase):
                 self._step_reward[:, target_idx] = step_value
             aggregation_ms += time.perf_counter() - aggregation_started
         finite_started = time.perf_counter()
+        if simulation_failure is not None:
+            # A recovered state is not part of the transition. Mask both ordinary
+            # and packed contributions without modifying borrowed term inputs.
+            self._reward_buf.masked_fill_(simulation_failure, 0.0)
+            self._step_reward.masked_fill_(simulation_failure[:, None], 0.0)
         finite_value = self._finite_value_scratch
         torch.sub(self._reward_buf, self._reward_buf, out=finite_value)
         finite = self._finite_scratch

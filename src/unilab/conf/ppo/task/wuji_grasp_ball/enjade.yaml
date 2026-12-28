@@ -1,0 +1,16 @@
+# @package _global_
+defaults:
+  - /task/wuji_grasp_ball/base
+  - _self_
+
+training:
+  task_name: WujiGraspBall
+  sim_backend: enjade
+  device: cuda:0
+  no_play: true
+
+env:
+  enjade_analytic: true
+  enjade_self_collision: false
+  # EnJade does not include reflected motor inertia.
+  enjade_ignore_armature: true

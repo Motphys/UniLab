@@ -13,16 +13,11 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Sequence
 
+from unilab.base.backend_names import SUPPORTED_SIMS
 from unilab.demo import run_demo
 from unilab.interruption import run_process_with_graceful_interrupt
 
 SUPPORTED_ALGOS = ("ppo", "appo", "sac", "flashsac")
-SUPPORTED_SIMS = (
-    "mujoco",
-    "mjwarp",
-    "motrix",
-    "mtxwarp",
-)
 SUPPORTED_RENDER_MODES = ("auto", "interactive", "record", "viser", "none")
 SUPPORTED_LIVE_RENDER_MODES = ("none", "viser")
 OFFPOLICY_ALGOS = {"sac", "flashsac"}
@@ -119,6 +114,24 @@ def _check_runtime_requirements(algo: str, sim: str) -> None:
             f"({', '.join(SUPPORTED_SIMS)}). Re-enabling it requires new UniSim "
             "capability, parity, and support-matrix evidence; see issue #1811."
         )
+    if sim in {"newton", "isaacsim"} and algo != "ppo":
+        raise SystemExit(f"sim={sim} is temporarily outside the {algo} runtime. Use PPO.")
+    if sim == "newton" and find_spec("newton") is None:
+        raise SystemExit("sim=newton requires the Newton SDK and the paired FEM adapter.")
+    if sim == "enjade":
+        if find_spec("unisim.backend.enjade") is None or find_spec("enjade") is None:
+            raise SystemExit(
+                "sim=enjade requires the EnJade-enabled UniSim adapter and the EnJade CUDA SDK. "
+                "See docs/enjade.md for the training setup."
+            )
+    if sim == "libuipc":
+        from unisim.capabilities.inventory import get_tensor_platform_profiles
+
+        if "libuipc" not in get_tensor_platform_profiles() or find_spec("uipc") is None:
+            raise SystemExit(
+                "sim=libuipc requires the coupled UniSim adapter and the optional CUDA-enabled "
+                "pyuipc SDK in the UniLab Python environment."
+            )
     # The MuJoCo physics backend (unisim.backend.mujoco.backend) needs the
     # mjbatch native batch engine, so gate on `mjbatch` here.
     if sim == "mujoco" and (find_spec("mujoco") is None or find_spec("mjbatch") is None):
@@ -371,6 +384,10 @@ def build_command(
     else:
         normalized_live_mode = "none"
     live_viser_requested = normalized_live_mode == "viser"
+    if sim == "enjade" and (
+        normalized_live_mode != "none" or selected_mode not in {None, "auto", "none"}
+    ):
+        raise SystemExit("EnJade supports headless training and eval only. Use --render-mode none.")
     if (viser_mode_requested or live_viser_requested) and sim in VISER_UNSUPPORTED_SIMS:
         raise SystemExit(
             f"render mode 'viser' renders through the physics-state playback contract, "

@@ -10,7 +10,7 @@ from typing import Any
 import torch
 from tensordict import TensorDict
 
-from unilab.base.contracts.env import get_obs_image_spec
+from unilab.base.contracts.env import SIMULATION_ERROR_FIELDS, get_obs_image_spec
 from unilab.base.contracts.observations import ImageTermLayout, image_from_flat
 
 
@@ -273,6 +273,9 @@ class RslRlVecEnvAdapter:
 
         if "log" in state.info:
             infos["log"] = state.info["log"]
+        for key in SIMULATION_ERROR_FIELDS:
+            if key in state.info:
+                infos[key] = _to_policy_tensor(state.info[key], self.device)
 
         return self._obs_to_tensordict(state.obs), rewards, dones, infos
 

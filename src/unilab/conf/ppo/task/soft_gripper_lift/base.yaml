@@ -1,0 +1,84 @@
+# @package _global_
+
+algo:
+  num_envs: 2
+  num_steps_per_env: 8
+  max_iterations: 100
+  save_interval: 20
+  obs_groups:
+    actor: [actor]
+    critic: [actor]
+  actor:
+    hidden_dims: [64, 64]
+    obs_normalization: true
+  critic:
+    hidden_dims: [64, 64]
+    obs_normalization: true
+  algorithm:
+    num_learning_epochs: 2
+    num_mini_batches: 2
+
+env:
+  scene:
+    primary_entity: robot
+    entity_assets:
+      - name: robot
+        source: {model_file: src/unilab/assets/scenes/soft_gripper.xml}
+        root_mode: fixed
+      - name: floor
+        source: {model_file: src/unilab/assets/scenes/soft_gripper_floor.xml}
+        kind: rigid
+        root_mode: fixed
+    entities:
+      robot:
+        physical_entity: robot
+        root_body_name: robot/mount
+        joint_names: [robot/lift, robot/left_slide, robot/right_slide]
+        actuator_names: [robot/lift, robot/left, robot/right]
+    deformable_meshes:
+      - name: object
+        vertices: [[-0.03, -0.03, 0.01], [0.03, -0.03, 0.01], [0.0, 0.03, 0.01], [0.0, 0.0, 0.07]]
+        elements: [[0, 1, 2, 3]]
+        youngs_modulus: 10000.0
+        poisson_ratio: 0.3
+        density: 500.0
+  sim_dt: 0.005
+  ctrl_dt: 0.02
+  max_episode_seconds: 2.0
+  observations:
+    policy:
+      terms:
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        nodes:
+          func: unilab.tasks.manipulation.soft_gripper.node_state
+          tensor_deformable_names: ["${..params.mesh_name}"]
+          params: {mesh_name: "${env.scene.deformable_meshes.0.name}"}
+  actions:
+    joints:
+      _target_: unilab.envs.mdp.JointPositionActionCfg
+      entity_name: robot
+      actuator_names: [".*"]
+      use_default_offset: false
+      scale: {robot/lift: 0.15, robot/left_slide: 0.055, robot/right_slide: 0.055}
+      clip: {robot/lift: [0.0, 0.15], robot/left_slide: [0.0, 0.055], robot/right_slide: [0.0, 0.055]}
+  events:
+    reset_scene:
+      func: unilab.envs.mdp.reset_scene_to_default
+      mode: reset
+  terminations:
+    time_out:
+      func: unilab.envs.mdp.time_out
+      time_out: true
+
+reward:
+  lift:
+    func: unilab.tasks.manipulation.soft_gripper.lift_reward
+    weight: 1.0
+    tensor_deformable_names: ["${..params.mesh_name}"]
+    params: {mesh_name: "${env.scene.deformable_meshes.0.name}", target_height: 0.10}
+  action_rate:
+    func: unilab.envs.mdp.action_rate_l2
+    weight: -0.001

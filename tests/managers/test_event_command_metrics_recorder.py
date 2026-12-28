@@ -362,6 +362,40 @@ def test_command_reset_refresh_does_not_validate_full_command_or_metrics(
     assert bool(torch.isnan(command.metrics["error"][1]))
 
 
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("substep", [False, True])
+def test_recovered_rows_do_not_contribute_reset_state_to_metrics(
+    fake_env: FakeEnv, deferred: bool, substep: bool
+) -> None:
+    setattr(fake_env, "defer_finite_validation", deferred)
+    setattr(fake_env, "step_counter", 1)
+    manager = MetricsManager(
+        {
+            mode: MetricsTermCfg(func=lambda env: env.value, reduce=mode, per_substep=substep)
+            for mode in ("mean", "max", "sum", "last")
+        },
+        fake_env,
+    )
+    fake_env.value = torch.tensor([-3.0, 2.0, 1.0, 1.0])
+    manager.compute_substep()
+    manager.compute()
+    manager.reset(torch.tensor([2]))
+    manager.publish_pending_reset_metrics()
+    fake_env.value = torch.tensor([float("nan"), 4.0, 100.0, 1.0])
+    failed = torch.tensor([True, False, True, False])
+    manager.compute_substep(simulation_failure=failed)
+    manager.compute(simulation_failure=failed)
+    assert manager.step_values("last").tolist() == [0.0, 4.0, 0.0, 1.0]
+    assert manager.poll_finite_validation()
+    extras = manager.reset(torch.tensor([0, 1, 2]))
+    if deferred:
+        extras = manager.publish_pending_reset_metrics()
+    assert extras["Episode_Metrics/mean"] == pytest.approx(0.0)
+    assert extras["Episode_Metrics/sum"] == pytest.approx(1.0)
+    assert extras["Episode_Metrics/max"] == pytest.approx(1 / 3)
+    assert extras["Episode_Metrics/last"] == pytest.approx(4 / 3)
+
+
 def test_metrics_reductions_substeps_reset_and_finite_failure(fake_env: FakeEnv) -> None:
     manager = MetricsManager(
         {

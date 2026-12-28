@@ -17,6 +17,8 @@ Languages: English | [简体中文](docs/sphinx/source/zh_CN/4-developer_guide/4
 
 ## Development Rules
 
+Soft-body training currently supports finite element meshes (FEM) only. The locked `unisim-core` 2.13.0 lacks the FEM contract and EnJade adapter. For development, use the matching UniSim checkout with FEM support. After environment setup, run `uv pip install --no-deps -e ../unisim` and use `uv run --no-sync` for paired tests. Run `uv sync --extra mujoco` to restore the published packages.
+
 - Always use `uv run`; do not invoke `python` outside `uv run`
 - Run `make check` before code-related commits
 - Keep backup files, temporary exports, and legacy compatibility copies out of the source tree; do not commit artifacts such as `*.bak`, `*.tmp`, `*.old`, `*.orig`, or editor backup files ending in `~`

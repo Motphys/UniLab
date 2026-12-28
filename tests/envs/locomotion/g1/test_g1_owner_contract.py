@@ -558,6 +558,7 @@ def test_g1_walk_registries_are_manager_only() -> None:
         "available_backends": [
             "mujoco",
             "mjwarp",
+            "enjade",
             "genesis",
             "newton",
             "motrix",
@@ -570,6 +571,16 @@ def test_g1_walk_registries_are_manager_only() -> None:
 @pytest.mark.parametrize(
     ("config_group", "overrides", "task_name", "backend", "num_dof", "obs_dim", "critic_dim"),
     (
+        pytest.param(
+            "ppo",
+            ("task=g1_walk_flat/enjade",),
+            "G1WalkFlat",
+            "enjade",
+            29,
+            98,
+            101,
+            id="ppo-enjade",
+        ),
         pytest.param(
             "ppo",
             ("task=g1_walk_flat/mujoco",),
@@ -643,6 +654,10 @@ def test_g1_registry_executes_real_manager_runtime(
     critic_dim: int,
 ) -> None:
     registry.ensure_registries()
+    if backend == "enjade":
+        pytest.importorskip("enjade")
+        if not torch.cuda.is_available() or not (ROOT_DIR / "cache/enjade/g1.npz").exists():
+            pytest.skip("EnJade requires CUDA and the prepared G1 model")
     if backend in {"isaacgym", "isaacsim"}:
         module = __import__(
             f"unisim.backend.{backend}.dependencies",

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
+from hydra.utils import instantiate
 from unisim.dr.types import FixedVariantLayout, FixedVariantPlan, ModelSourceDescriptor
 from unisim.scene import (
     SceneCfg as _UniSimSceneCfg,
@@ -22,6 +23,26 @@ from unilab.base.entity import EntityCfg, NamesCfg
 
 if TYPE_CHECKING:
     from unisim.perception.descriptors import SiteFrameDescription
+
+
+_Mesh = TypeVar("_Mesh")
+
+
+def _materialize_mesh(raw: object, mesh_type: type[_Mesh]) -> _Mesh:
+    """Resolve a mesh record or Hydra generator against the installed FEM type."""
+    if isinstance(raw, mesh_type):
+        return raw
+    if not isinstance(raw, Mapping):
+        raise TypeError("deformable_meshes entries must be DeformableMesh or mappings")
+    if "_target_" not in raw:
+        return mesh_type(**raw)
+    mesh = instantiate(raw)
+    if not isinstance(mesh, mesh_type):
+        raise TypeError(
+            f"deformable_meshes _target_ {raw['_target_']!r} must return "
+            f"{mesh_type.__name__}, got {type(mesh).__name__}"
+        )
+    return mesh
 
 
 @dataclass
@@ -51,8 +72,37 @@ class SceneCfg(_UniSimSceneCfg):
     primary_entity: str | None = None
     tracked_body_names: tuple[str, ...] | list[str] | None = None
 
+    @classmethod
+    def physical_fields(cls, values: Mapping[str, Any]) -> tuple[str, ...]:
+        """Leave physical records and nested generators for scene materialization."""
+        fields = ("entity_assets", "entity_variant")
+        if "deformable_meshes" not in values:
+            return fields
+        if not hasattr(cls, "deformable_meshes"):
+            cls.require_fem()
+        return (*fields, "deformable_meshes")
+
+    @staticmethod
+    def require_fem() -> type[Any]:
+        """Resolve the optional FEM contract before interpreting a mesh override."""
+        from unisim import scene as scene_api
+
+        mesh_type = getattr(scene_api, "DeformableMesh", None)
+        if not isinstance(mesh_type, type) or not hasattr(_UniSimSceneCfg, "deformable_meshes"):
+            raise RuntimeError(
+                "FEM meshes require a UniSim build with DeformableMesh. "
+                "See docs/deformable.md for the paired installation."
+            )
+        return mesh_type
+
     def materialize_entities(self) -> None:
         """Convert task/Hydra physical records without importing a physics SDK."""
+        records = getattr(self, "deformable_meshes", None)
+        if records is not None:
+            mesh_type = self.require_fem() if records else None
+            self.deformable_meshes = (
+                tuple(_materialize_mesh(raw, mesh_type) for raw in records) if mesh_type else ()
+            )
         physical = []
         for raw in self.entity_assets:
             if isinstance(raw, SceneEntitySpec):
@@ -65,6 +115,14 @@ class SceneCfg(_UniSimSceneCfg):
             if isinstance(source, Mapping):
                 values["source"] = ModelSourceDescriptor(**source)
             state = values.get("initial_state")
+            drive = values.get("root_drive")
+            if isinstance(drive, Mapping):
+                from unisim.scene import entities
+
+                drive_type = getattr(entities, "PrismaticDrive", None)
+                if drive_type is None:
+                    raise RuntimeError("Prismatic mounts require the paired UniSim build")
+                values["root_drive"] = drive_type(**drive)
             if isinstance(state, Mapping):
                 values["initial_state"] = EntityInitialState(
                     **{key: tuple(value) for key, value in state.items()}

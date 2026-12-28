@@ -15,12 +15,10 @@ from unisim.backend.mujoco.xml import materialize_scene_visual_override
 
 from unilab.base.base import RecordGridError
 from unilab.base.config_adapter import EnvConfigAdapter, create_env
-from unilab.base.process_device import (
-    configure_backend_process_device,
-    resolve_backend_env_device_id,
-)
+from unilab.base.process_device import configure_backend_process_device
 from unilab.base.run_control import RunComplete
 from unilab.interruption import graceful_keyboard_interrupt
+from unilab.process_context import visible_cuda_entries
 from unilab.rl import (
     UNILAB_DP_LOG_DIR,
     RslRlVecEnvAdapter,
@@ -36,6 +34,7 @@ from unilab.rl import (
     resolve_rsl_rl_device,
     rsl_rl_single_process_topology,
 )
+from unilab.rl.runtime.distributed.context import selected_visible_entries
 from unilab.rl.runtime.tf32 import apply_tf32_matmul_from_cfg
 from unilab.training import (
     algo_config_dict,
@@ -97,18 +96,27 @@ def _backend_adapter(cfg: DictConfig) -> EnvConfigAdapter:
     )
 
 
-def build_ppo_env_cfg_override(cfg: DictConfig) -> dict[str, Any]:
+def _route_ppo_devices(
+    cfg: DictConfig, base: dict[str, Any], learner_device: str | None
+) -> dict[str, Any]:
+    if learner_device is None:
+        learner_device = resolve_rsl_rl_device(
+            configured_device=OmegaConf.select(cfg, "training.device", default=None),
+            world_size=current_torch_distributed_world_size(),
+            local_rank=current_torch_distributed_local_rank(),
+            default_device=get_default_device(),
+        )
+    return apply_env_device_overrides(cfg, base, learner_device=learner_device)
+
+
+def build_ppo_env_cfg_override(
+    cfg: DictConfig, *, learner_device: str | None = None
+) -> dict[str, Any]:
+    """Route the task to the bound worker device and allocate its CPU partition."""
     base = cast(dict[str, Any], _backend_adapter(cfg).build_task_env_cfg_override())
     rank = current_torch_distributed_rank()
-    local_rank = current_torch_distributed_local_rank()
     world_size = current_torch_distributed_world_size()
-    learner_device = resolve_rsl_rl_device(
-        configured_device=OmegaConf.select(cfg, "training.device", default=None),
-        world_size=world_size,
-        local_rank=local_rank,
-        default_device="cpu",
-    )
-    result = apply_env_device_overrides(cfg, base, learner_device=learner_device)
+    result = _route_ppo_devices(cfg, base, learner_device)
     reject_removed_validation_keys(cfg)
     if world_size > 1:
         explicit = OmegaConf.select(cfg, "training.dp_collector_cpu_ids", default=None)
@@ -122,17 +130,12 @@ def build_ppo_env_cfg_override(cfg: DictConfig) -> dict[str, Any]:
     return result
 
 
-def build_ppo_play_env_cfg_override(cfg: DictConfig) -> dict[str, Any]:
+def build_ppo_play_env_cfg_override(
+    cfg: DictConfig, *, learner_device: str | None = None
+) -> dict[str, Any]:
+    """Route playback to its bound worker device."""
     base = cast(dict[str, Any], _backend_adapter(cfg).build_play_env_cfg_override())
-    local_rank = current_torch_distributed_local_rank()
-    world_size = current_torch_distributed_world_size()
-    learner_device = resolve_rsl_rl_device(
-        configured_device=OmegaConf.select(cfg, "training.device", default=None),
-        world_size=world_size,
-        local_rank=local_rank,
-        default_device="cpu",
-    )
-    return apply_env_device_overrides(cfg, base, learner_device=learner_device)
+    return _route_ppo_devices(cfg, base, learner_device)
 
 
 def validate_ppo_run_completion_topology(
@@ -263,9 +266,7 @@ def play_ppo(cfg: DictConfig, device: str) -> str | None:
     bound_device = configure_backend_process_device(str(cfg.training.sim_backend), device)
     if bound_device is not None:
         device = bound_device
-    play_env_cfg_override = apply_env_device_overrides(
-        cfg, build_ppo_play_env_cfg_override(cfg), learner_device=device
-    )
+    play_env_cfg_override = build_ppo_play_env_cfg_override(cfg, learner_device=device)
     session, _policy_obs_mode, _checkpoint_path = create_rsl_rl_playback_session(
         playback_cfg=playback_cfg,
         env_factory=lambda n: create_env(
@@ -385,6 +386,15 @@ def main(cfg: DictConfig) -> None:
     rank = current_torch_distributed_rank()
     local_rank = current_torch_distributed_local_rank()
     world_size = current_torch_distributed_world_size()
+    entries = visible_cuda_entries()
+    # Only an unranked parent may launch. Rank zero is also a real worker.
+    launch = (
+        world_size == 1
+        and len(entries) > 1
+        and not any(key in os.environ for key in ("LOCAL_RANK", "RANK", "WORLD_SIZE"))
+    )
+    if launch:
+        world_size = len(entries)
     configured_device = OmegaConf.select(cfg, "training.device", default=None)
 
     if rank < 0 or rank >= world_size:
@@ -397,9 +407,7 @@ def main(cfg: DictConfig) -> None:
     validate_ppo_run_completion_topology(cfg, world_size=world_size)
     reject_removed_ppo_resume_keys(cfg)
 
-    if world_size > 1 and os.environ.get("LOCAL_RANK") == "0":
-        # A launcher parent invokes this branch once. World size comes from the
-        # torchrun environment; selected parent visibility has one entry/rank.
+    if launch:
         launch_torchrun_workers(
             world_size=world_size,
             script_path=Path(__file__),
@@ -417,6 +425,17 @@ def main(cfg: DictConfig) -> None:
             "Distributed RSL-RL workers require one shared run directory; set "
             "training.log_dir explicitly or use the launcher"
         )
+
+    if world_size > 1:
+        local_size = int(os.environ.get("LOCAL_WORLD_SIZE", world_size))
+        if not 0 <= local_rank < local_size <= world_size:
+            raise ValueError(f"Invalid LOCAL_RANK={local_rank} for LOCAL_WORLD_SIZE={local_size}")
+        if len(entries) != 1:
+            selected = selected_visible_entries(world_size=local_size)
+            os.environ["CUDA_VISIBLE_DEVICES"] = selected[local_rank]
+        # RSL-RL checks the local ordinal. Global RANK still owns sync and seeds.
+        os.environ["LOCAL_RANK"] = "0"
+        local_rank = 0
 
     ensure_registries()
     apply_rsl_rl_rank_seed(cfg, rank)
@@ -437,9 +456,7 @@ def main(cfg: DictConfig) -> None:
     if bound_device is not None:
         device = bound_device
     print(f"[rank {rank}/{world_size}] Using device: {device}")
-    env_cfg_override = apply_env_device_overrides(
-        cfg, build_ppo_env_cfg_override(cfg), learner_device=device
-    )
+    env_cfg_override = build_ppo_env_cfg_override(cfg, learner_device=device)
     seed_info = apply_configured_training_seed(cfg, torch_runtime=True, cuda=True)
     tf32_matmul_policy = apply_tf32_matmul_from_cfg(cfg, device=device)
     resolved_collector_tensor_device = resolve_recorded_collector_tensor_device(

@@ -83,6 +83,8 @@ and [quick demo guide](https://unilabsim.github.io/UniLab-doc/en/1-getting_start
 
 ## Train and evaluate
 
+FEM training requires a matching UniSim checkout. See [Franka cloth and Wuji ball grasping](docs/deformable.md) and [tetrahedral gripper training](docs/deformable.md). Soft-body support is limited to finite element meshes.
+
 ```bash
 # Train the g1 flat-walking task with MuJoCo and replay it.
 uv run train --algo sac --task g1_walk_flat --sim mujoco

@@ -250,7 +250,7 @@ def test_register_env_invalid_backend_raises():
 
 @pytest.mark.parametrize(
     "backend",
-    ["genesis", "newton", "drake", "superdex", "isaacgym", "isaacsim"],
+    ["genesis", "drake", "superdex", "isaacgym"],
 )
 def test_register_env_rejects_removed_backends(backend):
     """Removed non-priority backends must be rejected at registration."""
@@ -262,13 +262,17 @@ def test_register_env_rejects_removed_backends(backend):
 
 
 def test_default_backend_order_is_tensor_manager_scope():
-    assert registry_mod._SUPPORTED_SIM_BACKENDS == (
+    assert registry_mod.SUPPORTED_SIMS == (
         "mujoco",
         "mjwarp",
         "motrix",
         "mtxwarp",
+        "newton",
+        "enjade",
+        "libuipc",
+        "isaacsim",
     )
-    assert registry_mod._DEFAULT_SIM_BACKEND_ORDER == (
+    assert registry_mod.DEFAULT_BACKEND_ORDER == (
         "mujoco",
         "mjwarp",
         "motrix",

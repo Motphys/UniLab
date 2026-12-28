@@ -146,7 +146,6 @@ def test_manager_env_fails_closed_before_variant_consumption(
         max_episode_seconds=1.0,
         fixed_model_variants=_catalog(),
     )
-    monkeypatch.setattr(manager_based_rl_env, "env_backend_kwargs", lambda _cfg: {})
     monkeypatch.setattr(
         manager_based_rl_env,
         "create_backend",

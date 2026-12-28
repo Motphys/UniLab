@@ -25,9 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_support_matrix_exposes_only_supported_backends() -> None:
     """Retired UniSim adapters stay shelved out of UniLab's generated matrix."""
-    assert SHELVED_BACKENDS == frozenset(
-        {"genesis", "newton", "drake", "superdex", "isaacgym", "isaacsim"}
-    )
+    assert SHELVED_BACKENDS == frozenset({"genesis", "drake", "superdex", "isaacgym"})
     for row in build_support_rows(ROOT):
         assert set(row.cells) == set(BACKENDS)
 
@@ -195,6 +193,22 @@ def test_platform_profiles_keep_host_and_device_boundaries_fail_closed() -> None
         assert profile.data_plane.value == "direct"
         assert profile.torch_devices == ("cuda",)
 
+    for backend in ("isaacgym", "isaacsim"):
+        profile = profiles[backend]
+        assert profile.execution.value == "device_resident"
+        assert profile.process_topology.value == "external_worker"
+        assert profile.data_plane.value == "cuda_ipc"
+        assert profile.torch_devices == ("cuda",)
+        assert "host Python paths are not inherited" in profile.worker_requirement
+
+    if "libuipc" in profiles:
+        libuipc = profiles["libuipc"]
+        assert libuipc.execution.value == "host_bridge"
+        assert libuipc.process_topology.value == "in_process"
+        assert libuipc.data_plane.value == "host_bridge"
+        assert libuipc.torch_devices == ("cuda",)
+        assert libuipc.packed_host_bridge is SupportLevel.EXACT
+
     assert profiles["mujoco"].reset_randomization is SupportLevel.UNKNOWN
     assert profiles["mujoco"].fixed_variants is SupportLevel.UNKNOWN
     assert profiles["motrix"].reset_randomization is SupportLevel.UNKNOWN
@@ -267,9 +281,40 @@ def test_support_matrix_does_not_promote_unvalidated_mjwarp_entries():
 def test_generated_support_matrix_exposes_manager_owner_backends() -> None:
     from scripts.tools import support_matrix
 
+    profiles = get_tensor_platform_profiles()
     assert support_matrix.BACKENDS == (
         "mujoco",
         "motrix",
         "mtxwarp",
         "mjwarp",
+        *(("enjade",) if "enjade" in profiles else ()),
+        "newton",
+        *(("libuipc",) if "libuipc" in profiles else ()),
+        "isaacsim",
     )
+
+
+@pytest.mark.parametrize(
+    ("backend", "tasks"),
+    [
+        ("enjade", {"g1_walk_flat", "franka_grasp_cloth", "soft_gripper_lift", "wuji_grasp_ball"}),
+        ("libuipc", {"soft_gripper_lift", "franka_grasp_cloth", "wuji_grasp_ball"}),
+    ],
+)
+def test_paired_ppo_owners_follow_installed_inventory(backend, tasks) -> None:
+    configs = ROOT / "src/unilab/conf/ppo/task"
+    assert {
+        path.parent.name
+        for path in configs.glob(f"*/{backend}.yaml")
+        if _load_task_owner(path)[1] == backend
+    } == tasks
+    rows = build_support_rows(ROOT)
+    if backend not in get_tensor_platform_profiles():
+        assert all(backend not in row.cells for row in rows)
+        return
+    configured = {
+        (row.entrypoint_label, row.task_slug, row.cells[backend].level)
+        for row in rows
+        if row.cells[backend].level >= EvidenceLevel.CONFIGURED
+    }
+    assert configured == {("PPO (torch)", slug, EvidenceLevel.CONFIGURED) for slug in tasks}

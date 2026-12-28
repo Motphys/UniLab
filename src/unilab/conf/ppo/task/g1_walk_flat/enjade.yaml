@@ -1,0 +1,38 @@
+# @package _global_
+defaults:
+  - /task/g1_walk_flat/base
+  - _self_
+
+training:
+  task_name: G1WalkFlat
+  sim_backend: enjade
+  device: cuda:0
+  no_play: true
+
+algo:
+  num_envs: 16
+  obs_groups:
+    actor: [actor]
+    critic: [critic]
+
+env:
+  scene:
+    # The native model was compiled at the stand keyframe.
+    model_file: cache/enjade/g1.npz
+    default_keyframe_name: null
+  enjade_sensors:
+    torso_gyro: {kind: gyro, link: torso_link, cutoff: 34.9}
+    torso_upvector: {kind: upvector, link: torso_link}
+    pelvis_local_linvel: {kind: velocimeter, link: pelvis, offset: [0.04525, 0, -0.08339]}
+    left_foot_pos: {kind: position, link: left_ankle_roll_link, offset: [0.04, 0, -0.037]}
+    right_foot_pos: {kind: position, link: right_ankle_roll_link, offset: [0.04, 0, -0.037]}
+    left_foot_quat: {kind: quaternion, link: left_ankle_roll_link}
+    right_foot_quat: {kind: quaternion, link: right_ankle_roll_link}
+    left_foot_contact_0: {kind: plane_contact, link: left_ankle_roll_link, primitive: 0}
+    left_foot_contact_1: {kind: plane_contact, link: left_ankle_roll_link, primitive: 1}
+    left_foot_contact_2: {kind: plane_contact, link: left_ankle_roll_link, primitive: 2}
+    left_foot_contact_3: {kind: plane_contact, link: left_ankle_roll_link, primitive: 3}
+    right_foot_contact_0: {kind: plane_contact, link: right_ankle_roll_link, primitive: 0}
+    right_foot_contact_1: {kind: plane_contact, link: right_ankle_roll_link, primitive: 1}
+    right_foot_contact_2: {kind: plane_contact, link: right_ankle_roll_link, primitive: 2}
+    right_foot_contact_3: {kind: plane_contact, link: right_ankle_roll_link, primitive: 3}

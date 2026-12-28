@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - /task/wuji_grasp_ball/base
+  - _self_
+
+training:
+  task_name: WujiGraspBall
+  sim_backend: libuipc
+  device: cuda:0
+  no_play: true
+
+env:
+  libuipc_device_id: 0
+  libuipc_device_io: false
+  # Native libuipc lacks joint armature. Explicitly opt into this approximation.
+  libuipc_ignore_armature: true
+  collector_tensor_device: cuda:0

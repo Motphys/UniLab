@@ -10,6 +10,8 @@
 
 ## Backend 选择规则
 
+下表对应已发布的依赖。配套 UniSim 开发版支持在 Newton、Isaac Sim、libuipc 和 EnJade 上运行 Franka 抓布、Wuji 抓球和 SoftGripper 四面体任务。Genesis 1.3.3 的公开导入接口无法保留声明的拓扑，配套 UniSim 不支持 Genesis FEM。参见 {doc}`../4-developer_guide/4-contributing`。
+
 - 当前 tensor-only Manager runtime 支持 `mujoco`、`mjwarp`、`genesis`、
   `newton`、`motrix`、scoped Drake owner，以及下方显式 external-worker
   Isaac owner。
@@ -82,27 +84,29 @@ uv run scripts/generate_support_matrix.py --write
 | `motrix` | Host bridge / in-process / host bridge | CPU / CUDA | Required only when the learner requests CUDA state/control buffers | Supported: CPU-authoritative physics with optional CUDA Torch buffers | CPU-authoritative host bridge only; no CUDA physics claim | CPU-authoritative host bridge with explicit ROCm Torch buffers (`cuda`) | In-process; no external Python worker | unknown | unknown | 不支持 | 支持 |
 | `mtxwarp` | Device-resident / in-process / direct | CUDA | Required for the entire tensor lifecycle | Supported: Linux x86-64 CUDA only | Unsupported; no CPU, MPS, or ROCm fallback | Unsupported; no CPU, MPS, or ROCm fallback | In-process; no external Python worker | 支持 | 不支持 | 不支持 | 不支持 |
 | `mjwarp` | Device-resident / in-process / direct | CUDA | Required for the entire tensor lifecycle | Supported: Linux CUDA only | Unsupported; no CPU, MPS, or ROCm fallback | Unsupported; no CPU, MPS, or ROCm fallback | In-process; no external Python worker | 不支持 | 不支持 | 不支持 | 不支持 |
+| `newton` | Device-resident / in-process / direct | CUDA | Required for the entire tensor lifecycle | Supported: Linux CUDA only | Unsupported; no CPU, MPS, or ROCm fallback | Unsupported; no CPU, MPS, or ROCm fallback | In-process; no external Python worker | 支持 | 不支持 | 不支持 | 不支持 |
+| `isaacsim` | Device-resident / external worker / cuda ipc | CUDA | Required for the entire tensor lifecycle | Supported: Linux CUDA only | Unsupported; no CPU, MPS, or ROCm fallback | Unsupported; no CPU, MPS, or ROCm fallback | Dedicated external Python 3.11 worker; host Python paths are not inherited | 支持 | 不支持 | 不支持 | 不支持 |
 
 配对契约（issue #2483，ADR-0019）：在非 ROCm 的 Torch 构建上，CUDA learner 下 `training.collector_tensor_device=cpu` 会 fail closed——上表 HOST_BRIDGE 的 `CPU` Torch 设备能力不等于 CUDA learner 可用该配对。CPU 载体对 CPU / torch.mps learner 与 ROCm/HIP 构建仍然合法；归因基线通过 `UNILAB_ALLOW_CUDA_LEARNER_CPU_CARRIER=1` 显式 opt-in。
 
 ### Entrypoint x Task Owner
 
-| Entrypoint | Task owner | MuJoCo | Motrix | Motrix Warp | mjwarp |
-|------------|------------|---|---|---|---|
-| PPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered |
-| PPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Tested |
-| PPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered |
-| PPO (torch) | `franka_pick_cube_state` (Franka pick cube (state)) | - | - | - | Configured |
-| PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | Configured |
-| PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | Configured |
-| APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered |
-| APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered |
-| APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered |
-| SAC (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Tested |
-| SAC (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Configured |
-| FlashSAC (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Registered | Registered | Registered |
-| FlashSAC (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Configured |
-| FlashSAC (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Tested | Tested |
+| Entrypoint | Task owner | MuJoCo | Motrix | Motrix Warp | mjwarp | Newton | IsaacSim |
+|------------|------------|---|---|---|---|---|---|
+| PPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered | - | - |
+| PPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Tested | - | - |
+| PPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered | - | - |
+| PPO (torch) | `franka_pick_cube_state` (Franka pick cube (state)) | - | - | - | Configured | - | - |
+| PPO (torch) | `franka_pick_cube_vision` (Franka pick cube (vision)) | - | - | - | Configured | - | - |
+| PPO (torch) | `franka_pick_cube_vision_privileged_critic` (Franka pick cube (vision, privileged critic)) | - | - | - | Configured | - | - |
+| APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Tested | Registered | Registered | - | - |
+| APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered | - | - |
+| APPO (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Registered | - | - |
+| SAC (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Tested | - | - |
+| SAC (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Registered | Configured | - | - |
+| FlashSAC (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | Registered | Registered | Registered | - | - |
+| FlashSAC (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Tested | Registered | Configured | - | - |
+| FlashSAC (torch) | `g1_motion_tracking` (G1 motion tracking) | Tested | Tested | Tested | Tested | - | - |
 
 ### Source Index
 

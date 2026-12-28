@@ -8,6 +8,7 @@ from .manager_terms import G1WalkManagerBasedEnv, make_g1_walk_env
 registry.register_env_config("G1WalkFlat", ManagerBasedRlEnvCfg)
 registry.register_env("G1WalkFlat", make_g1_walk_env, sim_backend="mujoco")
 registry.register_env("G1WalkFlat", make_g1_walk_env, sim_backend="mjwarp")
+registry.register_env("G1WalkFlat", make_g1_walk_env, sim_backend="enjade")
 registry.register_env("G1WalkFlat", make_g1_walk_env, sim_backend="motrix")
 registry.register_env("G1WalkFlat", make_g1_walk_env, sim_backend="mtxwarp")
 

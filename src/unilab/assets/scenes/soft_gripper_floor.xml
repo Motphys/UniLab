@@ -1,0 +1,7 @@
+<mujoco model="soft_gripper_floor">
+  <worldbody>
+    <body name="floor">
+      <geom name="ground" type="box" size="1 1 0.025" pos="0 0 -0.025" friction="0.8 0.01 0.001"/>
+    </body>
+  </worldbody>
+</mujoco>

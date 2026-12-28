@@ -115,6 +115,7 @@ class ResetStateTransaction:
         self._deferred_mask_require: Callable[[torch.Tensor, str, str], None] | None = None
         self._selected_default_qpos = default_qpos
         self.scene_layout = scene_layout
+        self._packed_scene_reset = False
         if scene_layout is not None and any(
             joint.kind not in ("hinge", "slide")
             for entity in scene_layout.entities
@@ -282,6 +283,9 @@ class ResetStateTransaction:
             raise NotImplementedError(
                 "backend declares packed_reset without SimBackend.bind_packed_reset"
             )
+        self._packed_scene_reset = self.scene_layout is not None and getattr(
+            capabilities, "packed_scene_reset", False
+        )
         self._packed_reset_device = resolved
         self._owner_tensor_write_mask = torch.zeros(
             self._num_envs, dtype=torch.bool, device=resolved
@@ -1183,7 +1187,7 @@ class ResetStateTransaction:
             raise ValueError(
                 f"EventManager term '{term_name}' attempted default reset outside the active mask"
             )
-        if self.scene_layout is not None:
+        if self.scene_layout is not None and not self._packed_scene_reset:
             raise NotImplementedError(
                 "mask reset does not support mapped entity default-state restoration"
             )
@@ -1928,6 +1932,15 @@ class ResetStateTransaction:
             self._default_qvel = self._validate_state_vector(
                 self._backend.get_init_qvel(), "initial qvel", term_name
             )
+        if self._packed_scene_reset:
+            layout = self.scene_layout
+            assert layout is not None
+            if (
+                self._default_qpos.shape != (layout.nq,)
+                or self._default_qvel.shape != (layout.nv,)
+                or (public_widths.nq, public_widths.nv) != (layout.nq, layout.nv)
+            ):
+                raise ValueError("mapped scene default state does not match its public layout")
         transaction.set_state_default(
             torch.as_tensor(
                 np.array(self._default_qpos, dtype=np.float32, copy=True), device=device

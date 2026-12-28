@@ -299,7 +299,7 @@ class MetricsManager(ManagerBase):
                 )
             term_cfg.func.reset(env_ids)
 
-    def compute_substep(self) -> None:
+    def compute_substep(self, *, simulation_failure: torch.Tensor | None = None) -> None:
         """Accumulate per-substep metric values inside the decimation loop.
 
         No-op when no ``per_substep`` terms are configured.
@@ -307,28 +307,45 @@ class MetricsManager(ManagerBase):
         if not self._substep_term_indices:
             return
         for i, idx in enumerate(self._substep_term_indices):
-            value = self._compute_term(idx)
+            value = self._compute_term(idx, simulation_failure)
             self._substep_accum[i] += value
         self._substep_count += 1
 
-    def compute(self) -> None:
-        self._step_count += 1
+    def compute(self, *, simulation_failure: torch.Tensor | None = None) -> None:
+        """Exclude recovered states from reductions and zero failed terminal metrics.
+
+        An episode rejected on its first step contributes one zero observation.
+        Otherwise preserve its accumulated mean, sum and maximum, including
+        negative maxima. The terminal value is zero even after a prior success.
+        """
+        skip = None
+        if simulation_failure is None:
+            self._step_count += 1
+        else:
+            skip = simulation_failure & (self._step_count > 0)
+            self._step_count += ~skip
         if self._substep_term_indices and self._substep_count > 0:
             for i, idx in enumerate(self._substep_term_indices):
                 avg = self._substep_accum[i] / self._substep_count
+                if simulation_failure is not None:
+                    avg.masked_fill_(simulation_failure, 0.0)
                 self._substep_episode_sums[i] += avg
                 self._step_values[:, idx] = avg
                 max_buf = self._substep_episode_max[i]
                 if max_buf is not None:
+                    if skip is not None:
+                        avg.masked_fill_(skip, float("-inf"))
                     torch.maximum(max_buf, avg, out=max_buf)
-                    self._substep_accum[i].fill_(0.0)
+                self._substep_accum[i].zero_()
             self._substep_count = 0
         for idx in self._step_term_indices:
             name = self._term_names[idx]
-            value = self._compute_term(idx)
+            value = self._compute_term(idx, simulation_failure)
             self._episode_sums[name] += value
             self._step_values[:, idx] = value
             if name in self._episode_max:
+                if skip is not None:
+                    value.masked_fill_(skip, float("-inf"))
                 torch.maximum(self._episode_max[name], value, out=self._episode_max[name])
 
     def _prepare_terms(self) -> None:
@@ -347,7 +364,9 @@ class MetricsManager(ManagerBase):
             if hasattr(term_cfg.func, "reset") and callable(term_cfg.func.reset):
                 self._class_term_cfgs.append(term_cfg)
 
-    def _compute_term(self, idx: int) -> torch.Tensor:
+    def _compute_term(
+        self, idx: int, simulation_failure: torch.Tensor | None = None
+    ) -> torch.Tensor:
         name = self._term_names[idx]
         term_cfg = self._term_cfgs[idx]
         value = term_cfg.func(self._env, **term_cfg.params)
@@ -372,6 +391,8 @@ class MetricsManager(ManagerBase):
                 f"MetricsManager term '{name}' returned shape {tuple(result.shape)}; "
                 f"expected ({self.num_envs},)."
             )
+        if simulation_failure is not None:
+            result.masked_fill_(simulation_failure, 0.0)
         if self._defer_finite_validation:
             self._finite_verdict.logical_and_(torch.isfinite(result).all())
         elif not bool(torch.isfinite(result).all()):
@@ -413,12 +434,12 @@ class NullMetricsManager:
     def clear_episode_state(self, env_ids: torch.Tensor | None = None) -> None:
         del env_ids
 
-    def compute_substep(self) -> None:
+    def compute_substep(self, *, simulation_failure: torch.Tensor | None = None) -> None:
         pass
 
     def step_values(self, term_name: str) -> torch.Tensor:
         """Fail: the environment defines no metrics, so there is no value to read."""
         raise KeyError(f"the environment defines no metrics; '{term_name}' is not available")
 
-    def compute(self) -> None:
+    def compute(self, *, simulation_failure: torch.Tensor | None = None) -> None:
         pass

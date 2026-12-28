@@ -32,10 +32,12 @@ from unisim.backend.base import (
 from unisim.backend.graph_capture import DeviceVerdicts, ExternalGraphCapture
 
 from unilab.base.autoreset_graph import AutoresetGraph
+from unilab.base.backend_factory import close_backend
 from unilab.base.backend_timing import (
     RESET_DONE_DETAIL_TIMING_KEYS,
 )
 from unilab.base.base import ABEnv, EnvCfg, EnvPlayCapabilities
+from unilab.base.contracts.env import SIMULATION_ERROR_FIELDS
 from unilab.base.cpu_runtime import apply_cpu_confinement
 from unilab.base.phase_timer import PhaseTimer
 from unilab.base.reset_diagnostics import ResetDoneDiagnostics
@@ -529,14 +531,23 @@ class TorchEnv(ABEnv):
             # previous one before the backend call so unsupported or failed steps
             # cannot expose stale completion metadata.
             self._state.info.pop("completion", None)
+            for key in SIMULATION_ERROR_FIELDS:
+                self._state.info.pop(key, None)
             backend_result = self.advance_physics(ctrl)
         pending_completion = self._backend_step_completion(backend_result)
-        # Publish the receipt before update_state so public transition consumers
-        # can only read it after the update boundary succeeds.
-        self._pending_backend_step_completion = pending_completion
-
         try:
-            self._gate_backend_step_completion(pending_completion)
+            # The feedback path already gated its final receipt before reading
+            # diagnostics. A custom advance_physics may return a different one.
+            if pending_completion is not self._pending_backend_step_completion:
+                self._gate_backend_step_completion(pending_completion)
+                self._pending_backend_step_completion = pending_completion
+            failed = None
+            if backend_result is not None and self._has_simulation_error_receipt(backend_result):
+                # UniSim has restored safe state for these rows. Publish the
+                # original failure before Manager computes its reset flags.
+                for key in SIMULATION_ERROR_FIELDS:
+                    self._state.info[key] = backend_result[key]
+                failed = backend_result["simulation_error"] != 0
             if self._cfg.mjwarp_overflow_check_interval > 0:
                 # This host read belongs after the complete control interval,
                 # before Manager reads and outside the autoreset capture segment.
@@ -546,6 +557,9 @@ class TorchEnv(ABEnv):
 
             with timer.phase("update_state"):
                 self._state = self.update_state(self._state)
+                if failed is not None:
+                    self._state.terminated.logical_or_(failed)
+                    self._state.reward.masked_fill_(failed, 0.0)
         finally:
             self._pending_backend_step_completion = None
         if self._nan_guard is not None:
@@ -574,7 +588,12 @@ class TorchEnv(ABEnv):
         if self._masked_autoreset:
             self._step_counter_tensor.fill_(self.step_counter)
         truncated = self._compute_truncated(self._state)
-        self._state.truncated.logical_or_(truncated)
+        # Manager owners already publish the final timeout carrier. Plain
+        # TorchEnv owners still need the episode-length check from this layer.
+        if truncated is not None:
+            self._state.truncated.logical_or_(truncated)
+            if failed is not None:
+                self._state.truncated.masked_fill_(failed, False)
 
         # Preserve the semantic autoreset gate: an empty done mask must not
         # consume reset RNG or publish a terminal carrier. When update_state
@@ -634,6 +653,15 @@ class TorchEnv(ABEnv):
             "requires_substep_state_feedback is True"
         )
 
+    def _has_simulation_error_receipt(self, result: dict[str, Any]) -> bool:
+        if "simulation_error" not in result and "failed_frame" not in result:
+            return False
+        for key in SIMULATION_ERROR_FIELDS:
+            if key not in result:
+                raise ValueError(f"Incomplete simulation error receipt: missing {key}")
+            self._validate_vector(result[key], key, torch.int32)
+        return True
+
     def _backend_step_completion(self, result: dict[str, Any] | None) -> CompletionToken | None:
         """Validate one backend step receipt before a consumer can use it."""
         if result is None:
@@ -680,6 +708,7 @@ class TorchEnv(ABEnv):
 
         backend_result: dict[str, Any] | None = None
         backend_timing: dict[str, Any] = {}
+        failures: dict[str, torch.Tensor] = {}
         final_completion: CompletionToken | None = None
         final_substep = self._cfg.sim_substeps - 1
         publishes_receipts: bool | None = None
@@ -696,20 +725,29 @@ class TorchEnv(ABEnv):
                 raise ValueError(
                     "backend completion receipt presence changed between physics substeps"
                 )
+            # Both diagnostic snapshots and the next control consume backend
+            # tensors. Order them after the producer, including the last step.
+            self._gate_backend_step_completion(completion)
             if result is not None:
                 backend_result = result
+                if self._has_simulation_error_receipt(result):
+                    # A later successful substep cannot undo an earlier failure.
+                    keep = failures["simulation_error"] != 0 if failures else None
+                    for key in SIMULATION_ERROR_FIELDS:
+                        failures[key] = (
+                            result[key].clone()
+                            if keep is None
+                            else torch.where(keep, failures[key], result[key])
+                        )
                 for key, value in result.get("timing", {}).items():
                     backend_timing[key] = backend_timing.get(key, 0.0) + value
-            if substep < final_substep:
-                # The next action is both a state consumer and a device-control
-                # writer. Gate it on this substep before re-entering Manager code.
-                self._gate_backend_step_completion(completion)
-            else:
+            if substep == final_substep:
                 final_completion = completion
 
         if backend_result is None:
             return None
-        return {"timing": backend_timing, "completion": final_completion}
+        self._pending_backend_step_completion = final_completion
+        return {"timing": backend_timing, "completion": final_completion, **failures}
 
     def advance_physics(self, ctrl: torch.Tensor) -> dict[str, Any] | None:
         """Advance one control interval with an already validated control.
@@ -913,7 +951,8 @@ class TorchEnv(ABEnv):
             else:
                 self._validate_finite_float(value, f"final_observation[{name!r}]")
 
-    def _compute_truncated(self, state: TorchEnvState) -> torch.Tensor:
+    def _compute_truncated(self, state: TorchEnvState) -> torch.Tensor | None:
+        """Return additional time limits, or None when update_state handles them."""
         self._truncated_scratch.fill_(False)
         max_steps = self._cfg.max_episode_steps
         if max_steps is not None:
@@ -1599,14 +1638,14 @@ class TorchEnv(ABEnv):
         self.step_counter = counter
 
     def close(self) -> None:
-        """Flush deferred finite validation and release backend scene assets."""
+        """Flush deferred finite validation and release the backend."""
         try:
             # A short final cycle still owns device verdicts. Preserve an
             # existing training error when close runs from a finally block.
             if sys.exc_info()[0] is None:
                 self.poll_finite_validation(force=True)
         finally:
-            self._backend.cleanup_scene_assets()
+            close_backend(self._backend)
 
     @abc.abstractmethod
     def apply_action(self, actions: torch.Tensor, state: TorchEnvState) -> torch.Tensor:

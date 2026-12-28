@@ -98,7 +98,7 @@ def resolve_recorded_collector_tensor_device(
     other HOST_BRIDGE backends' run configs.
     """
 
-    if not is_host_bridge_backend(sim_backend):
+    if not is_host_bridge_backend(sim_backend, env_cfg_override):
         return None
     return canonicalize_collector_tensor_device(
         (env_cfg_override or {}).get("collector_tensor_device")

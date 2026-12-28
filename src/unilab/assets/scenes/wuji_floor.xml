@@ -1,0 +1,8 @@
+<mujoco model="wuji_floor">
+  <option jacobian="sparse" integrator="RK4" solver="Newton" iterations="50" tolerance="1e-10"/>
+  <worldbody>
+    <body name="floor">
+      <geom name="ground" type="box" size="1 1 0.025" pos="0 0 -0.025" friction="0.85 0.01 0.001"/>
+    </body>
+  </worldbody>
+</mujoco>

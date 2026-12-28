@@ -1,0 +1,25 @@
+<mujoco model="soft_gripper">
+  <option timestep="0.005" gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="mount">
+      <inertial pos="0 0 0" mass="1" diaginertia="0.01 0.01 0.01"/>
+      <body name="gripper" pos="0 0 0.06">
+        <inertial pos="0 0 0" mass="0.15" diaginertia="0.0002 0.0002 0.0002"/>
+        <joint name="lift" type="slide" axis="0 0 1" range="0 0.15"/>
+        <body name="left" pos="-0.075 0 0">
+          <joint name="left_slide" type="slide" axis="1 0 0" range="0 0.055"/>
+          <geom name="left_pad" type="box" size="0.015 0.04 0.04" mass="0.08" friction="1.0 0.01 0.001"/>
+        </body>
+        <body name="right" pos="0.075 0 0">
+          <joint name="right_slide" type="slide" axis="-1 0 0" range="0 0.055"/>
+          <geom name="right_pad" type="box" size="0.015 0.04 0.04" mass="0.08" friction="1.0 0.01 0.001"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="lift" joint="lift" kp="80" kv="4" ctrlrange="0 0.15"/>
+    <position name="left" joint="left_slide" kp="40" kv="2" ctrlrange="0 0.055"/>
+    <position name="right" joint="right_slide" kp="40" kv="2" ctrlrange="0 0.055"/>
+  </actuator>
+</mujoco>

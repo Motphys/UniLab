@@ -173,6 +173,8 @@ def _select_tactile_collision(
         ],
         body_names=selected_body_names,
     )
+    # RayCollisionDescription materializes this table even for primitive-only scenes.
+    assert collision.geom_mesh_ids is not None
     source_mesh_ids = collision.geom_mesh_ids[list(selected_geom_indices)]
     selected_mesh_ids = tuple(sorted({int(mesh_id) for mesh_id in source_mesh_ids if mesh_id >= 0}))
     mesh_index_map = {old: new for new, old in enumerate(selected_mesh_ids)}
@@ -245,7 +247,6 @@ class _TactileRuntime:
         self._geometry_state = None
         self._object_geom_names: tuple[str, ...] | None = None
         self._scene_description = None
-        self._capabilities = None
         self._pose_reader: ScenePoseReader | None = None
         self._contact_names: tuple[str, ...] = ()
         self._pair_indices_by_site: tuple[tuple[int, ...], ...] = ()

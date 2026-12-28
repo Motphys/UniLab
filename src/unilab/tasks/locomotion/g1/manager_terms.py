@@ -17,7 +17,7 @@ from weakref import WeakKeyDictionary
 
 import torch
 
-from unilab.base.backend_factory import create_backend, env_backend_kwargs
+from unilab.base.backend_factory import close_backend, create_backend, env_backend_kwargs
 from unilab.base.curriculum import EpisodeLengthTracker
 from unilab.base.reset_selection import ResetSelection
 from unilab.base.reset_selectors import ResetMaskBuffer
@@ -1404,7 +1404,7 @@ def make_g1_walk_env(
         cfg, backend_type=backend_type
     )
     active_sensor_names = _resolve_active_sensor_names(cfg)
-    backend_kwargs = env_backend_kwargs(cfg)
+    backend_kwargs = env_backend_kwargs(cfg, backend_type)
     backend_kwargs["base_name"] = base_name
 
     backend = create_backend(
@@ -1420,7 +1420,7 @@ def make_g1_walk_env(
     try:
         return G1WalkManagerBasedEnv(cfg, backend, num_envs)
     except Exception:
-        backend.cleanup_scene_assets()
+        close_backend(backend)
         raise
 
 

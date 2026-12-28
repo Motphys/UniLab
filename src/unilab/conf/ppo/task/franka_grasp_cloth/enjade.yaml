@@ -1,0 +1,19 @@
+# @package _global_
+defaults:
+  - /task/franka_grasp_cloth/base
+  - _self_
+
+training:
+  task_name: FrankaGraspCloth
+  sim_backend: enjade
+  device: cuda:0
+  no_play: true
+
+env:
+  enjade_analytic: true
+  # Keep the finite floor as a triangle mesh. The arm uses analytic colliders.
+  enjade_analytic_static_boxes: false
+  enjade_affine_stiffness: 1.0e6
+  enjade_self_collision: false
+  enjade_sweeps: 20
+  enjade_solver_inner: 5

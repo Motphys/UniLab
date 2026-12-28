@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import unisim
@@ -18,27 +19,19 @@ from unisim.backend.base import SimBackend, TensorExecution, validate_torch_devi
 from unisim.capabilities.inventory import get_tensor_platform_profiles
 
 from unilab.assets.hub import ensure_robot_assets_for_paths
-from unilab.base.process_device import unisim_adapter_name
+from unilab.base.backend_names import SUPPORTED_SIMS
+from unilab.base.process_device import (
+    requested_cuda_only_device,
+    unisim_adapter_name,
+)
 
 if TYPE_CHECKING:
     from unilab.base.base import EnvCfg
     from unilab.base.scene import SceneCfg
 
 
-SUPPORTED_BACKENDS = frozenset({"mujoco", "mjwarp", "motrix", "mtxwarp"})
-SELECTIVE_TRACKED_BODY_BACKENDS = frozenset({"mujoco", "mjwarp"})
-
-
-def _requested_cuda_only_device(backend_type: str, kwargs: dict[str, Any]) -> str:
-    if backend_type == "mjwarp":
-        return "cuda"
-    if backend_type == "mtxwarp":
-        device = kwargs.get("mtxwarp_device")
-        return "cuda" if device is None else str(device)
-    raise ValueError(
-        f"{backend_type} is not a supported UniLab CUDA backend "
-        f"(supported: {', '.join(sorted(SUPPORTED_BACKENDS))})."
-    )
+SUPPORTED_BACKENDS = frozenset(SUPPORTED_SIMS)
+SELECTIVE_TRACKED_BODY_BACKENDS = frozenset({"mujoco", "mjwarp", "enjade"})
 
 
 def _torch_cuda_runtime_state() -> tuple[dict[str, Any], int | None]:
@@ -89,11 +82,19 @@ def _fail_closed_cuda_only(
 def _validate_cuda_only_backend_platform(backend_type: str, kwargs: dict[str, Any]) -> None:
     """Fail closed before cold-path work on a non-CUDA platform or device."""
     profile = get_tensor_platform_profiles().get(unisim_adapter_name(backend_type))
-    if profile is None or profile.execution is not TensorExecution.DEVICE_RESIDENT:
+    if profile is None and backend_type in {"enjade", "libuipc"}:
+        raise RuntimeError(
+            f"{backend_type} requires the paired UniSim build with the {backend_type} adapter. "
+            "See docs/enjade.md or docs/deformable.md."
+        )
+    if profile is None or (
+        profile.execution is not TensorExecution.DEVICE_RESIDENT
+        and profile.torch_devices != ("cuda",)
+    ):
         return
 
     try:
-        requested_device = _requested_cuda_only_device(backend_type, kwargs)
+        requested_device = requested_cuda_only_device(backend_type, kwargs)
     except ValueError as exc:
         runtime_state, _ = _torch_cuda_runtime_state()
         raise _fail_closed_cuda_only(
@@ -173,15 +174,22 @@ def _backend_accepts_kwarg(backend_type: str, kwarg_name: str) -> bool:
             from unisim.backend.mujoco.backend import MuJoCoBackend
 
             backend_cls = MuJoCoBackend
+        elif adapter_name == "isaacsim":
+            from unisim.backend.isaacsim import IsaacSimBackend
+
+            backend_cls = IsaacSimBackend
         else:
             return False
-        params = inspect.signature(backend_cls.__init__).parameters
-        return kwarg_name in params
+        parameter = inspect.signature(backend_cls.__init__).parameters.get(kwarg_name)
+        return parameter is not None and parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
     except Exception:
         return False
 
 
-def env_backend_kwargs(cfg: "EnvCfg") -> dict[str, Any]:
+def env_backend_kwargs(cfg: "EnvCfg", backend_type: str | None = None) -> dict[str, Any]:
     """Translate ``EnvCfg`` backend knobs into UniSim adapter options."""
     result: dict[str, Any] = {
         "motrix_max_iterations": cfg.motrix_max_iterations,
@@ -193,7 +201,49 @@ def env_backend_kwargs(cfg: "EnvCfg") -> dict[str, Any]:
         "mjwarp_nconmax": cfg.mjwarp_nconmax,
         "mjwarp_njmax": cfg.mjwarp_njmax,
         "mjwarp_overflow_check_interval": cfg.mjwarp_overflow_check_interval,
+        "newton_device": cfg.newton_device,
+        "newton_nconmax": cfg.newton_nconmax,
+        "newton_njmax": cfg.newton_njmax,
+        "newton_capacity_check_steps": cfg.newton_capacity_check_steps,
+        "isaacsim_device_id": cfg.isaacsim_device_id,
+        "isaacsim_worker_timeout_s": cfg.isaacsim_worker_timeout_s,
+        "isaacsim_render_mode": cfg.isaacsim_render_mode,
+        "isaacsim_render_width": cfg.isaacsim_render_width,
+        "isaacsim_render_height": cfg.isaacsim_render_height,
     }
+    for option in (
+        "enjade_sensors",
+        "enjade_sweeps",
+        "enjade_solver_inner",
+        "enjade_analytic",
+        "enjade_analytic_static_boxes",
+        "enjade_affine_stiffness",
+        "enjade_self_collision",
+    ):
+        value = getattr(cfg, option)
+        if value is not None:
+            result[option] = value
+    if cfg.isaacsim_tensor_cuda_ipc:
+        result["isaacsim_tensor_cuda_ipc"] = True
+    if cfg.isaacsim_share_friction_materials:
+        result["share_friction_materials"] = True
+    if cfg.isaacsim_env_spacing is not None:
+        result["isaacsim_env_spacing"] = cfg.isaacsim_env_spacing
+    if cfg.libuipc_device_id is not None:
+        result["libuipc_device_id"] = cfg.libuipc_device_id
+    if cfg.libuipc_device_io:
+        result["libuipc_device_io"] = True
+    for option in ("enjade_ignore_armature", "libuipc_ignore_armature"):
+        if getattr(cfg, option):
+            result[option] = True
+    result["newton_use_cuda_graph"] = cfg.newton_use_cuda_graph
+    # MJWarp finite validation derives from the env's single validation
+    # strictness (``finite_validation_mode``); the removed ``mjwarp_*``
+    # switches are no longer owner config. Strict mode keeps the backend's
+    # per-call operand check immediate; deferred mode disables that duplicate
+    # check and latches the backend's fail-closed checks into device verdicts
+    # that the env publishes at its poll boundary. Other backends ignore
+    # these options.
     for removed in ("mjwarp_validate_tensor_finite", "mjwarp_defer_tensor_validation"):
         if hasattr(cfg, removed):
             raise ValueError(
@@ -209,7 +259,21 @@ def env_backend_kwargs(cfg: "EnvCfg") -> dict[str, Any]:
         result["mjwarp_defer_tensor_validation"] = True
     else:
         raise ValueError(f"finite_validation_mode must be 'strict' or 'deferred', got {mode!r}")
-    return result
+    if backend_type is None:
+        return result
+    # Only the owner can distinguish generated defaults from direct factory arguments.
+    selected = {
+        key: value
+        for key, value in result.items()
+        if value is not None and key.startswith(f"{backend_type}_")
+    }
+    if backend_type == "mtxwarp" and cfg.motrix_max_iterations is not None:
+        selected["motrix_max_iterations"] = cfg.motrix_max_iterations
+    if backend_type in {"mujoco", "motrix"}:
+        selected["cpu_ids"] = cfg.cpu_ids
+    if backend_type == "isaacsim" and cfg.isaacsim_share_friction_materials:
+        selected["share_friction_materials"] = True
+    return selected
 
 
 def create_backend(
@@ -232,6 +296,15 @@ def create_backend(
             f"{', '.join(sorted(SUPPORTED_BACKENDS))}"
         )
     _validate_cuda_only_backend_platform(backend_type, kwargs)
+    if (
+        backend_type == "isaacsim"
+        and kwargs.get("isaacsim_tensor_cuda_ipc", False)
+        and not _backend_accepts_kwarg(backend_type, "tensor_cuda_ipc")
+    ):
+        raise RuntimeError(
+            "isaacsim_tensor_cuda_ipc requires a unisim-core IsaacSim backend with the "
+            "tensor_cuda_ipc constructor contract"
+        )
     paths = [scene.model_file, scene.visual_model_file, *scene.fragment_files]
     paths.extend(
         entity.source.model_file for entity in scene.entity_assets if entity.source is not None
@@ -261,6 +334,13 @@ def create_backend(
             kwargs["max_contact_constraints"] = gpu_max_contact_constraints
         if gpu_max_convexhull_pairs is not None:
             kwargs["max_convexhull_pairs"] = gpu_max_convexhull_pairs
+    if backend_type == "enjade":
+        kwargs.setdefault("enjade_recover_world_errors", True)
+        # EntityCfg contains Manager selectors. Physical entities and scene
+        # overrides are still validated by the adapter.
+        scene = replace(scene, entities={})
+        kwargs.pop("base_name", None)
+        kwargs.pop("push_body_name", None)
     if tracked_body_names is not None and backend_type not in SELECTIVE_TRACKED_BODY_BACKENDS:
         raise TypeError(
             f"{backend_type} does not support selective tracked_body_names; "
@@ -277,8 +357,15 @@ def create_backend(
             raise ValueError("tracked_body_names must contain non-empty body names")
         if len(set(names)) != len(names):
             raise ValueError(f"tracked_body_names must be unique: {names}")
-    kwargs["body_state_required"] = body_state_required
-    if tracked_body_names is not None and backend_type in SELECTIVE_TRACKED_BODY_BACKENDS:
+    # Newton and libuipc reconstruct body state from native articulation
+    # geometry and do not accept MuJoCo's synthetic body-sensor injection. Keep this
+    # capability translation at the owner/backend boundary so env code remains
+    # backend-agnostic.
+    kwargs["body_state_required"] = body_state_required and backend_type not in {
+        "newton",
+        "libuipc",
+    }
+    if tracked_body_names is not None:
         kwargs["tracked_body_names"] = tracked_body_names
     if active_sensor_names is not None and _backend_accepts_kwarg(
         backend_type, "active_sensor_names"
@@ -289,7 +376,24 @@ def create_backend(
     )
 
 
+def close_backend(backend: SimBackend) -> None:
+    """Release native resources before scene assets, including on older UniSim builds."""
+    original = sys.exception()
+    try:
+        try:
+            close = getattr(backend, "close", None)
+            if callable(close):
+                close()
+        finally:
+            backend.cleanup_scene_assets()
+    except Exception as error:
+        if original is None:
+            raise
+        original.add_note(f"Backend cleanup also failed: {error!r}")
+
+
 __all__ = [
+    "close_backend",
     "SELECTIVE_TRACKED_BODY_BACKENDS",
     "SUPPORTED_BACKENDS",
     "SimBackend",

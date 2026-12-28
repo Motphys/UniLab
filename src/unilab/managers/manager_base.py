@@ -73,6 +73,9 @@ class ManagerTermBaseCfg:
     )
     """Additional keyword arguments passed to func when called."""
 
+    tensor_deformable_names: tuple[str, ...] = field(default=(), kw_only=True)
+    """Named nodal views this term reads through the scene tensor read plan."""
+
 
 class ManagerTermBase:
     """Base class for class-based manager terms instantiated with ``(cfg, env)``."""
