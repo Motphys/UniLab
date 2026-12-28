@@ -43,6 +43,7 @@ from unisim.dr.types import (
     RESET_TERM_BODY_MASS,
     RESET_TERM_DOF_ARMATURE,
     RESET_TERM_GEOM_FRICTION,
+    RESET_TERM_GEOM_SIZE,
     RESET_TERM_KD,
     RESET_TERM_KP,
     IntervalRandomizationPlan,
@@ -3772,6 +3773,27 @@ class Entity:
             term_name=f"{term_name}:{self.name}",
         )
 
+    def write_geom_size_tensor_mask(
+        self,
+        reset_mask: torch.Tensor,
+        values: torch.Tensor,
+        geom_ids: np.ndarray | Sequence[int] | slice | None = None,
+        *,
+        term_name: str = "geom_size",
+    ) -> None:
+        """Stage full-width geom_size values through a fixed-width reset mask."""
+        transaction, _, model_ids = self._reset_model_field_ids(
+            "geom",
+            geom_ids,
+            term_name=term_name,
+        )
+        transaction.write_geom_size_tensor_mask(
+            reset_mask,
+            model_ids,
+            values,
+            term_name=f"{term_name}:{self.name}",
+        )
+
     def bind_geom_solref_write(
         self,
         geom_ids: np.ndarray | Sequence[int] | slice | None = None,
@@ -3982,6 +4004,23 @@ class Entity:
         self._reset_state.write_mocap_pose(
             self._mocap_body_name,
             self._normalize_reset_env_ids(env_ids),
+            poses,
+            term_name=f"{term_name}:{self.name}",
+        )
+
+    def write_mocap_pose_tensor_mask(
+        self,
+        reset_mask: torch.Tensor,
+        poses: torch.Tensor,
+        *,
+        term_name: str = "mocap_pose",
+    ) -> None:
+        """Stage full-width mocap poses through a fixed-width reset mask."""
+        if self._reset_state is None or self._mocap_body_name is None:
+            raise RuntimeError(f"Entity '{self.name}' must bind its mocap pose before writing")
+        self._reset_state.write_mocap_pose_tensor_mask(
+            self._mocap_body_name,
+            reset_mask,
             poses,
             term_name=f"{term_name}:{self.name}",
         )

@@ -162,6 +162,7 @@ class ResetStateTransaction:
         self._last_set_state_timing_ms: dict[str, float] = {}
         self._mocap_bindings: dict[str, MocapPoseBinding] = {}
         self._mocap_pending: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._mocap_mask_pending: set[str] = set()
         self._packed_reset_device: torch.device | None = None
         self._packed_reset_transaction: PackedResetTransaction | None = None
         # Backend packed-reset validation mode mirrors the env's finite
@@ -556,6 +557,23 @@ class ResetStateTransaction:
             column_ids,
             values,
             value_tail=(3,),
+            term_name=term_name,
+        )
+
+    def write_geom_size_tensor_mask(
+        self,
+        reset_mask: torch.Tensor,
+        column_ids: np.ndarray,
+        values: torch.Tensor,
+        *,
+        term_name: str,
+    ) -> None:
+        """Stage full-width geom_size values selected by the active device mask."""
+        self.write_randomization_tensor_mask(
+            RESET_TERM_GEOM_SIZE,
+            reset_mask,
+            column_ids,
+            values,
             term_name=term_name,
         )
 
@@ -1777,13 +1795,33 @@ class ResetStateTransaction:
             )
         self._requesting_terms.add(term_name)
 
+    def write_mocap_pose_tensor_mask(
+        self,
+        body_name: str,
+        reset_mask: torch.Tensor,
+        poses: torch.Tensor,
+        *,
+        term_name: str,
+    ) -> None:
+        """Stage full-width mocap poses selected by the active device mask."""
+        self._require_active()
+        if not self._tensor_active:
+            raise RuntimeError("fixed-width mocap pose writes require a tensor reset transaction")
+        if body_name not in self._mocap_bindings:
+            raise RuntimeError(f"Mocap body {body_name!r} must be bound before writing")
+        effective_mask = self._tensor_mask_scope(reset_mask, capability="mocap pose")
+        transaction = self._require_packed_transaction()
+        transaction.write_mocap_pose_mask(body_name, effective_mask, poses)
+        self._mocap_mask_pending.add(body_name)
+        self._requesting_terms.add(term_name)
+
     def commit(self) -> dict | None:
         """Commit all staged rows through the packed composer boundary."""
         self._require_active()
         if self.scene_layout is not None:
             try:
                 self._commit_entities()
-                if self._host_has_writes or self._mocap_pending:
+                if self._host_has_writes or self._mocap_pending or self._mocap_mask_pending:
                     raise NotImplementedError(
                         "mapped scene DR writes need a public entity transaction"
                     )
@@ -1791,7 +1829,7 @@ class ResetStateTransaction:
             finally:
                 self._finish()
         has_writes = self._host_has_writes
-        mocap_staged = bool(self._mocap_pending)
+        mocap_staged = bool(self._mocap_pending or self._mocap_mask_pending)
         self._last_commit_had_writes = has_writes or mocap_staged
         try:
             transaction = self._require_packed_transaction()
@@ -1834,7 +1872,7 @@ class ResetStateTransaction:
     def commit_tensor(self) -> dict | None:
         """Commit the fixed-width reset through the packed composer boundary."""
         self._require_active()
-        mocap_staged = bool(self._mocap_pending)
+        mocap_staged = bool(self._mocap_pending or self._mocap_mask_pending)
         has_writes = self._tensor_has_writes or self._host_has_writes
         self._last_commit_had_writes = has_writes or mocap_staged
         if self._tensor_active_mask is None:
@@ -2681,6 +2719,7 @@ class ResetStateTransaction:
         self._host_has_writes = False
         self._startup_randomization_fields.clear()
         self._mocap_pending.clear()
+        self._mocap_mask_pending.clear()
         self._requesting_terms.clear()
         self._tensor_active = False
         self._tensor_active_mask = None
