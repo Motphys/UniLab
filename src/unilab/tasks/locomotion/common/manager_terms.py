@@ -196,7 +196,7 @@ class joint_deviation_l1(ManagerTermBase):
             raise NotImplementedError(
                 f"{self.name} requires the Manager packed joint-state read plan"
             )
-        position = read_plan.joint_tensor_view(self._entity_name).joint_pos[self._joint_ids]
+        position = read_plan.joint_tensor_view(self._entity_name).joint_pos[:, self._joint_ids]
         default = env.scene[self._entity_name].data.default_joint_pos(env.device)[
             :, self._joint_ids
         ]

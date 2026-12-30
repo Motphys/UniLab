@@ -298,6 +298,29 @@ def test_standing_penalties_match_a2_legacy_gates() -> None:
     np.testing.assert_array_equal(feet_air, [2.0, 0.0])
 
 
+@pytest.mark.parametrize("joint_ids", [[1], [0, 2]])
+def test_joint_deviation_terms_select_joint_columns(joint_ids: list[int]) -> None:
+    """A joint subset selects joint columns, never environment rows."""
+    env = _parity_env()
+    joint_pos = torch.tensor([[0.2, -0.1, 0.5], [-0.4, 0.3, 0.1]], dtype=torch.float32)
+    default_joint_pos = torch.tensor([[0.1, -0.2, 0.5], [-0.1, 0.1, 0.0]], dtype=torch.float32)
+    expected = (joint_pos[:, joint_ids] - default_joint_pos[:, joint_ids]).abs().sum(dim=1)
+
+    # Mirror the manager dispatch for a term whose selector is already resolved.
+    params = {"asset_cfg": SceneEntityCfg("robot", joint_ids=joint_ids)}
+    cfg = RewardTermCfg(func=manager_terms.joint_deviation_l1, weight=1.0, params=params)
+    deviation = manager_terms.joint_deviation_l1(cfg=cfg, env=env)
+    torch.testing.assert_close(deviation(env, **params), expected)
+
+    # Command norms are 0.62 and 0.46, so only the second environment is standing.
+    params = {**params, "command_name": "twist", "command_threshold": 0.5}
+    cfg = RewardTermCfg(func=manager_terms.stand_still_l1, weight=1.0, params=params)
+    stand_still = manager_terms.stand_still_l1(cfg=cfg, env=env)
+    torch.testing.assert_close(
+        stand_still(env, **params), expected * torch.tensor([0.0, 1.0], dtype=torch.float32)
+    )
+
+
 def test_feet_air_while_standing_fails_closed_without_packed_sensors() -> None:
     env = _env()
     cfg = RewardTermCfg(
