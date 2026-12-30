@@ -1276,6 +1276,54 @@ def test_apply_body_impulse_offset_generates_cross_torque() -> None:
     )
 
 
+def test_apply_body_impulse_offset_uses_selected_non_leading_body() -> None:
+    """A selected body that is not the entity's first body keeps its own quaternion."""
+    env, backend, _ = _tensor_dr_env(
+        device_reset_randomization=True,
+        device=torch.device("cpu"),
+        body_names=("base", "tool"),
+    )
+    backend.interval_force_supported = True
+    backend.interval_torque_supported = True
+    # Only "tool" is rotated: +90 degrees about x maps its z axis onto world -y.
+    backend.body_tensor_views["quat_w"][:, 1] = torch.tensor([0.5**0.5, 0.5**0.5, 0.0, 0.0])
+    env.scene.read_plan = scene_compile = env.scene.compile_tensor_reads(
+        env.device,
+        (SceneTensorReadSpec(entity="robot", body_names=("tool",)),),
+    )
+    scene_compile.refresh()
+    manager = EventManager(
+        {
+            "impulse": EventTermCfg(
+                func=mdp.apply_body_impulse,
+                mode="step",
+                params={
+                    "force_range": (1.0, 1.0),
+                    "torque_range": (0.0, 0.0),
+                    "duration_s": (1.0, 1.0),
+                    "cooldown_s": (0.0, 0.0),
+                    "asset_cfg": SceneEntityCfg("robot", body_names=("tool",)),
+                    "body_point_offset": (0.0, 0.0, 0.1),
+                },
+            )
+        },
+        env,
+    )
+
+    manager.apply(mode="step", dt=0.02)
+
+    assert len(backend.interval_plans) == 1
+    torque_op = _interval_op(backend.interval_plans[0], INTERVAL_TERM_BODY_TORQUE)
+    assert torque_op is not None
+    np.testing.assert_array_equal(torque_op.body_ids, [1])
+    # offset_w = (0, -0.1, 0), force = (1, 1, 1), cross(offset_w, force) = (-0.1, 0, 0.1).
+    np.testing.assert_allclose(
+        torque_op.payload[:, 0],
+        [[-0.1, 0.0, 0.1]] * 3,
+        atol=1e-7,
+    )
+
+
 @requires_cuda
 def test_apply_body_impulse_cuda_payload_stays_on_declared_device_plane() -> None:
     env, backend, _ = _tensor_dr_env(device_reset_randomization=True, device=torch.device("cuda"))
@@ -1936,25 +1984,33 @@ class _TensorBackend(_Backend):
         *,
         device_reset_randomization: bool = False,
         device_plane: bool = False,
+        body_names: tuple[str, ...] = ("base",),
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.device_reset_randomization = device_reset_randomization
         self.device_plane = device_plane
+        self.tracked_body_names = body_names
         self.tensor_reset_calls: list[tuple[Any, Any, Any, Any]] = []
         view_device = torch.device("cuda" if device_plane else "cpu")
         self.view_device = view_device
+        n = len(body_names)
         self.body_tensor_views = {
-            "pos_w": torch.zeros((self.num_envs, 1, 3), dtype=torch.float32, device=view_device),
-            "quat_w": torch.zeros((self.num_envs, 1, 4), dtype=torch.float32, device=view_device),
+            "pos_w": torch.zeros((self.num_envs, n, 3), dtype=torch.float32, device=view_device),
+            "quat_w": torch.zeros((self.num_envs, n, 4), dtype=torch.float32, device=view_device),
             "lin_vel_w": torch.zeros(
-                (self.num_envs, 1, 3), dtype=torch.float32, device=view_device
+                (self.num_envs, n, 3), dtype=torch.float32, device=view_device
             ),
             "ang_vel_w": torch.zeros(
-                (self.num_envs, 1, 3), dtype=torch.float32, device=view_device
+                (self.num_envs, n, 3), dtype=torch.float32, device=view_device
             ),
         }
         self.body_tensor_views["quat_w"][..., 0] = 1.0
+
+    def get_body_ids(self, names) -> np.ndarray:
+        if any(name not in self.tracked_body_names for name in names):
+            raise KeyError(names)
+        return np.asarray([self.tracked_body_names.index(name) for name in names], dtype=np.int32)
 
     def get_tensor_capabilities(self) -> TensorLifecycleCapabilities:
         from unisim.backend.packed_reset import PACKED_RESET_MODEL_FIELDS
@@ -1985,8 +2041,11 @@ class _TensorBackend(_Backend):
         return {"ok": True}
 
     def get_tracked_body_views(self, body_names=None, device=None):
-        assert tuple(body_names) == ("base",)
-        return SimpleNamespace(body_names=tuple(body_names), **self.body_tensor_views)
+        if tuple(body_names) == self.tracked_body_names:
+            return SimpleNamespace(body_names=tuple(body_names), **self.body_tensor_views)
+        columns = [self.tracked_body_names.index(name) for name in body_names]
+        views = {field: value[:, columns] for field, value in self.body_tensor_views.items()}
+        return SimpleNamespace(body_names=tuple(body_names), **views)
 
     def get_state_views(self, names, device=None):
         target = self.view_device if device is None else torch.device(device)
@@ -1996,8 +2055,8 @@ class _TensorBackend(_Backend):
         }
 
     def get_sensor_view(self, name, device="cpu"):
-        field = next(
-            value
+        prefix, field = next(
+            (prefix, value)
             for prefix, value in (
                 ("track_pos_w_", self.body_tensor_views["pos_w"]),
                 ("track_quat_w_", self.body_tensor_views["quat_w"]),
@@ -2006,13 +2065,14 @@ class _TensorBackend(_Backend):
             )
             if name.startswith(prefix)
         )
-        return field[:, 0]
+        return field[:, self.tracked_body_names.index(name[len(prefix) :])]
 
 
 def _tensor_dr_env(
     *,
     device_reset_randomization: bool,
     device: torch.device,
+    body_names: tuple[str, ...] = ("base",),
 ) -> tuple[ManagerBasedRlEnv, _TensorBackend, ResetStateTransaction]:
     device = torch.device(device)
     if device.type == "cuda" and device.index is None:
@@ -2020,6 +2080,7 @@ def _tensor_dr_env(
     backend = _TensorBackend(
         device_reset_randomization=device_reset_randomization,
         device_plane=device.type != "cpu",
+        body_names=body_names,
     )
     transaction = ResetStateTransaction(cast(SimBackend, backend))
     scene = EntityScene(
@@ -2027,7 +2088,7 @@ def _tensor_dr_env(
             "robot": EntityCfg(
                 root_body_name="base",
                 joint_names=("j0", "j1", "j2"),
-                body_names=("base",),
+                body_names=body_names,
                 geom_names=("floor", "foot", "base_geom"),
                 actuator_names=("a0", "a1", "a2"),
             )
