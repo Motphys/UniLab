@@ -1979,10 +1979,10 @@ class ApplyBodyImpulse(ManagerTermBase):
         quats: torch.Tensor,
         trigger_ids: torch.Tensor,
     ) -> torch.Tensor:
+        # ``quats`` is the packed view of ``self._body_names``: its body axis
+        # already holds exactly the selected bodies, in selection order.
         rows = quats.to(device=self._device)
-        rows = rows.index_select(0, trigger_ids.to(device=self._device))
-        columns = self._local_body_ids.to(device=self._device)
-        return rows.index_select(1, columns).reshape(-1, 4)
+        return rows.index_select(0, trigger_ids.to(device=self._device)).reshape(-1, 4)
 
 
 apply_body_impulse = ApplyBodyImpulse

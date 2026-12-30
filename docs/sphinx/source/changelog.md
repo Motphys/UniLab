@@ -13,6 +13,21 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- `apply_body_impulse` with `body_point_offset` no longer fails with an
+  out-of-bounds index when the selected bodies are not the first bodies of the
+  entity (for example a torso or foot link): the offset torque now uses the
+  packed quaternion of each selected body directly instead of indexing that
+  already-selected view a second time with entity-local body ids
+  ([#2783](https://github.com/Motphys/UniLab/issues/2783)).
+  `apply_body_impulse` 配置 `body_point_offset` 且所选刚体不是实体的前几个刚体
+  （例如躯干或足端连杆）时，不再因索引越界而失败：偏移力矩现直接使用各所选刚体的
+  packed 四元数，不再用实体局部刚体索引对已筛选的视图做第二次索引
+  （[#2783](https://github.com/Motphys/UniLab/issues/2783)）。
+
 ## 1.8.1 (2026-12-26)
 
 ### Added / 新增
