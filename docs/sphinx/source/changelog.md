@@ -13,6 +13,20 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- `joint_deviation_l1` and `stand_still_l1` with an `asset_cfg` joint subset now
+  index the selected joints instead of environment rows: one selected joint used
+  to give every environment the whole-pose deviation of a single environment,
+  and several selected joints raised a shape or index error at the first reward
+  computation ([#2782](https://github.com/Motphys/UniLab/issues/2782)).
+  `joint_deviation_l1` 与 `stand_still_l1` 在 `asset_cfg` 选择关节子集时，现按所选
+  关节而非环境行索引关节位置：此前选择单个关节会让所有环境都得到某一个环境的
+  全关节偏差，选择多个关节则在首次计算奖励时抛出形状或索引错误
+  （[#2782](https://github.com/Motphys/UniLab/issues/2782)）。
+
 ## 1.8.1 (2026-12-26)
 
 ### Added / 新增
