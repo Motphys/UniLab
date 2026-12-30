@@ -116,5 +116,13 @@ class UniformPoseCommand(CommandTerm):
     def _update_command(self) -> None:
         pass
 
+    def refresh_reset(self, reset_mask: torch.Tensor) -> None:
+        """Keep the resampled command: it has no state-dependent component."""
+        del reset_mask
+
+    def post_compute_reset(self) -> None:
+        """Run full-width post-compute after reset."""
+        self.post_compute()
+
 
 __all__ = ["UniformPoseCommand", "UniformPoseCommandCfg"]

@@ -13,6 +13,20 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- `UniformPoseCommand` can now run inside `ManagerBasedRlEnv`: it defines the
+  `refresh_reset` and `post_compute_reset` hooks that the environment reset
+  calls on every command term, so `init_state()` no longer stops with
+  "CommandManager term ... does not define the mask-preserving reset refresh
+  boundary" ([#2787](https://github.com/Motphys/UniLab/issues/2787)).
+  `UniformPoseCommand` 现可在 `ManagerBasedRlEnv` 中运行：该命令项补齐了环境 reset
+  对每个命令项调用的 `refresh_reset` 与 `post_compute_reset` 钩子，`init_state()`
+  不再因 "CommandManager term ... does not define the mask-preserving reset
+  refresh boundary" 而中止（[#2787](https://github.com/Motphys/UniLab/issues/2787)）。
+
 ## 1.8.1 (2026-12-26)
 
 ### Added / 新增
