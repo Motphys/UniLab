@@ -205,6 +205,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         backend_device_resolver: Callable[[str, str | None], str | None] | None = None,
         backend_device_configurer: Callable[[str, str | None], str | None] | None = None,
         replay_pipeline_factory: Callable[..., DeviceReplayPipeline] | None = None,
+        replay_storage_dtype: str = "float32",
         target_frequency: int = 1,
         policy_before_critic: bool = False,
         inference_placement: InferencePlacement | None = None,
@@ -330,6 +331,9 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
         # subprocess (e.g. mjwarp); None for backends that need no binding.
         self.backend_device_configurer = backend_device_configurer
         self.replay_pipeline_factory = replay_pipeline_factory
+        # Must match the storage dtype of ``replay_pipeline_factory``; the CUDA
+        # pre-flight budget runs before the pipeline exists.
+        self.replay_storage_dtype = replay_storage_dtype
         self._collector_ready = False
         self._learner_coordination = LearnerCoordinationState()
         # Multi-GPU synchronous data parallelism (None = the bit-identical
@@ -1551,6 +1555,7 @@ class DoubleBufferOffPolicyRunner(OffPolicyRunner):
                 replay_ingress_depth=self.replay_ingress_depth,
                 replay_ingress_slot_rows=self.replay_ingress_slot_rows,
                 collector_tensor_native=gpu_centric_collector,
+                replay_storage_dtype=self.replay_storage_dtype,
                 persistent_exploration_scratch=self._persistent_inference_scratch_bytes(),
             )
             raise_if_cuda_memory_over_budget(

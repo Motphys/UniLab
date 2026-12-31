@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 
 import pytest
+import torch
 
 from unilab.rl.runtime.ipc.inference_ring import estimate_inference_ring_bytes
 from unilab.rl.runtime.ipc.memory_budget import (
@@ -15,9 +16,13 @@ from unilab.rl.runtime.ipc.memory_budget import (
     raise_if_cuda_memory_over_budget,
     raise_if_shared_memory_over_budget,
 )
+from unilab.rl.runtime.ipc.replay_buffer import ReplayBuffer
+from unilab.rl.runtime.ipc.replay_pipelines import device as device_module
 
 
-def _tensor_runtime_budget(*, collector_tensor_native: bool) -> dict[str, int | str]:
+def _tensor_runtime_budget(
+    *, collector_tensor_native: bool, replay_storage_dtype: str = "float32"
+) -> dict[str, int | str]:
     return estimate_cuda_tensor_runtime_bytes(
         num_envs=2,
         replay_buffer_n=4,
@@ -30,6 +35,7 @@ def _tensor_runtime_budget(*, collector_tensor_native: bool) -> dict[str, int | 
         replay_ingress_depth=2,
         replay_ingress_slot_rows=2,
         collector_tensor_native=collector_tensor_native,
+        replay_storage_dtype=replay_storage_dtype,
     )
 
 
@@ -221,6 +227,60 @@ def test_cuda_tensor_runtime_budget_combines_inference_and_replay() -> None:
     assert "before any tensor-runtime allocation" in str(native["breakdown"])
 
 
+@pytest.mark.parametrize("storage_dtype", ["float16", "float32"])
+def test_cuda_tensor_runtime_budget_matches_device_pipeline(
+    monkeypatch: pytest.MonkeyPatch, storage_dtype: str
+) -> None:
+    """The pre-flight must budget the replay bytes the pipeline itself asks for."""
+
+    class _CapturedError(Exception):
+        pass
+
+    required: dict[str, int] = {}
+
+    def capture(device: torch.device, **kwargs: int) -> None:
+        del device
+        required.update(kwargs)
+        raise _CapturedError
+
+    monkeypatch.setattr(device_module, "_validate_device_memory_budget", capture)
+    replay = ReplayBuffer(
+        capacity=8, obs_dim=4, action_dim=2, critic_dim=5, device="cpu", ingress_slot_rows=2
+    )
+    try:
+        with pytest.raises(_CapturedError):
+            device_module.DeviceReplayPipeline(
+                replay, device="cuda:0", sample_count=8, storage_dtype=storage_dtype
+            )
+    finally:
+        replay.close()
+
+    budget = _tensor_runtime_budget(
+        collector_tensor_native=False, replay_storage_dtype=storage_dtype
+    )
+    assert budget["replay_storage"] == required["storage_bytes"]
+    assert budget["learner_batch_slots"] == required["batch_bytes"]
+    assert (
+        int(budget["replay_storage"])
+        + int(budget["learner_batch_slots"])
+        + int(budget["replay_gather_scratch"])
+        == required["required_bytes"]
+    )
+
+
+def test_cuda_tensor_runtime_budget_float16_breakdown_names_both_blocks() -> None:
+    budget = _tensor_runtime_budget(collector_tensor_native=True, replay_storage_dtype="float16")
+
+    assert budget["replay_storage_dtype"] == "float16"
+    assert budget["replay_storage"] == 8 * (23 * 2 + 3 * 4)
+    assert "8 rows × (23 cols × 2B + 3 cols × 4B)" in str(budget["breakdown"])
+
+
+def test_cuda_tensor_runtime_budget_rejects_unknown_storage_dtype() -> None:
+    with pytest.raises(ValueError, match="Unsupported replay storage dtype"):
+        _tensor_runtime_budget(collector_tensor_native=True, replay_storage_dtype="bfloat16")
+
+
 def test_cuda_tensor_runtime_budget_scales_with_dimensions() -> None:
     baseline = _tensor_runtime_budget(collector_tensor_native=True)
     changed = estimate_cuda_tensor_runtime_bytes(
@@ -235,6 +295,7 @@ def test_cuda_tensor_runtime_budget_scales_with_dimensions() -> None:
         replay_ingress_depth=2,
         replay_ingress_slot_rows=2,
         collector_tensor_native=True,
+        replay_storage_dtype="float32",
     )
 
     assert changed["replay_row_width"] == 27
@@ -261,6 +322,7 @@ def test_cuda_tensor_runtime_budget_rejects_invalid_dimensions() -> None:
             replay_ingress_depth=2,
             replay_ingress_slot_rows=3,
             collector_tensor_native=True,
+            replay_storage_dtype="float32",
         )
 
 
@@ -279,6 +341,7 @@ def test_cuda_tensor_runtime_budget_rejects_invalid_ingress_depth(depth: object)
             replay_ingress_depth=depth,
             replay_ingress_slot_rows=2,
             collector_tensor_native=True,
+            replay_storage_dtype="float32",
         )
 
 

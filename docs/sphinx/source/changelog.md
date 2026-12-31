@@ -13,6 +13,19 @@ UniLab 遵循[语义化版本](https://semver.org/)。本共享页面以中英�
 PyPI 版本变更与未发布变更；发布日期采用 PyPI 上传日期。完整提交历史请参阅
 [UniLab 仓库](https://github.com/unilabsim/UniLab)。
 
+## Unreleased
+
+### Fixed / 修复
+
+- The CUDA tensor-runtime pre-flight now budgets the replay ring in
+  `training.replay_storage_dtype`. It always assumed `float32`, so the default
+  `float16` ring was counted at about twice its size and SAC / FlashSAC
+  configurations that fit were refused with a `MemoryError` at startup. CUDA
+  张量运行时预检现按 `training.replay_storage_dtype` 估算回放池；此前始终按
+  `float32` 估算，默认的 `float16` 回放池约被高估一倍，导致实际放得下的 SAC /
+  FlashSAC 配置在启动时被 `MemoryError` 拦下。
+  ([#2786](https://github.com/Motphys/UniLab/issues/2786))
+
 ## 1.8.1 (2026-12-26)
 
 ### Added / 新增

@@ -10,7 +10,10 @@ import os
 import shutil
 import sys
 
+import torch
+
 from unilab.rl.runtime.ipc.inference_ring import estimate_inference_ring_bytes
+from unilab.rl.runtime.ipc.replay_pipelines.device import normalize_replay_storage_dtype
 
 # CUDA IPC event objects are small in the CUDA API, but each handle has driver
 # bookkeeping and allocator slack.  Reserving a page-sized amount per event is
@@ -237,6 +240,7 @@ def estimate_cuda_tensor_runtime_bytes(
     replay_ingress_depth: int,
     replay_ingress_slot_rows: int,
     collector_tensor_native: bool,
+    replay_storage_dtype: str | torch.dtype,
     persistent_exploration_scratch: int = 0,
 ) -> dict[str, int | str]:
     """Conservatively pre-flight all startup CUDA tensor-runtime allocations.
@@ -244,6 +248,10 @@ def estimate_cuda_tensor_runtime_bytes(
     The replay pipeline retains a second allocation guard after construction. This
     estimate deliberately runs before ingress, ring, replay storage, and batch
     tensors exist so an impossible combination cannot strand CUDA IPC resources.
+
+    ``replay_storage_dtype`` must be the dtype the pipeline stores its ring in. With
+    ``float16`` the ring also keeps rewards/dones/truncated in an fp32 block and
+    gathers batches through scratch buffers, as ``DeviceReplayPipeline`` does.
     """
     replay_values = (
         num_envs,
@@ -277,14 +285,22 @@ def estimate_cuda_tensor_runtime_bytes(
     )
     row_width = 2 * obs_dim + action_dim + 3 + 2 * critic_dim
     replay_capacity = replay_buffer_n * num_envs
-    replay_storage = replay_capacity * row_width * 4
+    storage_dtype = normalize_replay_storage_dtype(replay_storage_dtype)
+    storage_row_bytes = row_width * storage_dtype.itemsize
+    storage_row_layout = f"{row_width} cols × {storage_dtype.itemsize}B"
+    gather_scratch = 0
+    if storage_dtype != torch.float32:
+        storage_row_bytes += 3 * 4
+        storage_row_layout = f"({storage_row_layout} + 3 cols × 4B)"
+        gather_scratch = 2 * sample_count * storage_row_bytes
+    replay_storage = replay_capacity * storage_row_bytes
     learner_batch_slots = 2 * sample_count * row_width * 4
     replay_ingress = (
         replay_ingress_depth * replay_ingress_slot_rows * row_width * 4
         if collector_tensor_native
         else 0
     )
-    replay_exact = replay_storage + learner_batch_slots + replay_ingress
+    replay_exact = replay_storage + learner_batch_slots + gather_scratch + replay_ingress
     replay_overhead = max(
         int(replay_exact * CUDA_TENSOR_RUNTIME_OVERHEAD_FRACTION),
         CUDA_TENSOR_RUNTIME_MIN_OVERHEAD_BYTES,
@@ -293,9 +309,10 @@ def estimate_cuda_tensor_runtime_bytes(
     lines = (
         "CUDA tensor-runtime budget (conservative pre-flight):\n"
         f"  Replay storage: {replay_storage / 1024**2:.1f} MB "
-        f"({replay_capacity} rows × {row_width} cols × 4B)\n"
+        f"({replay_capacity} rows × {storage_row_layout})\n"
         f"  Learner double-buffer batches: {learner_batch_slots / 1024**2:.1f} MB "
         f"(2 slots × {sample_count} rows × {row_width} cols × 4B)\n"
+        f"  Replay gather scratch: {gather_scratch / 1024**2:.1f} MB\n"
         f"  CUDA replay ingress: {replay_ingress / 1024**2:.1f} MB "
         f"({replay_ingress_depth} × {replay_ingress_slot_rows} rows; "
         f"collector_tensor_native={collector_tensor_native})\n"
@@ -305,7 +322,9 @@ def estimate_cuda_tensor_runtime_bytes(
     )
     return {
         "replay_storage": replay_storage,
+        "replay_storage_dtype": str(storage_dtype).removeprefix("torch."),
         "learner_batch_slots": learner_batch_slots,
+        "replay_gather_scratch": gather_scratch,
         "replay_ingress": replay_ingress,
         "replay_ingress_depth": replay_ingress_depth,
         "replay_ingress_slot_rows": replay_ingress_slot_rows,

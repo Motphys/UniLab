@@ -482,6 +482,7 @@ def _make_device_runner(
     updates_per_step: int = 2,
     produces_completion_receipts: bool = True,
     inference_placement: InferencePlacement | None = None,
+    replay_storage_dtype: str = "float32",
 ):
     monkeypatch.setattr(
         device_runner_module, "require_offpolicy_replay_device", lambda value: value
@@ -527,6 +528,7 @@ def _make_device_runner(
         collector_metrics_interval=collector_metrics_interval,
         runtime_settings=runtime_settings,
         backend_device_resolver=backend_device_resolver,
+        replay_storage_dtype=replay_storage_dtype,
     )
 
 
@@ -2088,6 +2090,30 @@ def test_cuda_inference_budget_fails_before_resource_allocation(
     assert "training.replay_ingress_depth" in message
     assert "algo.updates_per_step" in message
     assert not runner._shared_resources
+
+
+@pytest.mark.parametrize(
+    ("storage_dtype", "layout"),
+    [("float16", "cols × 2B + 3 cols × 4B))"), ("float32", "cols × 4B)")],
+)
+def test_cuda_tensor_budget_uses_the_replay_storage_dtype(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, storage_dtype: str, layout: str
+):
+    monkeypatch.setattr(device_runner_module.torch.cuda, "mem_get_info", lambda device: (1, 2))
+    runner = _make_device_runner(
+        monkeypatch,
+        device="cuda",
+        collector_tensor_native=True,
+        replay_storage_dtype=storage_dtype,
+    )
+
+    with pytest.raises(MemoryError) as excinfo:
+        runner.learn(max_iterations=0, save_interval=0, log_dir=str(tmp_path))
+
+    storage_line = next(
+        line for line in str(excinfo.value).splitlines() if "Replay storage:" in line
+    )
+    assert storage_line.endswith(layout)
 
 
 @pytest.mark.parametrize(
