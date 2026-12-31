@@ -141,6 +141,7 @@ def build_double_buffer_runner(
     }
     learner = FlashSACLearner(device=device, **learner_kwargs)
 
+    replay_storage_dtype = str(getattr(cfg.training, "replay_storage_dtype", "float16"))
     return DoubleBufferOffPolicyRunner(
         learner=learner,
         env_name=cfg.training.task_name,
@@ -180,8 +181,9 @@ def build_double_buffer_runner(
             decay_step=int(_algo_param(cfg.algo, "decay_step", 0)),
             min_weight=float(_algo_param(cfg.algo, "replay_min_weight", 0.1)),
             num_buckets=int(_algo_param(cfg.algo, "replay_num_buckets", 2000)),
-            storage_dtype=str(getattr(cfg.training, "replay_storage_dtype", "float16")),
+            storage_dtype=replay_storage_dtype,
         ),
+        replay_storage_dtype=replay_storage_dtype,
     )
 
 

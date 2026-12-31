@@ -123,6 +123,7 @@ def build_double_buffer_runner(
     learner_kwargs.update(learner_extra_kwargs)
     learner = learner_cls(device=device, **learner_kwargs)
 
+    replay_storage_dtype = str(getattr(cfg.training, "replay_storage_dtype", "float16"))
     return DoubleBufferOffPolicyRunner(
         learner=learner,
         env_name=cfg.training.task_name,
@@ -161,6 +162,7 @@ def build_double_buffer_runner(
         log_interval=int(cfg.training.log_interval),
         replay_pipeline_factory=partial(
             DeviceReplayPipeline,
-            storage_dtype=str(getattr(cfg.training, "replay_storage_dtype", "float16")),
+            storage_dtype=replay_storage_dtype,
         ),
+        replay_storage_dtype=replay_storage_dtype,
     )
